@@ -1,5 +1,6 @@
 "use client";
 
+
 export default function Error({ error, reset }: { error: Error; reset: () => void }) {
   return (
     <main className="mx-auto max-w-lg px-4 py-20 text-center">
