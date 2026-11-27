@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Eye, EyeOff, Lock, Mail, Phone, User, CheckCircle2 } from "lucide-react";
+import { Eye, EyeOff, Lock, Mail, Phone, User } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
 

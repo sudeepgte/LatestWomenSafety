@@ -1,6 +1,5 @@
-import Link from "next/link";
 import { BrandLogo } from "@/components/common/brand-logo";
-import { ShieldCheck, Lock, CheckCircle2, Stethoscope, Sparkles } from "lucide-react";
+import { ShieldCheck, Lock, CheckCircle2, Sparkles } from "lucide-react";
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (

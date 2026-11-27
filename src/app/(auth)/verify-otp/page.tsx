@@ -2,7 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
-import { KeyRound, Mail, CheckCircle2, AlertCircle } from "lucide-react";
+import { KeyRound, Mail, AlertCircle } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
 

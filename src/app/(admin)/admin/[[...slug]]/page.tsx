@@ -191,7 +191,11 @@ async function DoctorApplication({ userId }: { userId: string }) {
   });
   if (!row) return <p className="mt-4 text-sm text-muted">No doctor application for this account.</p>;
   const profile = row.user.doctorProfile;
-  const pData = (profile?.professionalData && typeof profile.professionalData === "object" ? profile.professionalData : null) as any;
+  const pData = (profile?.professionalData && typeof profile.professionalData === "object" ? (profile.professionalData as Record<string, unknown>) : null) as {
+    registration?: { authority?: string; registrationType?: string; councilState?: string };
+    experience?: { currentDesignation?: string; currentHospital?: string };
+    education?: { qualificationsList?: Array<{ degreeName?: string; stream?: string; university?: string; completionYear?: string | number }> };
+  } | null;
 
   return (
     <div className="mt-4 grid gap-4 lg:grid-cols-[1.4fr_0.8fr]">
@@ -229,7 +233,7 @@ async function DoctorApplication({ userId }: { userId: string }) {
               <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">3. Education & Qualifications</h3>
               <dl className="mt-1.5 grid gap-1 text-xs">
                 <div><strong>Qualifications Listed:</strong> {profile.qualifications}</div>
-                {pData?.education?.qualificationsList?.map((q: any, i: number) => (
+                {pData?.education?.qualificationsList?.map((q, i: number) => (
                   <div key={i} className="pl-2 border-l-2 border-line text-muted">
                     {q.degreeName} ({q.stream || "General"}) · {q.university} ({q.completionYear})
                   </div>

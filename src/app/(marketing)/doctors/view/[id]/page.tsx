@@ -1,6 +1,5 @@
 import { notFound } from "next/navigation";
 import {
-  ShieldCheck,
   MapPin,
   Clock,
   Building,
@@ -9,7 +8,6 @@ import {
   CheckCircle2,
   Lock,
   Star,
-  FileCheck2,
 } from "lucide-react";
 import { formatPaise } from "@/lib/money";
 import { SlotBooker } from "@/components/forms/slot-booker";

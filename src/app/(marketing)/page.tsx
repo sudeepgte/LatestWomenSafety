@@ -7,7 +7,6 @@ import {
   PhoneCall,
   CheckCircle2,
   Calendar,
-  Users,
   Award,
   Lock,
 } from "lucide-react";
@@ -43,7 +42,7 @@ const steps = [
 ];
 
 export default async function HomePage() {
-  const [counts, doctors, events, testimonials] = await Promise.all([
+  const [counts, doctors, events] = await Promise.all([
     platformCounts(),
     prisma.doctorProfile.findMany({
       where: { user: { status: "ACTIVE", verificationRequests: { some: { module: "DOCTORS", status: "APPROVED" } } } },
@@ -56,7 +55,6 @@ export default async function HomePage() {
       take: 3,
       include: { host: { include: { user: { select: { isDemo: true } } } } },
     }),
-    prisma.testimonial.findMany({ where: { published: true }, take: 3 }),
   ]);
 
   const figures = [

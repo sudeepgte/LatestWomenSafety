@@ -3,23 +3,16 @@ import {
   Calendar,
   Clock,
   Users,
-  Wallet,
-  CheckCircle2,
-  AlertCircle,
-  ArrowRight,
   TrendingUp,
   Star,
   Activity,
   CalendarDays,
-  FileText,
-  ShieldCheck,
-  ChevronRight,
 } from "lucide-react";
 import { formatPaise } from "@/lib/money";
 import { formatWhen } from "@/lib/time";
 import { requirePageUser } from "@/server/auth/page-guard";
 import { doctorPracticeSummary, doctorVerification } from "@/server/services/doctor-service";
-import { BookingPill, EmptyState, humanStatus } from "@/components/doctors/ui";
+import { BookingPill, humanStatus } from "@/components/doctors/ui";
 import { VerificationBanner } from "@/components/common/status-badge";
 
 export const dynamic = "force-dynamic";

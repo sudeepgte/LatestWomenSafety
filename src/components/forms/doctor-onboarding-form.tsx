@@ -250,7 +250,7 @@ export function DoctorOnboardingForm() {
             feeInPersonMinor: number;
             feeOnlineMinor: number;
             modes: string;
-            professionalData?: any;
+            professionalData?: Record<string, unknown>;
           };
           verification?: {
             status: string;
@@ -290,7 +290,7 @@ export function DoctorOnboardingForm() {
           }));
           setConsultation((cs) => ({
             ...cs,
-            modes: (prof.modes as any) || "BOTH",
+            modes: (prof.modes as "ONLINE" | "IN_PERSON" | "BOTH") || "BOTH",
             feeInPerson: prof.feeInPersonMinor ? String(prof.feeInPersonMinor / 100) : cs.feeInPerson,
             feeOnline: prof.feeOnlineMinor ? String(prof.feeOnlineMinor / 100) : cs.feeOnline,
           }));
@@ -301,8 +301,8 @@ export function DoctorOnboardingForm() {
 
           // If comprehensive professionalData was persisted
           if (prof.professionalData) {
-            const pd = prof.professionalData;
-            if (pd.personal) setPersonal((prev) => ({ ...prev, ...pd.personal }));
+            const pd = prof.professionalData as Record<string, unknown>;
+            if (pd.personal && typeof pd.personal === "object") setPersonal((prev) => ({ ...prev, ...(pd.personal as Record<string, unknown>) }));
             if (pd.registration) setRegistration((prev) => ({ ...prev, ...pd.registration }));
             if (pd.education?.qualificationsList) setQualifications(pd.education.qualificationsList);
             if (pd.specialization) setSpecialization((prev) => ({ ...prev, ...pd.specialization }));
@@ -1063,7 +1063,7 @@ export function DoctorOnboardingForm() {
                   <select
                     className="mt-1.5 w-full text-sm"
                     value={consultation.modes}
-                    onChange={(e) => setConsultation({ ...consultation, modes: e.target.value as any })}
+                    onChange={(e) => setConsultation({ ...consultation, modes: e.target.value as "ONLINE" | "IN_PERSON" | "BOTH" })}
                   >
                     <option value="BOTH">Both Online & In-Person Clinic Visits</option>
                     <option value="ONLINE">Online Video Consultation Only</option>
