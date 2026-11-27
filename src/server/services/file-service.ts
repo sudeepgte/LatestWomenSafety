@@ -73,9 +73,38 @@ export async function getOwnedFile(fileId: string, userId: string, allowAdmin: b
   if (!file) throw new AppError("File not found.", 404, "NOT_FOUND");
   if (file.visibility === "PUBLIC") return file;
   if (file.ownerId === userId || allowAdmin) return file;
+
+  // Check verification document ownership
   const sharedDocument = await prisma.verificationDocument.findFirst({
     where: { fileId, request: { userId } },
   });
-  if (!sharedDocument) throw new AppError("You do not have access to this file.", 403, "FORBIDDEN");
-  return file;
+  if (sharedDocument) return file;
+
+  // Check legal matter document participation
+  const matterDocument = await prisma.legalMatterDocument.findFirst({
+    where: {
+      fileId,
+      matter: {
+        OR: [
+          { clientUserId: userId },
+          { lawyerUserId: userId },
+        ],
+      },
+    },
+    include: { matter: true },
+  });
+  if (matterDocument) {
+    // If the document is classified as LAWYER_INTERNAL / CONFIDENTIAL_WORK_PRODUCT,
+    // only the assigned lawyer (or platform admin) can access it.
+    if (
+      (matterDocument.category === "LAWYER_INTERNAL" || matterDocument.category === "CONFIDENTIAL_WORK_PRODUCT") &&
+      matterDocument.matter.lawyerUserId !== userId &&
+      !allowAdmin
+    ) {
+      throw new AppError("Access denied: This document is restricted lawyer work product.", 403, "FORBIDDEN");
+    }
+    return file;
+  }
+
+  throw new AppError("You do not have access to this file.", 403, "FORBIDDEN");
 }

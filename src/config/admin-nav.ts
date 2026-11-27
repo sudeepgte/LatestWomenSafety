@@ -1,0 +1,177 @@
+import type { LucideIcon } from "lucide-react";
+import {
+  LayoutDashboard,
+  Stethoscope,
+  Scale,
+  Dumbbell,
+  Sparkles,
+  Shield,
+  CalendarDays,
+  BriefcaseBusiness,
+  ChartNoAxesCombined,
+  Users,
+  Wallet,
+  Settings,
+} from "lucide-react";
+
+export interface AdminChildNavItem {
+  id: string;
+  label: string;
+  href: string;
+  badgeKey?: string;
+  exact?: boolean;
+}
+
+export interface AdminModuleItem {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  badgeKey?: string;
+  href?: string; // Optional direct href if not accordion (e.g. Dashboard)
+  children?: AdminChildNavItem[];
+}
+
+export interface AdminNavSection {
+  id: string;
+  label: string;
+  items: AdminModuleItem[];
+}
+
+export const ADMIN_NAVIGATION: AdminNavSection[] = [
+  {
+    id: "workspace",
+    label: "WORKSPACE",
+    items: [
+      {
+        id: "dashboard",
+        label: "Dashboard",
+        icon: LayoutDashboard,
+        href: "/admin/dashboard",
+      },
+    ],
+  },
+  {
+    id: "business-modules",
+    label: "BUSINESS MODULES",
+    items: [
+      {
+        id: "doctors",
+        label: "Women Doctors",
+        icon: Stethoscope,
+        badgeKey: "pendingDoctors",
+        children: [
+          { id: "doctor-overview", label: "Overview", href: "/admin/doctor-overview" },
+          { id: "pending-doctors", label: "Pending Applications", href: "/admin/pending-doctors", badgeKey: "pendingDoctors" },
+          { id: "verified-doctors", label: "Verified Doctors", href: "/admin/verified-doctors" },
+          { id: "changes-requested-doctors", label: "Changes Requested", href: "/admin/changes-requested-doctors" },
+          { id: "rejected-doctors", label: "Rejected Applications", href: "/admin/rejected-doctors" },
+          { id: "suspended-doctors", label: "Suspended Doctors", href: "/admin/suspended-doctors" },
+          { id: "doctor-appointments", label: "Appointments", href: "/admin/doctor-appointments" },
+          { id: "doctor-commissions", label: "Commissions", href: "/admin/doctor-commissions" },
+          { id: "doctor-reviews", label: "Reviews", href: "/admin/doctor-reviews" },
+        ],
+      },
+      {
+        id: "lawyers",
+        label: "Women Lawyers",
+        icon: Scale,
+        badgeKey: "pendingLawyers",
+        children: [
+          { id: "lawyer-overview", label: "Overview", href: "/admin/lawyer-overview" },
+          { id: "pending-lawyers", label: "Pending Applications", href: "/admin/pending-lawyers", badgeKey: "pendingLawyers" },
+          { id: "verified-lawyers", label: "Verified Lawyers", href: "/admin/verified-lawyers" },
+          { id: "changes-requested-lawyers", label: "Changes Requested", href: "/admin/changes-requested-lawyers" },
+          { id: "rejected-lawyers", label: "Rejected Applications", href: "/admin/rejected-lawyers" },
+          { id: "suspended-lawyers", label: "Suspended Lawyers", href: "/admin/suspended-lawyers" },
+          { id: "lawyer-consultations", label: "Consultations", href: "/admin/lawyer-consultations" },
+          { id: "lawyer-matters", label: "Legal Matters", href: "/admin/lawyer-matters" },
+        ],
+      },
+      {
+        id: "fitness",
+        label: "Fitness",
+        icon: Dumbbell,
+        badgeKey: "pendingTrainers",
+        children: [
+          { id: "pending-trainers", label: "Pending Trainers", href: "/admin/pending-trainers", badgeKey: "pendingTrainers" },
+        ],
+      },
+      {
+        id: "glow-space",
+        label: "Glow Space",
+        icon: Sparkles,
+        badgeKey: "pendingSalons",
+        children: [
+          { id: "pending-providers", label: "Pending Salons", href: "/admin/pending-providers", badgeKey: "pendingSalons" },
+        ],
+      },
+      {
+        id: "martial-arts",
+        label: "Martial Arts",
+        icon: Shield,
+        children: [
+          { id: "martialManagement", label: "Centre Management", href: "/admin/martialManagement" },
+        ],
+      },
+      {
+        id: "women-events",
+        label: "Women Events",
+        icon: CalendarDays,
+        badgeKey: "pendingEvents",
+        children: [
+          { id: "pending-event-hosts", label: "Host Applications", href: "/admin/pending-event-hosts", badgeKey: "pendingEventHosts" },
+          { id: "events", label: "Event Approvals", href: "/admin/events", badgeKey: "pendingEvents" },
+          { id: "published-events", label: "Published Events", href: "/admin/published-events" },
+        ],
+      },
+      {
+        id: "women-entrepreneurs",
+        label: "Women Entrepreneurs",
+        icon: BriefcaseBusiness,
+        badgeKey: "pendingProposals",
+        children: [
+          { id: "pending-entrepreneurs", label: "Entrepreneurs", href: "/admin/pending-entrepreneurs" },
+          { id: "pending-proposals", label: "Proposals", href: "/admin/pending-proposals", badgeKey: "pendingProposals" },
+        ],
+      },
+      {
+        id: "women-investors",
+        label: "Women Investors",
+        icon: ChartNoAxesCombined,
+        children: [
+          { id: "investors", label: "Investors", href: "/admin/investors" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "platform-operations",
+    label: "PLATFORM OPERATIONS",
+    items: [
+      {
+        id: "user-management",
+        label: "User Management",
+        icon: Users,
+        children: [
+          { id: "members", label: "Members", href: "/admin/members" },
+        ],
+      },
+      {
+        id: "finance",
+        label: "Finance",
+        icon: Wallet,
+        children: [
+          { id: "transactions", label: "Transactions", href: "/admin/transactions" },
+        ],
+      },
+      {
+        id: "system-management",
+        label: "System Management",
+        icon: Settings,
+        children: [
+          { id: "audit", label: "Audit Log", href: "/admin/audit" },
+        ],
+      },
+    ],
+  },
+];

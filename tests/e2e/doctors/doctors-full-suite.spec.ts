@@ -50,11 +50,13 @@ test.describe.serial("Women Doctors Module E2E Test Suite", () => {
     await page.fill('input[name="code"]', devOtp!);
     await page.click('button[type="submit"]');
 
-    // Wait for redirect to partner page
-    await page.waitForURL(/\/partner/);
+    // Wait for redirect to profile completion or partner page
+    await page.waitForURL(/\/doctors\/profile-completion|\/partner/);
 
-    // Navigate to profile completion
-    await page.goto("http://localhost:3000/doctors/profile-completion");
+    // Navigate to profile completion if not already there
+    if (!page.url().includes("/doctors/profile-completion")) {
+      await page.goto("http://localhost:3000/doctors/profile-completion");
+    }
     await expect(page.locator("h1")).toContainText("Complete your professional profile");
 
     // Fill Step 0: Personal & Contact

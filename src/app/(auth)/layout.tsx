@@ -23,10 +23,10 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           </div>
 
           <h2 className="mt-6 text-3xl font-extrabold tracking-tight text-white sm:text-4xl lg:leading-[1.18]">
-            Empower Through Clinical Expertise.
+            Empower Through Professional Excellence.
           </h2>
           <p className="mt-4 text-sm leading-relaxed text-white/80">
-            Join a verified collective of women healthcare professionals and members dedicated to accessible, confidential, and compassionate healthcare.
+            Join a verified collective of women doctors, advocates, coaches, and leaders dedicated to accessible, confidential, and compassionate empowerment.
           </p>
 
           <ul className="mt-8 space-y-4 text-xs font-medium text-white/90">
@@ -34,19 +34,19 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
               <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-[var(--primary-button)]/20 text-[#fecdd3]">
                 <CheckCircle2 className="h-4 w-4" />
               </span>
-              <span>100% Medical Council & Government Credential Verification</span>
+              <span>100% Medical & Bar Council Credential Verification</span>
             </li>
             <li className="flex items-center gap-3">
               <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-[var(--primary-button)]/20 text-[#fecdd3]">
                 <Lock className="h-4 w-4" />
               </span>
-              <span>Private Encrypted Clinical Consultations & Digital Prescriptions</span>
+              <span>Private Encrypted Consultations & Confidential Dossiers</span>
             </li>
             <li className="flex items-center gap-3">
               <span className="grid h-6 w-6 shrink-0 place-items-center rounded-lg bg-[var(--primary-button)]/20 text-[#fecdd3]">
                 <ShieldCheck className="h-4 w-4" />
               </span>
-              <span>Direct Schedule Sync with Zero Double-Booking Conflicts</span>
+              <span>Direct Real-Time Schedule Sync with Zero Double-Booking</span>
             </li>
           </ul>
         </div>

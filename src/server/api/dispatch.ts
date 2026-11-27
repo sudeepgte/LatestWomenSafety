@@ -9,11 +9,11 @@ import { forgotSchema, loginSchema, otpRequestSchema, otpVerifySchema, profileSe
 import { availabilitySchema, centreProfileSchema, doctorProfileSchema, entrepreneurProfileSchema, hostProfileSchema, investorProfileSchema, lawyerProfileSchema, salonProfileSchema, trainerProfileSchema } from "@/validations/profiles";
 import { forgotPassword, loginAccount, registerAccount, requestOtp, resetPassword, verifyOtp } from "@/server/services/auth-service";
 import { listDoctors, getPublicDoctor, doctorSlots, bookDoctor, saveDoctorProfile, getDoctorOnboardingDraft, saveDoctorAvailability, memberAppointments, providerAppointments, addPrescription, readPrescription, doctorPracticeSummary, assertDoctorApproved } from "@/server/services/doctor-service";
-import { listLawyers, getPublicLawyer, lawyerSlots, bookLawyer, saveLawyerProfile, saveLawyerAvailability, myConsultations } from "@/server/services/lawyer-service";
+import { listLawyers, getPublicLawyer, lawyerSlots, bookLawyer, saveLawyerProfile, saveLawyerAvailability, myConsultations, getLawyerOnboardingDraft, lawyerPracticeSummary, providerConsultations, assertLawyerApproved, getLawyerLegalMatters, getLegalMatterDetails, updateLegalMatter, attachMatterDocument } from "@/server/services/lawyer-service";
 import { listTrainers, getTrainer, trainerSlots, bookTrainerSession, listClasses, bookClass, purchasePackage, saveTrainerProfile, saveTrainerAvailability, myFitness, addProgress, upsertClass, upsertPackage, deactivatePackage } from "@/server/services/fitness-service";
 import { listSalons, listStylists, getSalon, salonSlots, bookSalon, saveSalonProfile, upsertService, upsertStylist, upsertOffer } from "@/server/services/glow-service";
 import { listCentres, getCentre, enroll, myEnrollments, saveCentre, addProgram, addBatch, addInstructor, awardBelt } from "@/server/services/martial-service";
-import { listEvents, getEvent, registerForEvent, myRegistrations, cancelRegistration, saveHost, saveEvent, reviewEvent } from "@/server/services/event-service";
+import { listEvents, getEvent, registerForEvent, myRegistrations, cancelRegistration, saveHost, saveEvent, reviewEvent, getHostOnboardingDraft, hostDashboardData, checkInAttendee } from "@/server/services/event-service";
 import * as venture from "@/server/services/venture-service";
 import { issueCheckInCode, redeemCheckIn } from "@/server/services/checkin-service";
 import { getConversation, listConversations, sendMessage, setBlocked } from "@/server/services/chat-service";
@@ -162,14 +162,117 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (a === "marketplace" && b === "providers" && c && d === "slots") return lawyerSlots(c);
   if (a === "marketplace" && b === "providers" && c && d === "bookings" && method === "POST") {
     const user = await requireUser(["MEMBER"]);
-    const body = await readJson(request, z.object({ startsAt: z.string(), mode: z.enum(["ONLINE", "IN_PERSON"]) }));
-    return bookLawyer({ member: user, lawyerUserId: c, startsAt: body.startsAt, mode: body.mode, idempotencyKey: request.headers.get("idempotency-key") || undefined });
+    const body = await readJson(request, z.object({
+      startsAt: z.string(),
+      mode: z.enum(["ONLINE", "IN_PERSON"]),
+      legalCategory: z.string().optional(),
+      matterDescription: z.string().optional(),
+      opposingParty: z.string().optional(),
+    }));
+    return bookLawyer({
+      member: user,
+      lawyerUserId: c,
+      startsAt: body.startsAt,
+      mode: body.mode,
+      legalCategory: body.legalCategory,
+      matterDescription: body.matterDescription,
+      opposingParty: body.opposingParty,
+      idempotencyKey: request.headers.get("idempotency-key") || undefined,
+    });
   }
   if (a === "marketplace" && b === "providers" && c && !d) return getPublicLawyer(c);
-  if (key === "POST lawyer/provider/profile" || key === "PUT lawyer/provider/profile") return saveLawyerProfile((await requireUser(["LAWYER"])).id, await readJson(request, lawyerProfileSchema));
-  if (key === "POST lawyer/provider/availability") return saveLawyerAvailability((await requireUser(["LAWYER"])).id, (await readJson(request, availabilitySchema)).rules);
-  if (key === "GET lawyer/consultations/me") return myConsultations((await requireUser(["MEMBER"])).id);
-  if (key === "POST lawyer/provider/submit") return submitForReview((await requireUser(["LAWYER"])).id, "LAWYERS");
+
+  // Dedicated /api/lawyers direct routes
+  if (key === "GET lawyers") return listLawyers(search(request));
+  if (a === "lawyers" && b && c === "slots" && method === "GET") return lawyerSlots(b);
+  if (a === "lawyers" && b && c === "consultations" && method === "POST") {
+    const user = await requireUser(["MEMBER"]);
+    const body = await readJson(request, z.object({
+      startsAt: z.string(),
+      mode: z.enum(["ONLINE", "IN_PERSON"]),
+      legalCategory: z.string().optional(),
+      matterDescription: z.string().optional(),
+      opposingParty: z.string().optional(),
+    }));
+    return bookLawyer({
+      member: user,
+      lawyerUserId: b,
+      startsAt: body.startsAt,
+      mode: body.mode,
+      legalCategory: body.legalCategory,
+      matterDescription: body.matterDescription,
+      opposingParty: body.opposingParty,
+      idempotencyKey: request.headers.get("idempotency-key") || undefined,
+    });
+  }
+  if (a === "lawyers" && b && !c && method === "GET" && b !== "consultations" && b !== "provider") return getPublicLawyer(b);
+
+  // Lawyer Provider Management Routes
+  if (key === "GET lawyer/provider/draft" || key === "GET lawyers/provider/draft") {
+    const user = await requireUser(["LAWYER"]);
+    return getLawyerOnboardingDraft(user.id);
+  }
+  if (key === "POST lawyer/provider/profile" || key === "PUT lawyer/provider/profile" || key === "POST lawyers/provider/profile" || key === "PUT lawyers/provider/profile") {
+    const user = await requireUser(["LAWYER"]);
+    const raw = await request.clone().json();
+    const validated = lawyerProfileSchema.parse(raw);
+    return saveLawyerProfile(user.id, validated, raw.professionalData);
+  }
+  if (key === "GET lawyer/provider/summary" || key === "GET lawyers/provider/summary") {
+    return lawyerPracticeSummary((await requireUser(["LAWYER"])).id);
+  }
+  if (key === "GET lawyer/provider/consultations" || key === "GET lawyers/provider/consultations") {
+    return providerConsultations((await requireUser(["LAWYER"])).id);
+  }
+  if ((a === "lawyer" || a === "lawyers") && b === "provider" && c === "consultations" && d && method === "POST") {
+    const user = await requireUser(["LAWYER"]);
+    await assertLawyerApproved(user.id);
+    const body = await readJson(request, z.object({
+      status: z.enum(["CONFIRMED", "REJECTED", "COMPLETED", "NO_SHOW", "IN_PROGRESS"]),
+      reason: z.string().max(300).optional(),
+    }));
+    return changeBookingStatus({ bookingId: d, actorId: user.id, actorIsProvider: true, next: body.status, reason: body.reason });
+  }
+  if (key === "POST lawyer/provider/availability" || key === "POST lawyers/provider/availability") {
+    const user = await requireUser(["LAWYER"]);
+    return saveLawyerAvailability(user.id, (await readJson(request, availabilitySchema)).rules);
+  }
+  if (key === "GET lawyer/consultations/me" || key === "GET lawyers/consultations/me") {
+    return myConsultations((await requireUser(["MEMBER"])).id);
+  }
+  if (key === "POST lawyer/provider/submit" || key === "POST lawyers/provider/submit") {
+    return submitForReview((await requireUser(["LAWYER"])).id, "LAWYERS");
+  }
+
+  // Legal Matters APIs
+  if ((key === "GET lawyer/provider/matters" || key === "GET lawyers/provider/matters")) {
+    const user = await requireUser(["LAWYER"]);
+    return getLawyerLegalMatters(user.id);
+  }
+  if ((a === "lawyer" || a === "lawyers") && b === "matters" && c && !d && method === "GET") {
+    const user = await requireUser(["LAWYER", "MEMBER"]);
+    return getLegalMatterDetails(c, user.id);
+  }
+  if ((a === "lawyer" || a === "lawyers") && b === "matters" && c && !d && (method === "PUT" || method === "PATCH")) {
+    const user = await requireUser(["LAWYER"]);
+    const body = await readJson(request, z.object({
+      status: z.enum(["INTAKE", "CONFLICT_REVIEW", "ACTIVE", "AWAITING_CLIENT", "ON_HOLD", "COMPLETED", "CLOSED", "WITHDRAWN"]).optional(),
+      conflictStatus: z.enum(["CLEARED", "POTENTIAL_CONFLICT", "FLAGGED"]).optional(),
+      conflictNotes: z.string().optional(),
+      notes: z.string().optional(),
+      sharedUpdates: z.string().optional(),
+    }));
+    return updateLegalMatter(c, user.id, body);
+  }
+  if ((a === "lawyer" || a === "lawyers") && b === "matters" && c && d === "documents" && method === "POST") {
+    const user = await requireUser(["LAWYER", "MEMBER"]);
+    const body = await readJson(request, z.object({
+      fileId: z.string(),
+      category: z.string(),
+      description: z.string().optional(),
+    }));
+    return attachMatterDocument(c, user.id, body.fileId, body.category, body.description);
+  }
 
   if (key === "GET fitness/trainers") return listTrainers(search(request));
   if (a === "fitness" && b === "trainers" && c && d === "bookings" && method === "POST") {
@@ -255,6 +358,11 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (a === "women-events" && b && !c && method === "GET" && !["registrations", "host"].includes(b)) return getEvent(b);
   if (key === "GET women-events/registrations/me") return myRegistrations((await requireUser(["MEMBER"])).id);
   if (a === "women-events" && b === "registrations" && c && d === "cancel") return cancelRegistration((await requireUser(["MEMBER"])).id, c);
+  if (key === "GET women-events/host/draft") return getHostOnboardingDraft((await requireUser(["EVENT_HOST"])).id);
+  if (key === "GET women-events/host/dashboard") return hostDashboardData((await requireUser(["EVENT_HOST"])).id);
+  if (a === "women-events" && b === "host" && c === "check-in" && d && method === "POST") {
+    return checkInAttendee((await requireUser(["EVENT_HOST"])).id, d);
+  }
   if (key === "POST women-events/host/profile") return saveHost((await requireUser(["EVENT_HOST"])).id, await readJson(request, hostProfileSchema));
   if (key === "POST women-events/host/events") return saveEvent((await requireUser(["EVENT_HOST"])).id, await readJson(request, z.object({ id: z.string().optional(), title: z.string().min(3), category: z.string().min(2), description: z.string().min(10), organizerName: z.string().min(2), startsAt: z.string(), endsAt: z.string(), mode: z.string(), venue: z.string().optional(), meetingLink: z.string().optional(), registrationDeadline: z.string(), cancellationPolicy: z.string().min(5), tickets: z.array(z.object({ name: z.string(), price: z.string(), capacity: z.number().int().positive() })).min(1), submit: z.boolean().optional() })));
   if (key === "POST women-events/host/submit") return submitForReview((await requireUser(["EVENT_HOST"])).id, "EVENTS");

@@ -38,11 +38,12 @@ export function AuthForm({ mode, role, next }: { mode: "login" | "register"; rol
             router.push(`/verify-otp?${params.toString()}`);
             return;
           }
-          await api("/api/auth/login", {
+          const res = await api<{ user?: { role?: string } }>("/api/auth/login", {
             method: "POST",
             body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
           });
-          router.push(next || "/dashboard");
+          const targetUrl = next || (res.user?.role === "ADMIN" || res.user?.role === "SUPER_ADMIN" ? "/admin/dashboard" : "/dashboard");
+          router.push(targetUrl);
           router.refresh();
         } catch (error) {
           push(error instanceof Error ? error.message : "Could not continue.", "err");

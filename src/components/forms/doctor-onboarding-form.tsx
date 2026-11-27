@@ -250,7 +250,17 @@ export function DoctorOnboardingForm() {
             feeInPersonMinor: number;
             feeOnlineMinor: number;
             modes: string;
-            professionalData?: Record<string, unknown>;
+            professionalData?: {
+              personal?: Partial<typeof personal>;
+              registration?: Partial<typeof registration>;
+              education?: { qualificationsList?: QualificationItem[] };
+              specialization?: Partial<typeof specialization>;
+              experience?: Partial<typeof experience>;
+              clinic?: Partial<typeof clinic>;
+              consultation?: Partial<typeof consultation>;
+              payout?: Partial<typeof payout>;
+              declarations?: Partial<typeof declarations>;
+            };
           };
           verification?: {
             status: string;
@@ -301,8 +311,8 @@ export function DoctorOnboardingForm() {
 
           // If comprehensive professionalData was persisted
           if (prof.professionalData) {
-            const pd = prof.professionalData as Record<string, unknown>;
-            if (pd.personal && typeof pd.personal === "object") setPersonal((prev) => ({ ...prev, ...(pd.personal as Record<string, unknown>) }));
+            const pd = prof.professionalData;
+            if (pd.personal) setPersonal((prev) => ({ ...prev, ...pd.personal }));
             if (pd.registration) setRegistration((prev) => ({ ...prev, ...pd.registration }));
             if (pd.education?.qualificationsList) setQualifications(pd.education.qualificationsList);
             if (pd.specialization) setSpecialization((prev) => ({ ...prev, ...pd.specialization }));

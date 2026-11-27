@@ -1,5 +1,6 @@
 import type { ModuleKey, UserRole, VerificationStatus } from "@prisma/client";
 import { isDoctorProfileComplete } from "@/lib/doctor-profile";
+import { isLawyerProfileComplete } from "@/lib/lawyer-profile";
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/server/database/prisma";
 import { audit } from "@/server/services/audit-service";
@@ -40,6 +41,13 @@ export async function submitForReview(userId: string, module: ModuleKey) {
     const profile = await prisma.doctorProfile.findUnique({ where: { userId } });
     if (!isDoctorProfileComplete(profile)) {
       throw new AppError("Complete the professional profile before submitting it for review.", 400, "INCOMPLETE");
+    }
+  }
+  if (module === "LAWYERS") {
+    const profile = await prisma.lawyerProfile.findUnique({ where: { userId } });
+    const check = isLawyerProfileComplete(profile as Parameters<typeof isLawyerProfileComplete>[0]);
+    if (!check.complete) {
+      throw new AppError(`Cannot submit incomplete profile. Missing: ${check.missing.join(", ")}`, 400, "INCOMPLETE");
     }
   }
   const updated = await prisma.verificationRequest.update({
@@ -89,6 +97,13 @@ export async function reviewVerification(input: {
       },
     });
     if (status === "APPROVED") {
+      if (request.module === "LAWYERS") {
+        const lawyerProfile = await tx.lawyerProfile.findUnique({ where: { userId: request.userId } });
+        const check = isLawyerProfileComplete(lawyerProfile as Parameters<typeof isLawyerProfileComplete>[0]);
+        if (!check.complete) {
+          throw new AppError(`Cannot approve incomplete lawyer profile. Missing: ${check.missing.join(", ")}`, 400, "INCOMPLETE_PROFILE");
+        }
+      }
       await tx.user.update({ where: { id: request.userId }, data: { status: "ACTIVE" } });
     }
     if (status === "SUSPENDED") {
