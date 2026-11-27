@@ -1,0 +1,534 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { AppError } from "@/lib/errors";
+import { sandboxProof } from "@/server/services/payment-service";
+import { requireAdmin, requireUser, toPublicUser } from "@/server/auth/session";
+import { clearSession } from "@/server/auth/session";
+import { readJson } from "@/server/validate";
+import { forgotSchema, loginSchema, otpRequestSchema, otpVerifySchema, profileSettingsSchema, registerSchema, resetSchema } from "@/validations/auth";
+import { availabilitySchema, centreProfileSchema, doctorProfileSchema, entrepreneurProfileSchema, hostProfileSchema, investorProfileSchema, lawyerProfileSchema, salonProfileSchema, trainerProfileSchema } from "@/validations/profiles";
+import { forgotPassword, loginAccount, registerAccount, requestOtp, resetPassword, verifyOtp } from "@/server/services/auth-service";
+import { listDoctors, getPublicDoctor, doctorSlots, bookDoctor, saveDoctorProfile, getDoctorOnboardingDraft, saveDoctorAvailability, memberAppointments, providerAppointments, addPrescription, readPrescription, doctorPracticeSummary, assertDoctorApproved } from "@/server/services/doctor-service";
+import { listLawyers, getPublicLawyer, lawyerSlots, bookLawyer, saveLawyerProfile, saveLawyerAvailability, myConsultations } from "@/server/services/lawyer-service";
+import { listTrainers, getTrainer, trainerSlots, bookTrainerSession, listClasses, bookClass, purchasePackage, saveTrainerProfile, saveTrainerAvailability, myFitness, addProgress, upsertClass, upsertPackage, deactivatePackage } from "@/server/services/fitness-service";
+import { listSalons, listStylists, getSalon, salonSlots, bookSalon, saveSalonProfile, upsertService, upsertStylist, upsertOffer } from "@/server/services/glow-service";
+import { listCentres, getCentre, enroll, myEnrollments, saveCentre, addProgram, addBatch, addInstructor, awardBelt } from "@/server/services/martial-service";
+import { listEvents, getEvent, registerForEvent, myRegistrations, cancelRegistration, saveHost, saveEvent, reviewEvent } from "@/server/services/event-service";
+import * as venture from "@/server/services/venture-service";
+import { issueCheckInCode, redeemCheckIn } from "@/server/services/checkin-service";
+import { getConversation, listConversations, sendMessage, setBlocked } from "@/server/services/chat-service";
+import { createReview, myReviews } from "@/server/services/review-service";
+import { changeBookingStatus, rescheduleBooking } from "@/server/services/booking-service";
+import { confirmSandboxPayment, createRefund, verifyRazorpayCheckout, verifyWebhookSignature, markOrderPaid } from "@/server/services/payment-service";
+import { getOwnedFile, readStoredFile, savePrivateFile } from "@/server/services/file-service";
+import { submitForReview } from "@/server/services/verification-service";
+import { moduleForRole, reviewVerification } from "@/server/services/verification-service";
+import { adminOverview, createStaff, listUsers, listVerifications, setUserStatus } from "@/server/services/admin-service";
+import { memberSummary } from "@/server/services/member-service";
+import { audit } from "@/server/services/audit-service";
+import { prisma } from "@/server/database/prisma";
+import { isAdmin } from "@/lib/rbac";
+import type { ModuleKey } from "@prisma/client";
+
+function clientIp(request: Request) {
+  return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+}
+
+function search(request: Request) {
+  return new URL(request.url).searchParams;
+}
+
+async function fileResponse(fileId: string, userId: string, admin: boolean) {
+  const file = await getOwnedFile(fileId, userId, admin);
+  const bytes = await readStoredFile(file.storageKey);
+  return new NextResponse(new Uint8Array(bytes), {
+    headers: {
+      "Content-Type": file.mimeType,
+      "Content-Disposition": `inline; filename="${file.fileName.replace(/"/g, "")}"`,
+      "Cache-Control": "private, no-store",
+    },
+  });
+}
+
+export async function handleApi(request: Request, path: string[]): Promise<unknown> {
+  const method = request.method;
+  const [a, b, c, d] = path;
+  const key = `${method} ${path.join("/")}`;
+
+  if (key === "GET health") {
+    return { status: "ok", service: "fight-d-fear" };
+  }
+  if (key === "GET ready") {
+    await prisma.$queryRaw`SELECT 1`;
+    return { status: "ready" };
+  }
+  if (key === "POST auth/register") return registerAccount(await readJson(request, registerSchema));
+  if (key === "POST auth/login") {
+    const body = await readJson(request, loginSchema);
+    return loginAccount(body.email, body.password, clientIp(request));
+  }
+  if (key === "POST auth/logout") {
+    await clearSession();
+    return { loggedOut: true };
+  }
+  if (key === "GET auth/me") {
+    const user = await requireUser();
+    const verification = await prisma.verificationRequest.findFirst({ where: { userId: user.id } });
+    return { user: toPublicUser(user), verification };
+  }
+  if (key === "PUT auth/me") {
+    const user = await requireUser();
+    const body = await readJson(request, profileSettingsSchema);
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: { name: body.name, phone: body.phone || null, timezone: body.timezone },
+    });
+    if (user.role === "MEMBER") {
+      await prisma.memberProfile.upsert({
+        where: { userId: user.id },
+        create: { userId: user.id, city: body.city, bio: body.bio },
+        update: { city: body.city, bio: body.bio },
+      });
+    }
+    return { user: toPublicUser(updated) };
+  }
+  if (key === "POST auth/otp/request") {
+    const body = await readJson(request, otpRequestSchema);
+    return requestOtp(body.email, body.purpose);
+  }
+  if (key === "POST auth/otp/verify") {
+    const body = await readJson(request, otpVerifySchema);
+    return verifyOtp(body.email, body.code, body.purpose);
+  }
+  if (key === "POST auth/forgot-password") return forgotPassword((await readJson(request, forgotSchema)).email);
+  if (key === "POST auth/reset-password") {
+    const body = await readJson(request, resetSchema);
+    return resetPassword(body.token, body.password);
+  }
+  if (key === "POST contact") {
+    const body = await readJson(request, z.object({ name: z.string().min(2), email: z.string().email(), topic: z.string().min(2), message: z.string().min(10).max(2000) }));
+    return prisma.contactMessage.create({ data: body });
+  }
+  if (key === "POST support") {
+    const user = await requireUser();
+    const body = await readJson(request, z.object({ subject: z.string().min(3).max(120), body: z.string().min(10).max(4000) }));
+    return prisma.supportTicket.create({ data: { userId: user.id, subject: body.subject, body: body.body } });
+  }
+
+  if (a === "doctors" && method === "GET" && !b) return listDoctors(search(request));
+  if (a === "doctors" && b && c === "slots" && method === "GET") return doctorSlots(b);
+  if (a === "doctors" && b && c === "appointments" && method === "POST") {
+    const user = await requireUser(["MEMBER"]);
+    const body = await readJson(request, z.object({ startsAt: z.string(), mode: z.enum(["ONLINE", "IN_PERSON"]) }));
+    return bookDoctor({ member: user, doctorUserId: b, startsAt: body.startsAt, mode: body.mode, idempotencyKey: request.headers.get("idempotency-key") || undefined });
+  }
+  if (a === "doctors" && b && !c && method === "GET" && b !== "appointments" && b !== "provider") return getPublicDoctor(b);
+  if (key === "GET doctors/appointments/me") return memberAppointments((await requireUser(["MEMBER"])).id);
+  if (key === "GET doctors/provider/draft") {
+    const user = await requireUser(["DOCTOR"]);
+    return getDoctorOnboardingDraft(user.id);
+  }
+  if ((key === "POST doctors/provider/profile" || key === "PUT doctors/provider/profile")) {
+    const user = await requireUser(["DOCTOR"]);
+    const raw = await request.clone().json();
+    const validated = doctorProfileSchema.parse(raw);
+    return saveDoctorProfile(user.id, validated, raw.professionalData);
+  }
+  if (key === "GET doctors/provider/appointments") return providerAppointments((await requireUser(["DOCTOR"])).id);
+  if (key === "GET doctors/provider/summary") return doctorPracticeSummary((await requireUser(["DOCTOR"])).id);
+  if (a === "doctors" && b === "provider" && c === "appointments" && d && method === "POST") {
+    const user = await requireUser(["DOCTOR"]);
+    await assertDoctorApproved(user.id);
+    const body = await readJson(request, z.object({ status: z.enum(["CONFIRMED", "REJECTED", "COMPLETED", "NO_SHOW", "IN_PROGRESS"]), reason: z.string().max(300).optional() }));
+    return changeBookingStatus({ bookingId: d, actorId: user.id, actorIsProvider: true, next: body.status, reason: body.reason });
+  }
+  if (key === "POST doctors/provider/availability") {
+    const user = await requireUser(["DOCTOR"]);
+    return saveDoctorAvailability(user.id, (await readJson(request, availabilitySchema)).rules);
+  }
+  if (key === "POST doctors/provider/prescriptions") {
+    const user = await requireUser(["DOCTOR"]);
+    const body = await readJson(request, z.object({ bookingId: z.string(), content: z.string().min(2).max(5000) }));
+    return addPrescription(user.id, body.bookingId, body.content);
+  }
+  if (a === "doctors" && b === "prescriptions" && c && method === "GET") return readPrescription((await requireUser()).id, c);
+  if (key === "POST doctors/provider/submit") return submitForReview((await requireUser(["DOCTOR"])).id, "DOCTORS");
+
+  if (key === "GET marketplace/providers") {
+    const category = search(request).get("category");
+    if (category && category !== "WOMEN_LAWYER") throw new AppError("This marketplace category is outside the eight-module scope.", 404, "NOT_FOUND");
+    return listLawyers(search(request));
+  }
+  if (a === "marketplace" && b === "providers" && c && d === "slots") return lawyerSlots(c);
+  if (a === "marketplace" && b === "providers" && c && d === "bookings" && method === "POST") {
+    const user = await requireUser(["MEMBER"]);
+    const body = await readJson(request, z.object({ startsAt: z.string(), mode: z.enum(["ONLINE", "IN_PERSON"]) }));
+    return bookLawyer({ member: user, lawyerUserId: c, startsAt: body.startsAt, mode: body.mode, idempotencyKey: request.headers.get("idempotency-key") || undefined });
+  }
+  if (a === "marketplace" && b === "providers" && c && !d) return getPublicLawyer(c);
+  if (key === "POST lawyer/provider/profile" || key === "PUT lawyer/provider/profile") return saveLawyerProfile((await requireUser(["LAWYER"])).id, await readJson(request, lawyerProfileSchema));
+  if (key === "POST lawyer/provider/availability") return saveLawyerAvailability((await requireUser(["LAWYER"])).id, (await readJson(request, availabilitySchema)).rules);
+  if (key === "GET lawyer/consultations/me") return myConsultations((await requireUser(["MEMBER"])).id);
+  if (key === "POST lawyer/provider/submit") return submitForReview((await requireUser(["LAWYER"])).id, "LAWYERS");
+
+  if (key === "GET fitness/trainers") return listTrainers(search(request));
+  if (a === "fitness" && b === "trainers" && c && d === "bookings" && method === "POST") {
+    const user = await requireUser(["MEMBER"]);
+    const body = await readJson(request, z.object({ startsAt: z.string(), mode: z.enum(["ONLINE", "IN_PERSON"]) }));
+    return bookTrainerSession({ member: user, trainerUserId: c, startsAt: body.startsAt, mode: body.mode, idempotencyKey: request.headers.get("idempotency-key") || undefined });
+  }
+  if (a === "fitness" && b === "trainers" && c && !d) return getTrainer(c);
+  if (a === "fitness" && b === "trainers" && c === undefined) return listTrainers(search(request));
+  if (key === "GET fitness/trainers") return listTrainers(search(request));
+  if (a === "fitness" && b === "trainers" && c && method === "GET" && !d) return getTrainer(c);
+  if (key === "GET fitness/bookings/me" || key === "GET fitness/my-bookings") return myFitness((await requireUser(["MEMBER"])).id);
+  if (key === "GET fitness/classes") return listClasses();
+  if (key === "POST fitness/classes") return upsertClass((await requireUser(["FITNESS_TRAINER"])).id, await readJson(request, z.object({ id: z.string().optional(), title: z.string().min(2), description: z.string().min(2), fee: z.string(), mode: z.string(), capacity: z.number().int().positive(), startsAt: z.string(), endsAt: z.string() })));
+  if (key === "POST fitness/classes/book") {
+    const user = await requireUser(["MEMBER"]);
+    const body = await readJson(request, z.object({ classId: z.string() }));
+    return bookClass(user, body.classId, request.headers.get("idempotency-key") || undefined);
+  }
+  if (key === "POST fitness/packages") return purchasePackage(await requireUser(["MEMBER"]), (await readJson(request, z.object({ packageId: z.string() }))).packageId);
+  if (key === "POST fitness/trainer/packages") return upsertPackage((await requireUser(["FITNESS_TRAINER"])).id, await readJson(request, z.object({ id: z.string().optional(), name: z.string().min(2), description: z.string().min(2), sessions: z.number().int().positive(), price: z.string() })));
+  if (a === "fitness" && b === "trainer" && c === "package" && d === "delete") {
+    const id = path[4];
+    if (method === "GET") throw new AppError("Use POST or DELETE to deactivate a package.", 405, "METHOD_NOT_ALLOWED");
+    if (method === "POST" || method === "DELETE") return deactivatePackage((await requireUser(["FITNESS_TRAINER"])).id, id);
+  }
+  if (key === "POST fitness/trainer/profile" || key === "PUT fitness/trainer/profile") return saveTrainerProfile((await requireUser(["FITNESS_TRAINER"])).id, await readJson(request, trainerProfileSchema));
+  if (key === "POST fitness/trainer/availability") return saveTrainerAvailability((await requireUser(["FITNESS_TRAINER"])).id, (await readJson(request, availabilitySchema)).rules);
+  if (key === "POST fitness/trainer/progress") {
+    const user = await requireUser(["FITNESS_TRAINER"]);
+    const body = await readJson(request, z.object({ memberId: z.string(), metric: z.string().min(2), value: z.string().min(1), note: z.string().min(2) }));
+    return addProgress(user.id, body.memberId, body.metric, body.value, body.note);
+  }
+  if (key === "POST fitness/trainer/submit") return submitForReview((await requireUser(["FITNESS_TRAINER"])).id, "FITNESS");
+  if (key === "GET fitness/trainers" ) return listTrainers(search(request));
+  if (a === "fitness" && b === "trainers" && c && method === "GET" && d === "slots") return trainerSlots(c);
+
+  if (["POST qr-checkin", "POST fitness/qr/check-in", "POST fitness/user/check-in", "POST fitness/api/qr-checkin"].includes(key)) {
+    const user = await requireUser();
+    const body = await readJson(request, z.object({ token: z.string().optional(), subjectType: z.string().optional(), subjectId: z.string().optional() }));
+    if (body.token) return redeemCheckIn(user.id, body.token);
+    if (!body.subjectType || !body.subjectId) throw new AppError("Provide a check-in token or a booking to generate one.", 400, "VALIDATION_ERROR");
+    return issueCheckInCode(user.id, body.subjectType, body.subjectId);
+  }
+
+  if (key === "GET glow/salons") return listSalons(search(request));
+  if (key === "GET glow/stylists") return listStylists(search(request));
+  if (a === "glow" && b === "salons" && c && d === "slots") return salonSlots(c, search(request).get("serviceId") || "", search(request).get("stylistId") || undefined);
+  if (a === "glow" && b === "salons" && c && !d) return getSalon(c);
+  if (key === "POST glow/bookings") {
+    const user = await requireUser(["MEMBER"]);
+    const body = await readJson(request, z.object({ salonId: z.string(), serviceId: z.string(), stylistId: z.string().optional(), startsAt: z.string() }));
+    return bookSalon({ member: user, ...body, idempotencyKey: request.headers.get("idempotency-key") || undefined });
+  }
+  if (key === "GET glow/bookings/me") return prisma.booking.findMany({ where: { memberId: (await requireUser(["MEMBER"])).id, module: "GLOW_SPACE" }, orderBy: { startsAt: "desc" } });
+  if (key === "POST glow/provider/profile" || key === "PUT glow/provider/profile") return saveSalonProfile((await requireUser(["SALON_OWNER"])).id, await readJson(request, salonProfileSchema));
+  if (key === "POST glow/services" || key === "POST glow/provider/services") return upsertService((await requireUser(["SALON_OWNER"])).id, await readJson(request, z.object({ id: z.string().optional(), name: z.string().min(2), category: z.string().min(2), description: z.string().min(2), durationMin: z.number().int().positive(), bufferMin: z.number().int().min(0), price: z.string(), mode: z.string(), stylistId: z.string().optional(), active: z.boolean().optional() })));
+  if (key === "POST glow/provider/stylists") return upsertStylist((await requireUser(["SALON_OWNER"])).id, await readJson(request, z.object({ id: z.string().optional(), name: z.string().min(2), phone: z.string().optional(), email: z.string().optional(), specialization: z.string().min(2), experienceYears: z.number().int().min(0), bio: z.string().min(2) })));
+  if (key === "POST glow/provider/offers") return upsertOffer((await requireUser(["SALON_OWNER"])).id, await readJson(request, z.object({ title: z.string().min(2), percentOff: z.number().int() })));
+  if (key === "POST glow/provider/submit") return submitForReview((await requireUser(["SALON_OWNER"])).id, "GLOW_SPACE");
+
+  if (key === "GET martial-arts/centres") return listCentres(search(request));
+  if (a === "martial-arts" && b === "centres" && c && !d) return getCentre(c);
+  if (key === "POST martial-arts/enroll") return enroll(await requireUser(["MEMBER"]), (await readJson(request, z.object({ batchId: z.string() }))).batchId);
+  if (key === "GET martial-arts/my-enrollments") return myEnrollments((await requireUser(["MEMBER"])).id);
+  if (key === "POST martial-arts/centre/profile") return saveCentre((await requireUser(["MARTIAL_ARTS_CENTRE"])).id, await readJson(request, centreProfileSchema));
+  if (key === "POST martial-arts/centre/programs") return addProgram((await requireUser(["MARTIAL_ARTS_CENTRE"])).id, await readJson(request, z.object({ discipline: z.string().min(2), title: z.string().min(2), description: z.string().min(2), fee: z.string(), mode: z.string(), durationWeeks: z.number().int().positive() })));
+  if (key === "POST martial-arts/centre/batches") return addBatch((await requireUser(["MARTIAL_ARTS_CENTRE"])).id, await readJson(request, z.object({ programId: z.string(), name: z.string().min(2), days: z.string().min(2), startMinute: z.number().int(), endMinute: z.number().int(), capacity: z.number().int().positive() })));
+  if (key === "POST martial-arts/centre/instructors") return addInstructor((await requireUser(["MARTIAL_ARTS_CENTRE"])).id, await readJson(request, z.object({ name: z.string().min(2), credentials: z.string().min(2), bio: z.string().min(2) })));
+  if (key === "POST martial-arts/centre/belts") {
+    const user = await requireUser(["MARTIAL_ARTS_CENTRE"]);
+    const body = await readJson(request, z.object({ enrollmentId: z.string(), belt: z.string().min(2), notes: z.string().optional() }));
+    return awardBelt(user.id, body.enrollmentId, body.belt, body.notes);
+  }
+  if (key === "POST martial-arts/centre/submit") return submitForReview((await requireUser(["MARTIAL_ARTS_CENTRE"])).id, "MARTIAL_ARTS");
+
+  if (key === "GET women-events") return listEvents(search(request));
+  if (a === "women-events" && b && c === "register" && method === "POST") {
+    const user = await requireUser(["MEMBER"]);
+    const body = await readJson(request, z.object({ ticketTypeId: z.string(), quantity: z.number().int() }));
+    return registerForEvent(user, b, body.ticketTypeId, body.quantity);
+  }
+  if (a === "women-events" && b && !c && method === "GET" && !["registrations", "host"].includes(b)) return getEvent(b);
+  if (key === "GET women-events/registrations/me") return myRegistrations((await requireUser(["MEMBER"])).id);
+  if (a === "women-events" && b === "registrations" && c && d === "cancel") return cancelRegistration((await requireUser(["MEMBER"])).id, c);
+  if (key === "POST women-events/host/profile") return saveHost((await requireUser(["EVENT_HOST"])).id, await readJson(request, hostProfileSchema));
+  if (key === "POST women-events/host/events") return saveEvent((await requireUser(["EVENT_HOST"])).id, await readJson(request, z.object({ id: z.string().optional(), title: z.string().min(3), category: z.string().min(2), description: z.string().min(10), organizerName: z.string().min(2), startsAt: z.string(), endsAt: z.string(), mode: z.string(), venue: z.string().optional(), meetingLink: z.string().optional(), registrationDeadline: z.string(), cancellationPolicy: z.string().min(5), tickets: z.array(z.object({ name: z.string(), price: z.string(), capacity: z.number().int().positive() })).min(1), submit: z.boolean().optional() })));
+  if (key === "POST women-events/host/submit") return submitForReview((await requireUser(["EVENT_HOST"])).id, "EVENTS");
+
+  if (key === "POST entrepreneur/profile") return venture.saveEntrepreneur((await requireUser(["ENTREPRENEUR"])).id, await readJson(request, entrepreneurProfileSchema));
+  if (key === "GET entrepreneur/proposals") return venture.myProposals((await requireUser(["ENTREPRENEUR"])).id);
+  if (key === "POST entrepreneur/proposals") return venture.saveProposal((await requireUser(["ENTREPRENEUR"])).id, await readJson(request, proposalBody));
+  if (key === "GET entrepreneur/interests") return venture.founderWallet((await requireUser(["ENTREPRENEUR"])).id);
+  if (key === "GET entrepreneur/questions") {
+    const user = await requireUser(["ENTREPRENEUR"]);
+    const profile = await prisma.entrepreneurProfile.findUnique({ where: { userId: user.id } });
+    return prisma.proposalQuestion.findMany({ where: { proposal: { entrepreneurId: profile?.id || "" } }, orderBy: { createdAt: "desc" } });
+  }
+  if (a === "entrepreneur" && b === "questions" && c && method === "POST") return venture.answerQuestion((await requireUser(["ENTREPRENEUR"])).id, c, (await readJson(request, z.object({ answer: z.string().min(2) }))).answer);
+  if (key === "POST entrepreneur/submit") return submitForReview((await requireUser(["ENTREPRENEUR"])).id, "ENTREPRENEURS");
+  if (key === "GET entrepreneur/investors") return venture.listInvestorsForFounder(search(request));
+
+  if (key === "GET investor/marketplace") return venture.marketplace((await requireUser(["INVESTOR"])).id, search(request));
+  if (a === "investor" && b === "proposals" && c && !d && method === "GET") return venture.proposalForInvestor((await requireUser(["INVESTOR"])).id, c);
+  if (key === "POST investor/interest") {
+    const user = await requireUser(["INVESTOR"]);
+    const body = await readJson(request, z.object({ proposalId: z.string(), message: z.string().min(2).max(1000) }));
+    return venture.expressInterest(user.id, body.proposalId, body.message);
+  }
+  if (key === "POST investor/invest") {
+    const user = await requireUser(["INVESTOR"]);
+    const body = await readJson(request, z.object({ proposalId: z.string(), amount: z.string(), note: z.string().min(2).max(500) }));
+    return venture.sandboxInvest(user.id, body.proposalId, body.amount, body.note);
+  }
+  if (key === "POST investor/questions") {
+    const user = await requireUser(["INVESTOR"]);
+    const body = await readJson(request, z.object({ proposalId: z.string(), question: z.string().min(5).max(1000) }));
+    return venture.askQuestion(user.id, body.proposalId, body.question);
+  }
+  if (key === "POST investor/meetings") {
+    const user = await requireUser(["INVESTOR"]);
+    const body = await readJson(request, z.object({ proposalId: z.string(), startsAt: z.string(), note: z.string().optional() }));
+    return venture.requestMeeting(user.id, body.proposalId, body.startsAt, body.note);
+  }
+  if (method === "POST" && ((a === "investor" && b === "proposals" && d === "create-order") || (a === "investor" && b === "proposal" && d === "create-order"))) {
+    return venture.createUnlockOrder((await requireUser(["INVESTOR"])).id, c);
+  }
+  if (a === "investor" && b === "proposals" && d === "save" && method === "POST") return venture.saveProposalBookmark((await requireUser(["INVESTOR"])).id, c);
+  if (key === "POST investor/profile") return venture.saveInvestor((await requireUser(["INVESTOR"])).id, await readJson(request, investorProfileSchema));
+  if (key === "GET investor/portfolio") return venture.portfolio((await requireUser(["INVESTOR"])).id);
+  if (key === "POST investor/submit") return submitForReview((await requireUser(["INVESTOR"])).id, "INVESTORS");
+  if (a === "meetings" && b && method === "POST") {
+    const user = await requireUser();
+    const body = await readJson(request, z.object({ status: z.enum(["ACCEPTED", "DECLINED", "CANCELLED"]) }));
+    return venture.respondMeeting(user.id, b, body.status);
+  }
+
+  if (a === "payments" && b === "orders" && c && method === "GET") {
+    const user = await requireUser();
+    const order = await prisma.paymentOrder.findFirst({
+      where: { id: c, userId: user.id },
+      include: { booking: { include: { provider: { select: { name: true } } } } },
+    });
+    if (!order) throw new AppError("Payment order not found.", 404, "NOT_FOUND");
+    return { ...order, sandboxProof: order.provider === "SANDBOX" ? sandboxProof(order.id) : null, razorpayKeyId: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || null };
+  }
+  if (key === "POST payments/sandbox/confirm") {
+    const user = await requireUser();
+    const body = await readJson(request, z.object({ orderId: z.string(), proof: z.string() }));
+    return confirmSandboxPayment(user.id, body.orderId, body.proof);
+  }
+  if (key === "POST payments/razorpay/verify") {
+    const user = await requireUser();
+    const body = await readJson(request, z.object({ orderId: z.string(), razorpayOrderId: z.string(), razorpayPaymentId: z.string(), razorpaySignature: z.string() }));
+    return verifyRazorpayCheckout({ userId: user.id, ...body });
+  }
+  if (key === "POST payments/razorpay/webhook") {
+    const raw = await request.text();
+    if (!verifyWebhookSignature(raw, request.headers.get("x-razorpay-signature"))) {
+      throw new AppError("Webhook signature was rejected.", 401, "WEBHOOK_REJECTED");
+    }
+    const payload = JSON.parse(raw) as { event?: string; payload?: { payment?: { entity?: { id?: string; order_id?: string; amount?: number } } } };
+    const entity = payload.payload?.payment?.entity;
+    if (!entity?.order_id || !entity.id || !Number.isInteger(entity.amount)) {
+      throw new AppError("Webhook payload was incomplete.", 400, "INVALID_WEBHOOK");
+    }
+    const order = await prisma.paymentOrder.findFirst({ where: { providerOrderId: entity.order_id } });
+    if (!order || order.amountMinor !== entity.amount) throw new AppError("Webhook amount did not match the order.", 409, "AMOUNT_MISMATCH");
+    await markOrderPaid(order.id, `razorpay:${entity.id}`, payload as object, entity.id);
+    return { received: true };
+  }
+  if (key === "GET payments/me") return prisma.paymentOrder.findMany({ where: { userId: (await requireUser()).id }, orderBy: { createdAt: "desc" }, take: 50 });
+
+  if (key === "GET notifications") {
+    const user = await requireUser();
+    const items = await prisma.notification.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" }, take: 50 });
+    const unread = items.filter((item) => !item.readAt).length;
+    return { items, unread };
+  }
+  if (key === "POST notifications/read") {
+    const user = await requireUser();
+    const body = await readJson(request, z.object({ id: z.string().optional(), all: z.boolean().optional() }));
+    if (body.all) await prisma.notification.updateMany({ where: { userId: user.id, readAt: null }, data: { readAt: new Date() } });
+    else if (body.id) await prisma.notification.updateMany({ where: { id: body.id, userId: user.id }, data: { readAt: new Date() } });
+    return { updated: true };
+  }
+  if (key === "GET notifications/stream") {
+    const user = await requireUser();
+    const encoder = new TextEncoder();
+    let timer: NodeJS.Timeout | undefined;
+    const stream = new ReadableStream({
+      start(controller) {
+        const send = async () => {
+          const unread = await prisma.notification.count({ where: { userId: user.id, readAt: null } });
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ unread })}\n\n`));
+        };
+        void send();
+        timer = setInterval(() => void send().catch(() => undefined), 8000);
+      },
+      cancel() {
+        if (timer) clearInterval(timer);
+      },
+    });
+    return new Response(stream, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive" } });
+  }
+  if (key === "POST notifications/preferences") {
+    const user = await requireUser();
+    const body = await readJson(request, z.object({ channel: z.string().min(2), emailEnabled: z.boolean(), inAppEnabled: z.boolean() }));
+    return prisma.notificationPreference.upsert({
+      where: { userId_channel: { userId: user.id, channel: body.channel } },
+      create: { userId: user.id, ...body },
+      update: { emailEnabled: body.emailEnabled, inAppEnabled: body.inAppEnabled },
+    });
+  }
+
+  if (key === "GET conversations") return listConversations((await requireUser()).id);
+  if (a === "conversations" && b && c === "messages" && method === "POST") return sendMessage((await requireUser()).id, b, (await readJson(request, z.object({ body: z.string() }))).body);
+  if (a === "conversations" && b && c === "block" && method === "POST") return setBlocked((await requireUser()).id, b, (await readJson(request, z.object({ blocked: z.boolean() }))).blocked);
+  if (a === "conversations" && b && !c && method === "GET") return getConversation((await requireUser()).id, b);
+
+  if (key === "POST reviews") {
+    const user = await requireUser(["MEMBER"]);
+    const body = await readJson(request, z.object({ bookingId: z.string(), rating: z.number().int(), comment: z.string().min(2).max(1000) }));
+    return createReview(user.id, body.bookingId, body.rating, body.comment);
+  }
+  if (key === "GET reviews/me") return myReviews((await requireUser()).id);
+
+  if (a === "bookings" && b && c === "cancel") {
+    const user = await requireUser();
+    const body = await readJson(request, z.object({ reason: z.string().max(300).optional() }));
+    const booking = await prisma.booking.findUnique({ where: { id: b } });
+    if (!booking) throw new AppError("Booking not found.", 404, "NOT_FOUND");
+    return changeBookingStatus({ bookingId: b, actorId: user.id, actorIsProvider: booking.providerId === user.id, next: "CANCELLED", reason: body.reason });
+  }
+  if (a === "bookings" && b && c === "reschedule") {
+    const user = await requireUser(["MEMBER"]);
+    const body = await readJson(request, z.object({ startsAt: z.string(), endsAt: z.string() }));
+    return rescheduleBooking({ bookingId: b, memberId: user.id, startsAt: new Date(body.startsAt), endsAt: new Date(body.endsAt) });
+  }
+
+  if (key === "POST uploads") {
+    const user = await requireUser();
+    const form = await request.formData();
+    const file = form.get("file");
+    if (!(file instanceof File)) throw new AppError("Choose a file to upload.", 400, "INVALID_FILE");
+    const saved = await savePrivateFile({
+      ownerId: user.id,
+      bytes: Buffer.from(await file.arrayBuffer()),
+      mimeType: file.type,
+      fileName: file.name,
+      purpose: String(form.get("purpose") || "verification"),
+      visibility: form.get("visibility") === "PUBLIC" ? "PUBLIC" : "PRIVATE",
+    });
+    const moduleName = moduleForRole(user.role);
+    if (moduleName && String(form.get("purpose") || "") === "verification") {
+      const requestRow = await prisma.verificationRequest.findUnique({ where: { userId_module: { userId: user.id, module: moduleName } } });
+      if (requestRow) {
+        await prisma.verificationDocument.create({ data: { requestId: requestRow.id, fileId: saved.id, kind: String(form.get("kind") || "document") } });
+      }
+    }
+    return { id: saved.id, fileName: saved.fileName };
+  }
+  if (a === "files" && b && method === "GET") {
+    const user = await requireUser();
+    return fileResponse(b, user.id, isAdmin(user.role));
+  }
+
+  if (key === "GET member/summary") return memberSummary((await requireUser(["MEMBER"])).id);
+  if (key === "GET admin/stats") {
+    await requireAdmin();
+    return adminOverview();
+  }
+  if (key === "GET admin/verifications") {
+    await requireAdmin();
+    const moduleName = search(request).get("module");
+    if (!moduleName) throw new AppError("Choose a module.", 400, "VALIDATION_ERROR");
+    return listVerifications(moduleName as ModuleKey, search(request).get("status") || undefined);
+  }
+  if (a === "admin" && b === "verifications" && c && method === "POST") {
+    const admin = await requireAdmin();
+    const body = await readJson(request, z.object({ decision: z.enum(["APPROVED", "REJECTED", "CHANGES_REQUESTED", "SUSPENDED"]), note: z.string().max(500).optional() }));
+    return reviewVerification({ actorId: admin.id, requestId: c, decision: body.decision, note: body.note });
+  }
+  if (key === "GET admin/users") {
+    await requireAdmin();
+    return listUsers(search(request));
+  }
+  if (a === "admin" && b === "users" && c && method === "POST") {
+    const admin = await requireAdmin();
+    if (key.startsWith("POST") && !isAdmin(admin.role)) throw new AppError("Administrator access is required.", 403, "FORBIDDEN");
+    const body = await readJson(request, z.object({ status: z.enum(["ACTIVE", "SUSPENDED", "DEACTIVATED"]), reason: z.string().min(3).max(300) }));
+    return setUserStatus(admin.id, admin.role, c, body.status, body.reason);
+  }
+  if (a === "admin" && b === "events" && c && method === "POST") {
+    const admin = await requireAdmin();
+    const body = await readJson(request, z.object({ decision: z.enum(["PUBLISHED", "REJECTED", "CHANGES_REQUESTED"]), note: z.string().optional() }));
+    return reviewEvent(admin.id, c, body.decision, body.note);
+  }
+  if (a === "admin" && b === "proposals" && c && method === "POST") {
+    const admin = await requireAdmin();
+    const body = await readJson(request, z.object({ decision: z.enum(["PUBLISHED", "REJECTED", "CHANGES_REQUESTED"]), note: z.string().optional() }));
+    return venture.reviewProposal(admin.id, c, body.decision, body.note);
+  }
+  if (key === "POST admin/refunds") {
+    const admin = await requireAdmin();
+    const body = await readJson(request, z.object({ orderId: z.string(), amountMinor: z.number().int().positive(), reason: z.string().min(3), idempotencyKey: z.string().min(8) }));
+    return createRefund({ actorId: admin.id, ...body });
+  }
+  if (key === "GET admin/audit") {
+    await requireAdmin();
+    return prisma.auditLog.findMany({ orderBy: { createdAt: "desc" }, take: 100 });
+  }
+  if (key === "POST admin/staff") {
+    const admin = await requireAdmin();
+    return createStaff(admin.role, await readJson(request, z.object({ name: z.string().min(2), email: z.string().email(), password: z.string().min(10), role: z.enum(["ADMIN", "SUPER_ADMIN"]) })));
+  }
+  if (key === "GET admin/settings") {
+    await requireAdmin();
+    return prisma.platformSetting.findMany();
+  }
+  if (key === "POST admin/settings") {
+    const admin = await requireAdmin();
+    const body = await readJson(request, z.object({ key: z.enum(["commission_bps", "cancel_window_hours", "unpaid_hold_minutes"]), value: z.string().regex(/^\d+$/) }));
+    const saved = await prisma.platformSetting.upsert({ where: { key: body.key }, create: body, update: { value: body.value } });
+    await audit({ actorId: admin.id, action: "UPDATE_SETTING", resourceType: "PlatformSetting", resourceId: saved.key, reason: body.value });
+    return saved;
+  }
+  if (key === "GET admin/export/bookings") {
+    await requireAdmin();
+    const rows = await prisma.booking.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 1000,
+      select: { id: true, module: true, status: true, amountMinor: true, startsAt: true, createdAt: true },
+    });
+    const csv = ["id,module,status,amountMinor,startsAt,createdAt", ...rows.map((row) => `${row.id},${row.module},${row.status},${row.amountMinor},${row.startsAt.toISOString()},${row.createdAt.toISOString()}`)].join("\n");
+    return new NextResponse(csv, { headers: { "Content-Type": "text/csv", "Content-Disposition": "attachment; filename=bookings.csv" } });
+  }
+
+  if (method === "GET" && a === "fitness" && path.includes("delete")) {
+    throw new AppError("Use POST or DELETE to deactivate a package.", 405, "METHOD_NOT_ALLOWED");
+  }
+
+  throw new AppError("This endpoint does not exist.", 404, "NOT_FOUND");
+}
+
+const proposalBody = z.object({
+  id: z.string().optional(),
+  title: z.string().min(3),
+  summary: z.string().min(10),
+  problem: z.string().min(10),
+  solution: z.string().min(10),
+  targetMarket: z.string().min(2),
+  businessModel: z.string().min(2),
+  revenueModel: z.string().min(2),
+  stage: z.string().min(2),
+  funding: z.string(),
+  useOfFunds: z.string().min(2),
+  projections: z.string().min(2),
+  team: z.string().min(2),
+  visibility: z.enum(["PUBLIC", "RESTRICTED"]),
+  submit: z.boolean().optional(),
+});

@@ -1,0 +1,43 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: fightdfear
+          POSTGRES_PASSWORD: fightdfear
+          POSTGRES_DB: fightdfear
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fightdfear"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      APP_ENV: test
+      APP_ORIGIN: http://localhost:3000
+      DATABASE_URL: postgresql://fightdfear:fightdfear@localhost:5432/fightdfear?schema=public
+      AUTH_SECRET: ci-only-auth-secret-not-for-production-use
+      SANDBOX_PAYMENT_SECRET: ci-only-sandbox-secret
+      LIVE_INVESTMENT_APPROVED: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx prisma migrate deploy
+      - run: npx tsc --noEmit
+      - run: npx next lint
+      - run: npx vitest run
+      - run: npm run build

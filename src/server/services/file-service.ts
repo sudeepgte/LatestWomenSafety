@@ -1,0 +1,81 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { AppError } from "@/lib/errors";
+import { prisma } from "@/server/database/prisma";
+
+const MAX_BYTES = 8 * 1024 * 1024;
+const ALLOWED = new Map<string, string[]>([
+  ["application/pdf", ["%PDF"]],
+  ["image/png", ["\u0089PNG"]],
+  ["image/jpeg", ["\u00ff\u00d8\u00ff"]],
+  ["image/webp", ["RIFF"]],
+]);
+
+function rootDir() {
+  return path.join(process.cwd(), "storage", "private");
+}
+
+export function assertUpload(bytes: Buffer, mimeType: string, fileName: string) {
+  if (bytes.length === 0 || bytes.length > MAX_BYTES) {
+    throw new AppError("Files must be between 1 byte and 8 MB.", 400, "INVALID_FILE");
+  }
+  const signatures = ALLOWED.get(mimeType);
+  if (!signatures) throw new AppError("Upload a PDF, JPEG, PNG, or WebP file.", 400, "INVALID_FILE");
+  const header = bytes.subarray(0, 16).toString("latin1");
+  if (!signatures.some((signature) => header.startsWith(signature))) {
+    throw new AppError("The file contents do not match its type.", 400, "INVALID_FILE");
+  }
+  if (mimeType === "image/webp" && !bytes.subarray(0, 16).toString("latin1").includes("WEBP")) {
+    throw new AppError("The file contents do not match its type.", 400, "INVALID_FILE");
+  }
+  if (!/^[\w.\- ()]{1,120}$/.test(fileName)) {
+    throw new AppError("Use a simpler file name.", 400, "INVALID_FILE");
+  }
+}
+
+export async function savePrivateFile(input: {
+  ownerId: string;
+  bytes: Buffer;
+  mimeType: string;
+  fileName: string;
+  purpose: string;
+  visibility?: "PUBLIC" | "PRIVATE";
+}) {
+  assertUpload(input.bytes, input.mimeType, input.fileName);
+  const storageKey = `${input.ownerId}/${randomUUID()}`;
+  const fullPath = path.join(rootDir(), storageKey);
+  await mkdir(path.dirname(fullPath), { recursive: true });
+  await writeFile(fullPath, input.bytes);
+  return prisma.uploadedFile.create({
+    data: {
+      ownerId: input.ownerId,
+      storageKey,
+      fileName: input.fileName,
+      mimeType: input.mimeType,
+      sizeBytes: input.bytes.length,
+      purpose: input.purpose,
+      visibility: input.visibility ?? "PRIVATE",
+    },
+  });
+}
+
+export async function readStoredFile(storageKey: string) {
+  if (storageKey.includes("..") || path.isAbsolute(storageKey)) {
+    throw new AppError("File not found.", 404, "NOT_FOUND");
+  }
+  const fullPath = path.join(rootDir(), storageKey);
+  return readFile(fullPath);
+}
+
+export async function getOwnedFile(fileId: string, userId: string, allowAdmin: boolean) {
+  const file = await prisma.uploadedFile.findUnique({ where: { id: fileId } });
+  if (!file) throw new AppError("File not found.", 404, "NOT_FOUND");
+  if (file.visibility === "PUBLIC") return file;
+  if (file.ownerId === userId || allowAdmin) return file;
+  const sharedDocument = await prisma.verificationDocument.findFirst({
+    where: { fileId, request: { userId } },
+  });
+  if (!sharedDocument) throw new AppError("You do not have access to this file.", 403, "FORBIDDEN");
+  return file;
+}
