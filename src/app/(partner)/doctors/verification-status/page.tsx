@@ -6,7 +6,7 @@ import { prisma } from "@/server/database/prisma";
 import { ROLE_LABELS, verificationCopy } from "@/config/status";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import { VerificationBanner } from "@/components/common/status-badge";
-import { doctorNav, doctorNavGroups } from "@/features/doctors/nav";
+import { DOCTOR_LOCKED_WHEN_NOT_APPROVED, doctorNav, doctorNavGroups } from "@/features/doctors/nav";
 import { isDoctorProfileComplete } from "@/lib/doctor-profile";
 
 export const dynamic = "force-dynamic";
@@ -29,8 +29,16 @@ export default async function VerificationStatusPage() {
     ["Document uploaded", (verification?.documents.length ?? 0) > 0],
     ["Submitted for review", Boolean(verification?.submittedAt)],
   ] as const;
+  const unlocked = complete && verification?.status === "APPROVED" && user.status === "ACTIVE";
   return (
-    <DashboardShell homeHref="/doctors/dashboard" name={user.name} roleLabel={ROLE_LABELS.DOCTOR} links={doctorNav} groups={doctorNavGroups}>
+    <DashboardShell
+      homeHref="/doctors/dashboard"
+      name={user.name}
+      roleLabel={ROLE_LABELS.DOCTOR}
+      links={doctorNav}
+      groups={doctorNavGroups}
+      lockedHrefs={unlocked ? [] : DOCTOR_LOCKED_WHEN_NOT_APPROVED}
+    >
       <section>
         <p className="text-xs font-bold tracking-[0.16em] text-[var(--primary-button)]">ACCOUNT</p>
         <h1 className="page-title mt-1">Verification</h1>
@@ -64,7 +72,16 @@ export default async function VerificationStatusPage() {
               </dl>
             ) : <p className="mt-3 text-muted">No professional profile saved yet.</p>}
             <p className="mt-4 text-muted">Documents on file: {verification?.documents.length || 0}. Private files are not shown on the public profile.</p>
-            <p className="mt-2 text-muted">Submitted {verification?.submittedAt ? verification.submittedAt.toLocaleString("en-IN") : "not yet"}.</p>
+            <p className="mt-2 text-muted">Submitted: {verification?.submittedAt ? verification.submittedAt.toLocaleString("en-IN") : "Not yet"}</p>
+            <p className="mt-1 text-muted">Last updated: {verification?.updatedAt ? verification.updatedAt.toLocaleString("en-IN") : "Not yet"}</p>
+            {verification?.status === "APPROVED" && verification.reviewedAt ? (
+              <p className="mt-1 text-emerald-700 font-semibold">Approved on: {verification.reviewedAt.toLocaleString("en-IN")}</p>
+            ) : null}
+            {verification?.reviewNote ? (
+              <p className="mt-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
+                <strong>Admin Feedback:</strong> {verification.reviewNote}
+              </p>
+            ) : null}
           </article>
         </div>
         <h2 className="mt-8 text-lg font-semibold">Timeline</h2>

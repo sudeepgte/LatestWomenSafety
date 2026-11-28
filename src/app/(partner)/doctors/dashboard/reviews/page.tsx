@@ -1,11 +1,11 @@
-import { requirePageUser } from "@/server/auth/page-guard";
+import { requireCompletedDoctorProfile } from "@/server/auth/page-guard";
 import { doctorPracticeSummary } from "@/server/services/doctor-service";
 import { EmptyState, PageHeader } from "@/components/doctors/ui";
 
 export const dynamic = "force-dynamic";
 
 export default async function ReviewsPage() {
-  const user = await requirePageUser(["DOCTOR"]);
+  const user = await requireCompletedDoctorProfile();
   const summary = await doctorPracticeSummary(user.id);
   const buckets = [5, 4, 3, 2, 1].map((rating) => ({ rating, count: summary.reviews.filter((row) => row.rating === rating).length }));
   return (
@@ -23,7 +23,12 @@ export default async function ReviewsPage() {
         <div className="mt-4 grid gap-3">
           {summary.reviews.map((review) => (
             <article key={review.id} className="surface p-4 text-sm">
-              <p className="font-semibold">{review.rating}/5 · {review.author.name}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-semibold">{review.rating}/5 · {review.author.name}</p>
+                <p className="text-xs text-muted">
+                  {review.createdAt.toLocaleDateString("en-IN")} · Appt <span className="font-mono">{review.bookingId?.slice(0, 10) || "—"}</span>
+                </p>
+              </div>
               <p className="mt-2 leading-6">{review.comment}</p>
             </article>
           ))}

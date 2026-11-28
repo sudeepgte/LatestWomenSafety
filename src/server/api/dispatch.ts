@@ -5,10 +5,10 @@ import { sandboxProof } from "@/server/services/payment-service";
 import { requireAdmin, requireUser, toPublicUser } from "@/server/auth/session";
 import { clearSession } from "@/server/auth/session";
 import { readJson } from "@/server/validate";
-import { forgotSchema, loginSchema, otpRequestSchema, otpVerifySchema, profileSettingsSchema, registerSchema, resetSchema } from "@/validations/auth";
-import { availabilitySchema, centreProfileSchema, doctorProfileSchema, entrepreneurProfileSchema, hostProfileSchema, investorProfileSchema, lawyerProfileSchema, salonProfileSchema, trainerProfileSchema } from "@/validations/profiles";
-import { forgotPassword, loginAccount, registerAccount, requestOtp, resetPassword, verifyOtp } from "@/server/services/auth-service";
-import { listDoctors, getPublicDoctor, doctorSlots, bookDoctor, saveDoctorProfile, getDoctorOnboardingDraft, saveDoctorAvailability, memberAppointments, providerAppointments, addPrescription, readPrescription, doctorPracticeSummary, assertDoctorApproved } from "@/server/services/doctor-service";
+import { doctorOtpRequestSchema, doctorOtpVerifySchema, forgotSchema, loginSchema, otpRequestSchema, otpVerifySchema, profileSettingsSchema, registerSchema, resetSchema } from "@/validations/auth";
+import { availabilitySchema, centreProfileSchema, doctorDraftProfileSchema, doctorProfileSchema, entrepreneurProfileSchema, hostProfileSchema, investorProfileSchema, lawyerProfileSchema, salonProfileSchema, trainerProfileSchema } from "@/validations/profiles";
+import { forgotPassword, loginAccount, registerAccount, requestDoctorRegistrationOtp, requestOtp, resetPassword, verifyDoctorRegistrationOtp, verifyOtp } from "@/server/services/auth-service";
+import { listDoctors, getPublicDoctor, doctorSlots, bookDoctor, saveDoctorProfile, getDoctorOnboardingDraft, saveDoctorAvailability, memberAppointments, providerAppointments, addPrescription, readPrescription, doctorPracticeSummary, assertDoctorApproved, assertDoctorProfileComplete, acknowledgeDoctorApprovalPopup } from "@/server/services/doctor-service";
 import { listLawyers, getPublicLawyer, lawyerSlots, bookLawyer, saveLawyerProfile, saveLawyerAvailability, myConsultations } from "@/server/services/lawyer-service";
 import { listTrainers, getTrainer, trainerSlots, bookTrainerSession, listClasses, bookClass, purchasePackage, saveTrainerProfile, saveTrainerAvailability, myFitness, addProgress, upsertClass, upsertPackage, deactivatePackage } from "@/server/services/fitness-service";
 import { listSalons, listStylists, getSalon, salonSlots, bookSalon, saveSalonProfile, upsertService, upsertStylist, upsertOffer } from "@/server/services/glow-service";
@@ -20,7 +20,8 @@ import { getConversation, listConversations, sendMessage, setBlocked } from "@/s
 import { createReview, myReviews } from "@/server/services/review-service";
 import { changeBookingStatus, rescheduleBooking } from "@/server/services/booking-service";
 import { confirmSandboxPayment, createRefund, verifyRazorpayCheckout, verifyWebhookSignature, markOrderPaid } from "@/server/services/payment-service";
-import { getOwnedFile, readStoredFile, savePrivateFile } from "@/server/services/file-service";
+import { deleteVerificationDocument, getOwnedFile, readStoredFile, savePrivateFile } from "@/server/services/file-service";
+import { getCountries, getDistricts, getStates } from "@/lib/locations";
 import { submitForReview } from "@/server/services/verification-service";
 import { moduleForRole, reviewVerification } from "@/server/services/verification-service";
 import { adminOverview, createStaff, listUsers, listVerifications, setUserStatus } from "@/server/services/admin-service";
@@ -62,7 +63,22 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     await prisma.$queryRaw`SELECT 1`;
     return { status: "ready" };
   }
-  if (key === "POST auth/register") return registerAccount(await readJson(request, registerSchema));
+  if (key === "GET locations/countries") {
+    return getCountries();
+  }
+  if (key === "GET locations/states") {
+    const country = search(request).get("country") || "India";
+    return getStates(country);
+  }
+  if (key === "GET locations/districts") {
+    const country = search(request).get("country") || "India";
+    const state = search(request).get("state") || "";
+    return getDistricts(country, state);
+  }
+  if (key === "POST auth/register") {
+    const body = await readJson(request, registerSchema);
+    return registerAccount({ ...body, clientIp: clientIp(request) });
+  }
   if (key === "POST auth/login") {
     const body = await readJson(request, loginSchema);
     return loginAccount(body.email, body.password, clientIp(request));
@@ -92,6 +108,14 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     }
     return { user: toPublicUser(updated) };
   }
+  if (key === "POST auth/doctor-otp/request") {
+    const body = await readJson(request, doctorOtpRequestSchema);
+    return requestDoctorRegistrationOtp(body.email, clientIp(request));
+  }
+  if (key === "POST auth/doctor-otp/verify") {
+    const body = await readJson(request, doctorOtpVerifySchema);
+    return verifyDoctorRegistrationOtp(body.email, body.code);
+  }
   if (key === "POST auth/otp/request") {
     const body = await readJson(request, otpRequestSchema);
     return requestOtp(body.email, body.purpose);
@@ -119,7 +143,7 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (a === "doctors" && b && c === "slots" && method === "GET") return doctorSlots(b);
   if (a === "doctors" && b && c === "appointments" && method === "POST") {
     const user = await requireUser(["MEMBER"]);
-    const body = await readJson(request, z.object({ startsAt: z.string(), mode: z.enum(["ONLINE", "IN_PERSON"]) }));
+    const body = await readJson(request, z.object({ startsAt: z.string(), mode: z.enum(["ONLINE", "IN_PERSON", "VIDEO", "CHAT"]) }));
     return bookDoctor({ member: user, doctorUserId: b, startsAt: body.startsAt, mode: body.mode, idempotencyKey: request.headers.get("idempotency-key") || undefined });
   }
   if (a === "doctors" && b && !c && method === "GET" && b !== "appointments" && b !== "provider") return getPublicDoctor(b);
@@ -130,24 +154,61 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   }
   if ((key === "POST doctors/provider/profile" || key === "PUT doctors/provider/profile")) {
     const user = await requireUser(["DOCTOR"]);
-    const raw = await request.clone().json();
+    const raw = (await request.clone().json()) as Record<string, unknown>;
+    const isDraft = Boolean(raw?.isDraft);
+    if (isDraft) {
+      const validatedDraft = doctorDraftProfileSchema.parse(raw);
+      return saveDoctorProfile(user.id, validatedDraft, validatedDraft.professionalData, {
+        isDraft: true,
+        doctorName: validatedDraft.doctorName,
+        phone: validatedDraft.phone,
+      });
+    }
     const validated = doctorProfileSchema.parse(raw);
-    return saveDoctorProfile(user.id, validated, raw.professionalData);
+    return saveDoctorProfile(
+      user.id,
+      validated,
+      raw.professionalData as Record<string, unknown> | undefined,
+      {
+        isDraft: false,
+        doctorName: typeof raw.doctorName === "string" ? raw.doctorName : undefined,
+        phone: typeof raw.phone === "string" ? raw.phone : undefined,
+      },
+    );
   }
-  if (key === "GET doctors/provider/appointments") return providerAppointments((await requireUser(["DOCTOR"])).id);
-  if (key === "GET doctors/provider/summary") return doctorPracticeSummary((await requireUser(["DOCTOR"])).id);
+  if (a === "doctors" && b === "provider" && c === "documents" && d && method === "DELETE") {
+    const user = await requireUser(["DOCTOR"]);
+    return deleteVerificationDocument(user.id, d);
+  }
+  if (key === "POST doctors/provider/approval-ack") {
+    const user = await requireUser(["DOCTOR"]);
+    return acknowledgeDoctorApprovalPopup(user.id);
+  }
+  if (key === "GET doctors/provider/appointments") {
+    const user = await requireUser(["DOCTOR"]);
+    await assertDoctorProfileComplete(user.id);
+    return providerAppointments(user.id);
+  }
+  if (key === "GET doctors/provider/summary") {
+    const user = await requireUser(["DOCTOR"]);
+    await assertDoctorProfileComplete(user.id);
+    return doctorPracticeSummary(user.id);
+  }
   if (a === "doctors" && b === "provider" && c === "appointments" && d && method === "POST") {
     const user = await requireUser(["DOCTOR"]);
+    await assertDoctorProfileComplete(user.id);
     await assertDoctorApproved(user.id);
     const body = await readJson(request, z.object({ status: z.enum(["CONFIRMED", "REJECTED", "COMPLETED", "NO_SHOW", "IN_PROGRESS"]), reason: z.string().max(300).optional() }));
     return changeBookingStatus({ bookingId: d, actorId: user.id, actorIsProvider: true, next: body.status, reason: body.reason });
   }
   if (key === "POST doctors/provider/availability") {
     const user = await requireUser(["DOCTOR"]);
+    await assertDoctorProfileComplete(user.id);
     return saveDoctorAvailability(user.id, (await readJson(request, availabilitySchema)).rules);
   }
   if (key === "POST doctors/provider/prescriptions") {
     const user = await requireUser(["DOCTOR"]);
+    await assertDoctorProfileComplete(user.id);
     const body = await readJson(request, z.object({ bookingId: z.string(), content: z.string().min(2).max(5000) }));
     return addPrescription(user.id, body.bookingId, body.content);
   }
@@ -311,7 +372,18 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     const user = await requireUser();
     const order = await prisma.paymentOrder.findFirst({
       where: { id: c, userId: user.id },
-      include: { booking: { include: { provider: { select: { name: true } } } } },
+      include: {
+        booking: {
+          include: {
+            provider: {
+              select: {
+                name: true,
+                doctorProfile: { select: { specialization: true, clinicAddress: true, city: true } },
+              },
+            },
+          },
+        },
+      },
     });
     if (!order) throw new AppError("Payment order not found.", 404, "NOT_FOUND");
     return { ...order, sandboxProof: order.provider === "SANDBOX" ? sandboxProof(order.id) : null, razorpayKeyId: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || null };
@@ -392,8 +464,24 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
 
   if (key === "POST reviews") {
     const user = await requireUser(["MEMBER"]);
-    const body = await readJson(request, z.object({ bookingId: z.string(), rating: z.number().int(), comment: z.string().min(2).max(1000) }));
-    return createReview(user.id, body.bookingId, body.rating, body.comment);
+    const body = await readJson(
+      request,
+      z.object({
+        bookingId: z.string(),
+        rating: z.number().int().min(1).max(5),
+        comment: z.string().trim().min(10).max(1000),
+        communicationRating: z.number().int().min(1).max(5).optional(),
+        professionalismRating: z.number().int().min(1).max(5).optional(),
+        experienceRating: z.number().int().min(1).max(5).optional(),
+        title: z.string().trim().max(100).optional(),
+      }),
+    );
+    return createReview(user.id, body.bookingId, body.rating, body.comment, {
+      communicationRating: body.communicationRating,
+      professionalismRating: body.professionalismRating,
+      experienceRating: body.experienceRating,
+      title: body.title,
+    });
   }
   if (key === "GET reviews/me") return myReviews((await requireUser()).id);
 

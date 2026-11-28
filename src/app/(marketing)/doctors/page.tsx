@@ -21,6 +21,7 @@ import {
 import { formatPaise } from "@/lib/money";
 import { listDoctors } from "@/server/services/doctor-service";
 import { initials, modeLabel } from "@/components/doctors/ui";
+import type { DoctorProfessionalData } from "@/lib/doctor-profile";
 
 export const dynamic = "force-dynamic";
 export const metadata = {
@@ -307,9 +308,17 @@ export default async function DoctorsPage({ searchParams }: { searchParams: Prom
                       <div>
                         {/* Top Profile Header */}
                         <div className="flex items-start gap-4">
-                          <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-[var(--navy)] to-[#0b1120] text-xl font-black text-white shadow-xs">
-                            {initials(doctor.user.name)}
-                          </span>
+                          {(doctor.professionalData as DoctorProfessionalData | null)?.personal?.avatarFileId ? (
+                            <img
+                              src={`/api/files/${(doctor.professionalData as DoctorProfessionalData).personal?.avatarFileId}`}
+                              alt={doctor.user.name}
+                              className="h-16 w-16 shrink-0 rounded-2xl border border-line object-cover shadow-xs"
+                            />
+                          ) : (
+                            <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-[var(--navy)] to-[#0b1120] text-xl font-black text-white shadow-xs">
+                              {initials(doctor.user.name)}
+                            </span>
+                          )}
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <h3 className="text-lg font-bold text-[var(--navy)] group-hover:text-[var(--primary-button)] transition-colors">

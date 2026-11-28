@@ -1,12 +1,12 @@
 import { formatPaise } from "@/lib/money";
-import { requirePageUser } from "@/server/auth/page-guard";
+import { requireCompletedDoctorProfile } from "@/server/auth/page-guard";
 import { doctorPracticeSummary } from "@/server/services/doctor-service";
 import { EmptyState, MetricCard, PageHeader } from "@/components/doctors/ui";
 
 export const dynamic = "force-dynamic";
 
 export default async function EarningsPage() {
-  const user = await requirePageUser(["DOCTOR"]);
+  const user = await requireCompletedDoctorProfile();
   const summary = await doctorPracticeSummary(user.id);
   const months = new Map<string, { gross: number; commission: number }>();
   for (const row of summary.commissions) {

@@ -1,8 +1,9 @@
-import type { ModuleKey, UserRole, VerificationStatus } from "@prisma/client";
+import type { ModuleKey, Prisma, UserRole, VerificationStatus } from "@prisma/client";
 import { isDoctorProfileComplete } from "@/lib/doctor-profile";
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/server/database/prisma";
 import { audit } from "@/server/services/audit-service";
+import { sendEmail } from "@/server/services/email-service";
 import { notify, notifyAdmins } from "@/server/services/notification-service";
 
 const ROLE_FOR_MODULE: Partial<Record<ModuleKey, UserRole>> = {
@@ -30,7 +31,7 @@ export async function submitForReview(userId: string, module: ModuleKey) {
     include: { documents: true },
   });
   if (!request) throw new AppError("Complete your profile before submitting it.", 400, "INCOMPLETE");
-  if (!["DRAFT", "INCOMPLETE", "CHANGES_REQUESTED"].includes(request.status)) {
+  if (!["DRAFT", "INCOMPLETE", "CHANGES_REQUESTED", "REJECTED"].includes(request.status)) {
     throw new AppError("This application is already with the review team.", 409, "INVALID_STATE");
   }
   if (request.documents.length === 0) {
@@ -73,11 +74,17 @@ export async function reviewVerification(input: {
 }) {
   const request = await prisma.verificationRequest.findUnique({ where: { id: input.requestId }, include: { user: true } });
   if (!request) throw new AppError("Verification request not found.", 404, "NOT_FOUND");
+  if ((input.decision === "REJECTED" || input.decision === "CHANGES_REQUESTED") && (!input.note || input.note.trim().length < 3)) {
+    throw new AppError("Please provide a reason or instructions for this decision.", 400, "NOTE_REQUIRED");
+  }
+  if (input.decision === "APPROVED" && request.status === "APPROVED") {
+    throw new AppError("This profile has already been approved.", 409, "ALREADY_APPROVED");
+  }
   const status = input.decision as VerificationStatus;
   const updated = await prisma.$transaction(async (tx) => {
     const row = await tx.verificationRequest.update({
       where: { id: request.id },
-      data: { status, reviewNote: input.note, reviewedAt: new Date(), reviewerId: input.actorId },
+      data: { status, reviewNote: input.note?.trim() || null, reviewedAt: new Date(), reviewerId: input.actorId },
     });
     await tx.verificationHistory.create({
       data: {
@@ -85,17 +92,48 @@ export async function reviewVerification(input: {
         actorId: input.actorId,
         fromStatus: request.status,
         toStatus: status,
-        note: input.note,
+        note: input.note?.trim() || null,
       },
     });
     if (status === "APPROVED") {
       await tx.user.update({ where: { id: request.userId }, data: { status: "ACTIVE" } });
+      if (request.module === "DOCTORS") {
+        const docProfile = await tx.doctorProfile.findUnique({ where: { userId: request.userId } });
+        if (docProfile?.professionalData && typeof docProfile.professionalData === "object") {
+          const nextPd = { ...(docProfile.professionalData as Record<string, unknown>), approvalPopupSeen: false };
+          await tx.doctorProfile.update({
+            where: { userId: request.userId },
+            data: { professionalData: nextPd as Prisma.InputJsonValue },
+          });
+        }
+      }
     }
     if (status === "SUSPENDED") {
       await tx.user.update({ where: { id: request.userId }, data: { status: "SUSPENDED" } });
     }
     return row;
   });
+
+  if (status === "APPROVED" && request.module === "DOCTORS") {
+    const displayName = request.user.name.replace(/^dr\.?\s+/i, "").trim() || request.user.name;
+    const subject = "Congratulations! Your Doctor Profile Has Been Approved";
+    const body = [
+      `Dear Dr. ${displayName},`,
+      "",
+      "Great news! Our team has successfully reviewed and approved your professional profile on Fight D Fear.",
+      "",
+      "You can now access your doctor dashboard features, manage appointments, set your availability, and start accepting patient consultation bookings.",
+      "",
+      "Thank you for completing your professional profile and verification process.",
+      "",
+      "Best Regards,",
+      "Fight D Fear Team",
+    ].join("\n");
+    await sendEmail(request.user.email, subject, body).catch((err) => {
+      console.error("Failed to send doctor approval email:", err);
+    });
+  }
+
   const type = status === "APPROVED" ? "APPROVED" : status === "CHANGES_REQUESTED" ? "CHANGES_REQUESTED" : "REJECTED";
   await notify({
     userId: request.userId,

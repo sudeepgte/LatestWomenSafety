@@ -97,9 +97,19 @@ async function applyPaidEffects(tx: Tx, order: PaymentOrder) {
   if (order.bookingId) {
     const booking = await tx.booking.findUnique({ where: { id: order.bookingId } });
     if (booking && (booking.status === "PENDING_PAYMENT" || booking.status === "PENDING")) {
-      await tx.booking.update({ where: { id: booking.id }, data: { status: "CONFIRMED" } });
-      const { ensureConversation } = await import("@/server/services/booking-service");
-      await ensureConversation(booking.id, booking.module, booking.memberId, booking.providerId);
+      let nextStatus: "CONFIRMED" | "PENDING" = "CONFIRMED";
+      if (booking.module === "DOCTORS") {
+        const docProfile = await tx.doctorProfile.findUnique({ where: { userId: booking.providerId } });
+        const pd = docProfile?.professionalData as { consultation?: { autoConfirm?: boolean } } | null;
+        if (pd?.consultation?.autoConfirm === false) {
+          nextStatus = "PENDING";
+        }
+      }
+      await tx.booking.update({ where: { id: booking.id }, data: { status: nextStatus } });
+      if (nextStatus === "CONFIRMED") {
+        const { ensureConversation } = await import("@/server/services/booking-service");
+        await ensureConversation(booking.id, booking.module, booking.memberId, booking.providerId);
+      }
     }
   }
   if (order.enrollmentId) {
@@ -178,26 +188,49 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
   const existingEvent = await prisma.paymentEvent.findUnique({ where: { providerEventId } });
   if (existingEvent) return prisma.paymentOrder.findUniqueOrThrow({ where: { id: existingEvent.orderId } });
 
-  const order = await prisma.$transaction(async (tx) => {
+  const { order, newlyPaid } = await prisma.$transaction(async (tx) => {
     const current = await tx.paymentOrder.findUnique({ where: { id: orderId } });
     if (!current) throw new AppError("Payment order not found.", 404, "NOT_FOUND");
     await tx.paymentEvent.create({ data: { orderId, providerEventId, payload } });
-    if (current.status === "PAID" || current.status === "REFUNDED") return current;
+    if (current.status === "PAID" || current.status === "REFUNDED") return { order: current, newlyPaid: false };
     const paid = await tx.paymentOrder.update({
       where: { id: orderId },
       data: { status: "PAID", paidAt: new Date(), ...(providerPaymentId ? { providerPaymentId } : {}) },
     });
     await applyPaidEffects(tx, paid);
-    return paid;
+    return { order: paid, newlyPaid: true };
   });
 
-  await notify({
-    userId: order.userId,
-    type: "PAYMENT_SUCCESS",
-    title: "Payment confirmed",
-    body: "Your payment was confirmed. Open your dashboard for the booking details.",
-    href: "/payments",
-  });
+  if (newlyPaid) {
+    await notify({
+      userId: order.userId,
+      type: "PAYMENT_SUCCESS",
+      title: "Payment confirmed",
+      body: "Your payment was confirmed. Open your dashboard for the booking details.",
+      href: order.module === "DOCTORS" ? "/doctors/myAppointments" : "/payments",
+    });
+
+    if (order.bookingId) {
+      const booking = await prisma.booking.findUnique({
+        where: { id: order.bookingId },
+        include: { member: { select: { name: true } } },
+      });
+      if (booking) {
+        const whenStr = new Intl.DateTimeFormat("en-IN", {
+          dateStyle: "medium",
+          timeStyle: "short",
+          timeZone: "Asia/Kolkata",
+        }).format(booking.startsAt);
+        await notify({
+          userId: booking.providerId,
+          type: "BOOKING_CONFIRMED",
+          title: `New appointment (${booking.status})`,
+          body: `${booking.member.name} booked ${booking.mode || "IN_PERSON"} for ${whenStr} · Ref ${booking.id.slice(0, 10)} · Payment PAID`,
+          href: booking.module === "DOCTORS" ? "/doctors/dashboard/appointments" : "/partner",
+        });
+      }
+    }
+  }
   await audit({
     actorId: order.userId,
     action: "PAYMENT_PAID",

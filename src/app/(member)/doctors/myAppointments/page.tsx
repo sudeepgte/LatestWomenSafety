@@ -5,6 +5,8 @@ import { requirePageUser } from "@/server/auth/page-guard";
 import { memberAppointments } from "@/server/services/doctor-service";
 import { CancelButton } from "@/components/forms/cancel-button";
 import { ReviewForm } from "@/components/forms/review-form";
+import { initials } from "@/components/doctors/ui";
+import type { DoctorProfessionalData } from "@/lib/doctor-profile";
 
 export const dynamic = "force-dynamic";
 
@@ -47,13 +49,26 @@ export default async function MyAppointmentsPage({ searchParams }: { searchParam
           <Link key={key} className={`rounded-full border px-3 py-1 text-sm font-semibold ${tab === key ? "border-[var(--rose-border)] bg-[var(--rose-soft)] text-[var(--primary-button)]" : "border-line"}`} href={key === "all" ? "/doctors/myAppointments" : `/doctors/myAppointments?tab=${key}`}>{label}</Link>
         ))}
       </div>
-      {visible.length === 0 ? <p className="surface mt-4 p-5 text-sm text-muted">No appointments in this view.</p> : visible.map((item) => (
+      {visible.length === 0 ? <p className="surface mt-4 p-5 text-sm text-muted">No appointments in this view.</p> : visible.map((item) => {
+        const avatarId = (item.provider.doctorProfile?.professionalData as DoctorProfessionalData | null)?.personal?.avatarFileId;
+        return (
         <article key={item.id} className="surface mt-3 p-4 text-sm">
-          <p className="font-semibold">{item.provider.name}</p>
-          <p className="text-muted">{item.provider.doctorProfile?.specialization || "Doctor"} · {item.provider.doctorProfile?.city || ""}</p>
-          <p className="mt-2">{formatWhen(item.startsAt)} · {item.mode === "ONLINE" ? "Online" : "In person"} · {formatPaise(item.amountMinor)}</p>
+          <div className="flex items-start gap-3">
+            {avatarId ? (
+              <img src={`/api/files/${avatarId}`} alt={item.provider.name} className="h-12 w-12 shrink-0 rounded-xl border border-line object-cover" />
+            ) : (
+              <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-[var(--navy)] text-xs font-bold text-white">
+                {initials(item.provider.name)}
+              </span>
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold">{item.provider.name}</p>
+              <p className="text-muted">{item.provider.doctorProfile?.specialization || "Doctor"} · {item.provider.doctorProfile?.city || ""}</p>
+            </div>
+          </div>
+          <p className="mt-2">{formatWhen(item.startsAt)} · {item.mode || "In person"} · {formatPaise(item.amountMinor)}</p>
           <p className="mt-1">Appointment {item.status.replaceAll("_", " ").toLowerCase()} · Payment {item.paymentOrder?.status || "not created"}</p>
-          <p className="mt-1 text-xs text-muted">Reference {item.id}</p>
+          <p className="mt-1 text-xs text-muted">Appointment ID: <span className="font-mono">{item.id}</span></p>
           <div className="mt-3 flex flex-wrap gap-3">
             {item.status === "PENDING_PAYMENT" && item.paymentOrder ? <Link className="font-semibold text-[var(--primary-button)]" href={`/payments/checkout?orderId=${item.paymentOrder.id}`}>Pay now</Link> : null}
             {item.mode === "ONLINE" && ["CONFIRMED", "IN_PROGRESS"].includes(item.status) ? <Link className="font-semibold text-[var(--primary-button)]" href={`/messages?with=${item.provider.id}`}>Message doctor</Link> : null}
@@ -67,7 +82,8 @@ export default async function MyAppointmentsPage({ searchParams }: { searchParam
             </div>
           ) : null}
         </article>
-      ))}
+        );
+      })}
     </section>
   );
 }

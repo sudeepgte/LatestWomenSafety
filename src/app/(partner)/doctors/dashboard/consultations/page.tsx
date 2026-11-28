@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { formatWhen } from "@/lib/time";
-import { requirePageUser } from "@/server/auth/page-guard";
+import { requireCompletedDoctorProfile } from "@/server/auth/page-guard";
 import { doctorPracticeSummary } from "@/server/services/doctor-service";
 import { BookingPill, EmptyState, PageHeader } from "@/components/doctors/ui";
 
 export const dynamic = "force-dynamic";
 
 export default async function ConsultationsPage() {
-  const user = await requirePageUser(["DOCTOR"]);
+  const user = await requireCompletedDoctorProfile();
   const summary = await doctorPracticeSummary(user.id);
   const rows = summary.appointments.filter((item) => ["CONFIRMED", "IN_PROGRESS"].includes(item.status));
   return (

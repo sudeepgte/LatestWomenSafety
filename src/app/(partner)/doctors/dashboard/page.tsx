@@ -14,15 +14,24 @@ import { requirePageUser } from "@/server/auth/page-guard";
 import { doctorPracticeSummary, doctorVerification } from "@/server/services/doctor-service";
 import { BookingPill, humanStatus } from "@/components/doctors/ui";
 import { VerificationBanner } from "@/components/common/status-badge";
+import { CompleteProfileModal } from "@/components/doctors/complete-profile-modal";
+import { ApprovalPopup } from "@/components/doctors/approval-popup";
+import { prisma } from "@/server/database/prisma";
+import { isDoctorProfileComplete, type DoctorProfessionalData } from "@/lib/doctor-profile";
 
 export const dynamic = "force-dynamic";
 
 export default async function DoctorDashboard() {
   const user = await requirePageUser(["DOCTOR"]);
-  const [summary, verification] = await Promise.all([
+  const [summary, verification, profile] = await Promise.all([
     doctorPracticeSummary(user.id),
     doctorVerification(user.id),
+    prisma.doctorProfile.findUnique({ where: { userId: user.id } }),
   ]);
+  const profileComplete = isDoctorProfileComplete(profile);
+  const pData = profile?.professionalData as DoctorProfessionalData | null;
+  const showApprovalPopup =
+    profileComplete && verification?.status === "APPROVED" && pData?.approvalPopupSeen === false;
   const first = user.name.replace(/^Dr\.?\s*/i, "").split(" ")[0];
   const todayLabel = new Intl.DateTimeFormat("en-IN", {
     weekday: "long",
@@ -36,6 +45,8 @@ export default async function DoctorDashboard() {
 
   return (
     <div className="space-y-8 pb-12">
+      {!profileComplete ? <CompleteProfileModal /> : null}
+      {showApprovalPopup ? <ApprovalPopup /> : null}
       {/* 1. WELCOME & PRACTICE OVERVIEW BAR */}
       <div className="surface rounded-3xl border border-[var(--rose-border)] bg-gradient-to-r from-white via-white to-[var(--rose-soft)]/60 p-6 md:p-8 shadow-sm">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">

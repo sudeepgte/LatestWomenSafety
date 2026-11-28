@@ -6,8 +6,8 @@ const text = (min: number, max: number) => z.string().trim().min(min).max(max);
 export const doctorProfileSchema = z.object({
   specialization: text(2, 80),
   qualifications: text(2, 200),
-  registrationNumber: text(3, 40),
-  experienceYears: z.coerce.number().int().min(0).max(60),
+  registrationNumber: text(3, 60),
+  experienceYears: z.coerce.number().int().min(0).max(50),
   clinicName: text(2, 120),
   clinicAddress: text(5, 240),
   city: text(2, 80),
@@ -15,6 +15,24 @@ export const doctorProfileSchema = z.object({
   feeInPerson: money,
   feeOnline: money,
   modes: z.enum(["ONLINE", "IN_PERSON", "BOTH"]),
+});
+
+export const doctorDraftProfileSchema = z.object({
+  isDraft: z.boolean().optional(),
+  doctorName: z.string().trim().max(100).optional(),
+  phone: z.string().trim().max(20).optional(),
+  specialization: z.string().trim().max(80).optional().default(""),
+  qualifications: z.string().trim().max(200).optional().default(""),
+  registrationNumber: z.string().trim().max(60).optional().default(""),
+  experienceYears: z.coerce.number().int().min(0).max(50).optional().default(0),
+  clinicName: z.string().trim().max(120).optional().default(""),
+  clinicAddress: z.string().trim().max(240).optional().default(""),
+  city: z.string().trim().max(80).optional().default(""),
+  bio: z.string().trim().max(2000).optional().default(""),
+  feeInPerson: z.string().trim().optional().default("0"),
+  feeOnline: z.string().trim().optional().default("0"),
+  modes: z.enum(["ONLINE", "IN_PERSON", "BOTH"]).optional().default("BOTH"),
+  professionalData: z.record(z.unknown()).optional(),
 });
 
 export const lawyerProfileSchema = z.object({

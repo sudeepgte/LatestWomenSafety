@@ -6,6 +6,7 @@ import { useState } from "react";
 import { api } from "@/lib/api-client";
 import { formatWhen } from "@/lib/time";
 import { useToasts } from "@/components/ui/toast";
+import { generateUniqueId } from "@/lib/id";
 
 export function SalonBooker({ salonId, services }: { salonId: string; services: { id: string; name: string; stylistId: string | null }[] }) {
   const router = useRouter();
@@ -34,7 +35,7 @@ export function SalonBooker({ salonId, services }: { salonId: string; services: 
               try {
                 const result = await api<{ paymentOrder?: { id: string } | null }>("/api/glow/bookings", {
                   method: "POST",
-                  headers: { "idempotency-key": crypto.randomUUID() },
+                  headers: { "idempotency-key": generateUniqueId() },
                   body: JSON.stringify({ salonId, serviceId, stylistId: service?.stylistId || undefined, startsAt: slot.start }),
                 });
                 if (result.paymentOrder?.id) router.push(`/payments/checkout?orderId=${result.paymentOrder.id}`);

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requirePageUser } from "@/server/auth/page-guard";
+import { requireCompletedDoctorProfile } from "@/server/auth/page-guard";
 import { doctorPracticeSummary } from "@/server/services/doctor-service";
 import { prisma } from "@/server/database/prisma";
 import { localDateParts, fromLocal } from "@/lib/time";
@@ -15,7 +15,7 @@ function shiftMonth(year: number, month: number, delta: number) {
 }
 
 export default async function DoctorCalendarPage({ searchParams }: { searchParams: Promise<{ view?: string; month?: string }> }) {
-  const user = await requirePageUser(["DOCTOR"]);
+  const user = await requireCompletedDoctorProfile();
   const params = await searchParams;
   const view = params.view === "day" || params.view === "week" ? params.view : "month";
   const summary = await doctorPracticeSummary(user.id);

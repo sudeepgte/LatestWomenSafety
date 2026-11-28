@@ -1,4 +1,4 @@
-import { requirePageUser } from "@/server/auth/page-guard";
+import { requireCompletedDoctorProfile } from "@/server/auth/page-guard";
 import { doctorVerification } from "@/server/services/doctor-service";
 import { prisma } from "@/server/database/prisma";
 import { DoctorScheduleForm } from "@/components/doctors/schedule-form";
@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/doctors/ui";
 export const dynamic = "force-dynamic";
 
 export default async function AvailabilityPage() {
-  const user = await requirePageUser(["DOCTOR"]);
+  const user = await requireCompletedDoctorProfile();
   const verification = await doctorVerification(user.id);
   const profile = await prisma.doctorProfile.findUnique({ where: { userId: user.id } });
   const rules = profile

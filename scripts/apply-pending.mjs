@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
@@ -30,8 +30,8 @@ for (const name of names) {
   const checksum = createHash("sha256").update(sql).digest("hex");
   await client.query(
     `INSERT INTO "_prisma_migrations" (id, checksum, finished_at, migration_name, started_at, applied_steps_count)
-     VALUES ($1, $2, now(), $1, now(), 1)`,
-    [name, checksum],
+     VALUES ($1, $2, now(), $3, now(), 1)`,
+    [randomUUID(), checksum, name],
   );
   await client.query("COMMIT");
   console.log("applied", name);

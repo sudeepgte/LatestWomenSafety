@@ -1,3 +1,116 @@
+export type DoctorAvailabilitySlot = {
+  startTime: string; // HH:MM
+  endTime: string;   // HH:MM
+};
+
+export type DoctorDaySchedule = {
+  day: string; // MONDAY..SUNDAY
+  enabled: boolean;
+  slots: DoctorAvailabilitySlot[];
+};
+
+export type DoctorProfessionalData = {
+  schemaVersion?: number;
+  isDraft?: boolean;
+  lastSavedAt?: string;
+  approvalPopupSeen?: boolean;
+  personal?: {
+    doctorName?: string;
+    firstName?: string;
+    middleName?: string;
+    lastName?: string;
+    displayName?: string;
+    phone?: string;
+    alternatePhone?: string;
+    gender?: string;
+    avatarFileId?: string;
+    languages?: string[];
+  };
+  registration?: {
+    category?: string;
+    authority?: string;
+    councilState?: string;
+    registrationNumber?: string;
+    registrationYear?: number;
+    registrationType?: string;
+  };
+  education?: {
+    primaryDegree?: string;
+    qualificationsList?: Array<{
+      id?: string;
+      degreeName: string;
+      stream?: string;
+      university?: string;
+      college?: string;
+      country?: string;
+      completionYear?: number;
+    }>;
+  };
+  specialization?: {
+    primary?: string;
+    additional?: string[];
+    services?: string[];
+    bio?: string;
+  };
+  experience?: {
+    totalYears?: number;
+    currentDesignation?: string;
+    currentHospital?: string;
+  };
+  clinic?: {
+    name?: string;
+    address?: string;
+    country?: string;
+    state?: string;
+    district?: string;
+    city?: string;
+    pinCode?: string;
+    latitude?: number | null;
+    longitude?: number | null;
+    mapAddress?: string;
+    googleMapsUrl?: string;
+  };
+  consultation?: {
+    modes?: "ONLINE" | "IN_PERSON" | "BOTH";
+    selectedModes?: string[]; // ["VIDEO", "CHAT", "IN_PERSON"]
+    feeInPerson?: string;
+    feeOnline?: string;
+    feeChat?: string;
+    durationMinutes?: number;
+    bufferMinutes?: number;
+    breakStart?: string;
+    breakEnd?: string;
+    autoConfirm?: boolean;
+    emergencyAvailable?: boolean;
+    schedule?: DoctorDaySchedule[];
+    blockedDates?: string[];
+  };
+  documents?: {
+    governmentIdFileId?: string;
+    registrationCertFileId?: string;
+    medicalLicenseFileId?: string;
+    idProofFileId?: string;
+    degreeCertFileId?: string;
+    uploadedDocumentIds?: string[];
+  };
+  payout?: {
+    upiId?: string;
+    accountType?: "SAVINGS" | "CURRENT";
+    accountHolderName?: string;
+    bankName?: string;
+    branchName?: string;
+    accountNumberEncrypted?: string;
+    accountNumberMasked?: string;
+    ifscCode?: string;
+  };
+  declarations?: {
+    accurateInfo?: boolean;
+    ownershipOfCredentials?: boolean;
+    agreeToPartnerTerms?: boolean;
+    understandVerificationPolicy?: boolean;
+  };
+};
+
 export function isDoctorProfileComplete(profile: {
   specialization: string;
   qualifications: string;
@@ -13,10 +126,11 @@ export function isDoctorProfileComplete(profile: {
   professionalData?: unknown;
 } | null) {
   if (!profile) return false;
-  const basicOk = (
+  const basicOk =
     profile.specialization.trim().length >= 2 &&
     profile.qualifications.trim().length >= 2 &&
     profile.registrationNumber.trim().length >= 3 &&
+    profile.registrationNumber.trim().length <= 60 &&
     Number.isInteger(profile.experienceYears) &&
     profile.experienceYears >= 0 &&
     profile.experienceYears <= 60 &&
@@ -26,14 +140,23 @@ export function isDoctorProfileComplete(profile: {
     profile.bio.trim().length >= 20 &&
     profile.feeInPersonMinor >= 0 &&
     profile.feeOnlineMinor >= 0 &&
-    ["ONLINE", "IN_PERSON", "BOTH"].includes(profile.modes)
-  );
+    ["ONLINE", "IN_PERSON", "BOTH"].includes(profile.modes);
+
   if (!basicOk) return false;
 
-  // If professionalData is present, validate mandatory declarations & sections
   if (profile.professionalData && typeof profile.professionalData === "object") {
-    const data = profile.professionalData as Record<string, unknown>;
-    const declarations = data.declarations as Record<string, unknown> | undefined;
+    const data = profile.professionalData as DoctorProfessionalData;
+    if (data.isDraft === true) return false;
+
+    if (data.schemaVersion === 2) {
+      if (profile.bio.trim().length < 50) return false;
+      if (!data.personal?.languages || data.personal.languages.length === 0) return false;
+      if (!data.specialization?.services || data.specialization.services.length === 0) return false;
+      if (!data.consultation?.selectedModes || data.consultation.selectedModes.length === 0) return false;
+      if (!data.payout?.upiId || !data.payout?.accountHolderName || !data.payout?.accountNumberMasked) return false;
+    }
+
+    const declarations = data.declarations;
     if (declarations) {
       if (
         declarations.accurateInfo !== true ||

@@ -1,0 +1,170 @@
+export const QUALIFICATION_OPTIONS = [
+  "MBBS",
+  "MD",
+  "MS",
+  "DGO",
+  "DNB",
+  "BAMS",
+  "BHMS",
+  "BDS",
+  "MDS",
+  "PhD",
+  "MD (General Medicine)",
+] as const;
+
+export const LANGUAGE_OPTIONS = [
+  "English",
+  "Hindi",
+  "Marathi",
+  "Tamil",
+  "Telugu",
+  "Kannada",
+  "Malayalam",
+  "Bengali",
+  "Gujarati",
+  "Punjabi",
+  "Urdu",
+  "Odia",
+  "Assamese",
+  "Konkani",
+  "Kashmiri",
+  "Nepali",
+  "French",
+  "Arabic",
+  "Spanish",
+] as const;
+
+export const DOCTOR_SERVICES_MASTER = [
+  "General Medical Consultation",
+  "Preventive Health Checkup",
+  "Follow-up Consultation",
+  "Prescription Renewal",
+  "Women's Wellness & Screening",
+  "Antenatal & Postnatal Care",
+  "PCOS / Hormonal Management",
+  "Dermatology & Skin Care",
+  "Mental Health Counseling",
+  "Pediatric Care",
+  "Nutrition & Diet Counseling",
+  "Second Medical Opinion",
+] as const;
+
+export const WEEKDAYS = [
+  { key: "MONDAY", label: "Monday", dayOfWeek: 1 },
+  { key: "TUESDAY", label: "Tuesday", dayOfWeek: 2 },
+  { key: "WEDNESDAY", label: "Wednesday", dayOfWeek: 3 },
+  { key: "THURSDAY", label: "Thursday", dayOfWeek: 4 },
+  { key: "FRIDAY", label: "Friday", dayOfWeek: 5 },
+  { key: "SATURDAY", label: "Saturday", dayOfWeek: 6 },
+  { key: "SUNDAY", label: "Sunday", dayOfWeek: 0 },
+] as const;
+
+export type CountryLocationData = {
+  name: string;
+  code: string;
+  pincodePattern: RegExp;
+  pincodeHint: string;
+  states: Record<string, string[]>;
+};
+
+export const LOCATION_DATA: CountryLocationData[] = [
+  {
+    name: "India",
+    code: "IN",
+    pincodePattern: /^\d{6}$/,
+    pincodeHint: "6-digit PIN code (e.g. 400001)",
+    states: {
+      "Andhra Pradesh": ["Visakhapatnam", "Vijayawada", "Guntur", "Tirupati", "Kakinada"],
+      "Assam": ["Guwahati", "Silchar", "Dibrugarh", "Jorhat"],
+      "Bihar": ["Patna", "Gaya", "Bhagalpur", "Muzaffarpur"],
+      "Chandigarh": ["Chandigarh"],
+      "Chhattisgarh": ["Raipur", "Bhilai", "Bilaspur"],
+      "Delhi": ["New Delhi", "Central Delhi", "South Delhi", "North Delhi", "East Delhi", "West Delhi"],
+      "Goa": ["Panaji", "Margao", "Vasco da Gama"],
+      "Gujarat": ["Ahmedabad", "Surat", "Vadodara", "Rajkot", "Gandhinagar"],
+      "Haryana": ["Gurugram", "Faridabad", "Panipat", "Ambala", "Karnal"],
+      "Himachal Pradesh": ["Shimla", "Dharamshala", "Solan", "Mandi"],
+      "Jammu and Kashmir": ["Srinagar", "Jammu", "Anantnag"],
+      "Jharkhand": ["Ranchi", "Jamshedpur", "Dhanbad"],
+      "Karnataka": ["Bengaluru", "Mysuru", "Mangaluru", "Hubballi", "Belagavi"],
+      "Kerala": ["Kochi", "Thiruvananthapuram", "Kozhikode", "Thrissur"],
+      "Madhya Pradesh": ["Bhopal", "Indore", "Jabalpur", "Gwalior", "Ujjain"],
+      "Maharashtra": ["Mumbai", "Pune", "Nagpur", "Thane", "Nashik", "Aurangabad"],
+      "Odisha": ["Bhubaneswar", "Cuttack", "Rourkela", "Puri"],
+      "Punjab": ["Ludhiana", "Amritsar", "Jalandhar", "Patiala", "Mohali"],
+      "Rajasthan": ["Jaipur", "Jodhpur", "Udaipur", "Kota", "Ajmer"],
+      "Tamil Nadu": ["Chennai", "Coimbatore", "Madurai", "Tiruchirappalli", "Salem"],
+      "Telangana": ["Hyderabad", "Warangal", "Nizamabad", "Karimnagar"],
+      "Uttar Pradesh": ["Lucknow", "Noida", "Ghaziabad", "Kanpur", "Varanasi", "Agra", "Prayagraj"],
+      "Uttarakhand": ["Dehradun", "Haridwar", "Nainital", "Rishikesh"],
+      "West Bengal": ["Kolkata", "Howrah", "Siliguri", "Durgapur"],
+    },
+  },
+  {
+    name: "United States",
+    code: "US",
+    pincodePattern: /^\d{5}(-\d{4})?$/,
+    pincodeHint: "5-digit ZIP code (e.g. 10001)",
+    states: {
+      "California": ["Los Angeles", "San Francisco", "San Diego", "San Jose"],
+      "New York": ["New York City", "Buffalo", "Rochester", "Albany"],
+      "Texas": ["Houston", "Austin", "Dallas", "San Antonio"],
+      "Washington": ["Seattle", "Bellevue", "Tacoma"],
+    },
+  },
+  {
+    name: "United Kingdom",
+    code: "UK",
+    pincodePattern: /^[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}$/i,
+    pincodeHint: "UK postcode (e.g. SW1A 1AA)",
+    states: {
+      "England": ["London", "Manchester", "Birmingham", "Leeds"],
+      "Scotland": ["Edinburgh", "Glasgow", "Aberdeen"],
+      "Wales": ["Cardiff", "Swansea"],
+    },
+  },
+  {
+    name: "United Arab Emirates",
+    code: "UAE",
+    pincodePattern: /^[A-Za-z0-9\s-]{3,10}$/,
+    pincodeHint: "Postal / PO Box code",
+    states: {
+      "Dubai": ["Dubai"],
+      "Abu Dhabi": ["Abu Dhabi", "Al Ain"],
+      "Sharjah": ["Sharjah"],
+    },
+  },
+  {
+    name: "Singapore",
+    code: "SG",
+    pincodePattern: /^\d{6}$/,
+    pincodeHint: "6-digit postal code (e.g. 238801)",
+    states: {
+      "Central Region": ["Singapore"],
+      "East Region": ["Tampines", "Bedok"],
+      "West Region": ["Jurong East", "Clementi"],
+    },
+  },
+];
+
+export function getCountries(): { name: string; code: string; pincodeHint: string }[] {
+  return LOCATION_DATA.map(({ name, code, pincodeHint }) => ({ name, code, pincodeHint }));
+}
+
+export function getStates(countryName: string): string[] {
+  const country = LOCATION_DATA.find((c) => c.name.toLowerCase() === countryName.toLowerCase());
+  return country ? Object.keys(country.states) : [];
+}
+
+export function getDistricts(countryName: string, stateName: string): string[] {
+  const country = LOCATION_DATA.find((c) => c.name.toLowerCase() === countryName.toLowerCase());
+  if (!country) return [];
+  const stateKey = Object.keys(country.states).find((s) => s.toLowerCase() === stateName.toLowerCase());
+  return stateKey ? country.states[stateKey] : [];
+}
+
+export function validatePincodeForCountry(countryName: string, pincode: string): boolean {
+  const country = LOCATION_DATA.find((c) => c.name.toLowerCase() === countryName.toLowerCase());
+  if (!country) return pincode.trim().length >= 3 && pincode.trim().length <= 12;
+  return country.pincodePattern.test(pincode.trim());
+}

@@ -1,6 +1,6 @@
 import { formatPaise } from "@/lib/money";
 import { formatWhen } from "@/lib/time";
-import { requirePageUser } from "@/server/auth/page-guard";
+import { requireCompletedDoctorProfile } from "@/server/auth/page-guard";
 import { doctorPracticeSummary, doctorVerification } from "@/server/services/doctor-service";
 import { AppointmentActions } from "@/components/forms/appointment-actions";
 import { VerificationBanner } from "@/components/common/status-badge";
@@ -9,7 +9,7 @@ import { BookingPill, EmptyState, MetricCard, PageHeader, modeLabel } from "@/co
 export const dynamic = "force-dynamic";
 
 export default async function DoctorAppointmentsPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  const user = await requirePageUser(["DOCTOR"]);
+  const user = await requireCompletedDoctorProfile();
   const query = ((await searchParams).q || "").trim().toLowerCase();
   const [summary, verification] = await Promise.all([doctorPracticeSummary(user.id), doctorVerification(user.id)]);
   const approved = verification?.status === "APPROVED";

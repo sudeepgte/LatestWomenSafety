@@ -3,16 +3,19 @@ export type DoctorNavGroup = { label: string; items: DoctorNavItem[] };
 
 export const doctorNavGroups: DoctorNavGroup[] = [
   {
-    label: "Overview",
-    items: [{ href: "/doctors/dashboard", label: "Dashboard", icon: "overview" }],
+    label: "Profile & Overview",
+    items: [
+      { href: "/doctors/profile-completion", label: "My Profile", icon: "profile" },
+      { href: "/doctors/dashboard", label: "Dashboard", icon: "overview" },
+    ],
   },
   {
     label: "Practice",
     items: [
       { href: "/doctors/dashboard/appointments", label: "Appointments", icon: "appointments" },
-      { href: "/doctors/dashboard/calendar", label: "Calendar", icon: "calendar" },
-      { href: "/doctors/dashboard/availability", label: "Availability", icon: "availability" },
       { href: "/doctors/dashboard/patients", label: "Patients", icon: "patients" },
+      { href: "/doctors/dashboard/availability", label: "Availability", icon: "availability" },
+      { href: "/doctors/dashboard/calendar", label: "Calendar", icon: "calendar" },
     ],
   },
   {
@@ -33,7 +36,6 @@ export const doctorNavGroups: DoctorNavGroup[] = [
   {
     label: "Account",
     items: [
-      { href: "/doctors/profile-completion", label: "My profile", icon: "profile" },
       { href: "/doctors/verification-status", label: "Verification", icon: "verification" },
       { href: "/doctors/dashboard/reviews", label: "Reviews", icon: "reviews" },
       { href: "/notifications", label: "Notifications", icon: "notifications" },
@@ -43,3 +45,17 @@ export const doctorNavGroups: DoctorNavGroup[] = [
 ];
 
 export const doctorNav = doctorNavGroups.flatMap((group) => group.items.map(({ href, label }) => ({ href, label })));
+
+export const DOCTOR_LOCKED_WHEN_NOT_APPROVED = [
+  "/doctors/dashboard",
+  "/doctors/dashboard/appointments",
+  "/doctors/dashboard/patients",
+  "/doctors/dashboard/availability",
+  "/doctors/dashboard/calendar",
+  "/doctors/dashboard/consultations",
+  "/doctors/dashboard/prescriptions",
+  "/doctors/dashboard/messages",
+  "/doctors/dashboard/earnings",
+  "/doctors/dashboard/transactions",
+  "/doctors/dashboard/reviews",
+];

@@ -3,7 +3,7 @@ import { ShieldCheck, Lock, CheckCircle2, Sparkles } from "lucide-react";
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="grid min-h-screen bg-[#f8fafc] lg:grid-cols-12">
+    <div className="grid min-h-screen overflow-x-hidden bg-[#f8fafc] lg:grid-cols-12">
       {/* 1. LEFT EDITORIAL BRANDING PANEL (45% Width on Desktop) - Navy & Rose Palette (NO PURPLE) */}
       <aside className="relative hidden flex-col justify-between overflow-hidden bg-[#0f172a] p-12 text-white lg:col-span-5 lg:flex xl:p-16">
         {/* Subtle radial rose ambient glow (Strictly Rose & Navy, zero purple/violet) */}
@@ -59,8 +59,8 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
       </aside>
 
       {/* 2. RIGHT INTERACTIVE AUTHENTICATION WORKSPACE (55% Width on Desktop) */}
-      <main className="flex items-center justify-center p-4 sm:p-8 lg:col-span-7 lg:p-12">
-        <div className="surface w-full max-w-[500px] p-6 sm:p-10 shadow-lg">
+      <main className="flex min-w-0 items-center justify-center p-4 sm:p-8 lg:col-span-7 lg:p-12">
+        <div className="surface w-full max-w-[500px] min-w-0 p-5 sm:p-10 shadow-lg">
           {/* Mobile-Only Header */}
           <div className="mb-6 lg:hidden">
             <BrandLogo variant="horizontal" />
