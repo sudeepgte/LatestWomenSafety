@@ -221,7 +221,7 @@ export function DoctorOnboardingForm() {
   useEffect(() => {
     api<CountryMeta[]>("/api/locations/countries")
       .then((list) => setCountries(list))
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   useEffect(() => {
@@ -478,9 +478,9 @@ export function DoctorOnboardingForm() {
           ifscCode: ifscCode.trim().toUpperCase(),
           ...(accountNumber.trim()
             ? {
-                accountNumber: accountNumber.replace(/\s+/g, ""),
-                confirmAccountNumber: confirmAccountNumber.replace(/\s+/g, ""),
-              }
+              accountNumber: accountNumber.replace(/\s+/g, ""),
+              confirmAccountNumber: confirmAccountNumber.replace(/\s+/g, ""),
+            }
             : {}),
         },
         declarations,
@@ -679,7 +679,7 @@ export function DoctorOnboardingForm() {
     try {
       const existing = uploadedDocs.find((d) => d.kind === kind);
       if (existing) {
-        await api(`/api/doctors/provider/documents/${existing.id}`, { method: "DELETE" }).catch(() => {});
+        await api(`/api/doctors/provider/documents/${existing.id}`, { method: "DELETE" }).catch(() => { });
       }
       const fd = new FormData();
       fd.append("file", file);
@@ -844,22 +844,20 @@ export function DoctorOnboardingForm() {
                       setStep(idx);
                     }
                   }}
-                  className={`flex w-full items-center gap-1.5 rounded-xl border px-2.5 py-2 text-left text-[11px] font-semibold transition ${
-                    isCurrent
-                      ? "border-[var(--primary-button)] bg-[var(--rose-soft)] text-[var(--primary-button)]"
-                      : isDone
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                        : "border-line bg-white text-muted opacity-75"
-                  }`}
+                  className={`flex w-full items-center gap-1.5 rounded-xl border px-2.5 py-2 text-left text-[11px] font-semibold transition ${isCurrent
+                    ? "border-[var(--primary-button)] bg-[var(--rose-soft)] text-[var(--primary-button)]"
+                    : isDone
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-line bg-white text-muted opacity-75"
+                    }`}
                 >
                   <span
-                    className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-bold ${
-                      isCurrent
-                        ? "bg-[var(--primary-button)] text-white"
-                        : isDone
-                          ? "bg-emerald-600 text-white"
-                          : "bg-slate-200 text-slate-700"
-                    }`}
+                    className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-bold ${isCurrent
+                      ? "bg-[var(--primary-button)] text-white"
+                      : isDone
+                        ? "bg-emerald-600 text-white"
+                        : "bg-slate-200 text-slate-700"
+                      }`}
                   >
                     {isDone ? <Check className="h-3 w-3" /> : idx + 1}
                   </span>
@@ -1201,11 +1199,10 @@ export function DoctorOnboardingForm() {
                         prev.includes(svc) ? prev.filter((s) => s !== svc) : [...prev, svc],
                       )
                     }
-                    className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
-                      selected
-                        ? "border-[var(--primary-button)] bg-[var(--primary-button)] text-white"
-                        : "border-line bg-white text-[var(--navy)] hover:border-[var(--rose-border)]"
-                    }`}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${selected
+                      ? "border-[var(--primary-button)] bg-[var(--primary-button)] text-white"
+                      : "border-line bg-white text-[var(--navy)] hover:border-[var(--rose-border)]"
+                      }`}
                   >
                     {svc}
                   </button>
@@ -1335,11 +1332,10 @@ export function DoctorOnboardingForm() {
               return (
                 <label
                   key={mode.id}
-                  className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
-                    active
-                      ? "border-[var(--primary-button)] bg-[var(--rose-soft)] text-[var(--primary-button)]"
-                      : "border-line bg-white text-[var(--navy)]"
-                  }`}
+                  className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold ${active
+                    ? "border-[var(--primary-button)] bg-[var(--rose-soft)] text-[var(--primary-button)]"
+                    : "border-line bg-white text-[var(--navy)]"
+                    }`}
                 >
                   <input
                     type="checkbox"
@@ -1509,11 +1505,11 @@ export function DoctorOnboardingForm() {
                                 prev.map((d, i) =>
                                   i === dayIdx
                                     ? {
-                                        ...d,
-                                        slots: d.slots.map((s, si) =>
-                                          si === slotIdx ? { ...s, startTime: e.target.value } : s,
-                                        ),
-                                      }
+                                      ...d,
+                                      slots: d.slots.map((s, si) =>
+                                        si === slotIdx ? { ...s, startTime: e.target.value } : s,
+                                      ),
+                                    }
                                     : d,
                                 ),
                               )
@@ -1529,11 +1525,11 @@ export function DoctorOnboardingForm() {
                                 prev.map((d, i) =>
                                   i === dayIdx
                                     ? {
-                                        ...d,
-                                        slots: d.slots.map((s, si) =>
-                                          si === slotIdx ? { ...s, endTime: e.target.value } : s,
-                                        ),
-                                      }
+                                      ...d,
+                                      slots: d.slots.map((s, si) =>
+                                        si === slotIdx ? { ...s, endTime: e.target.value } : s,
+                                      ),
+                                    }
                                     : d,
                                 ),
                               )

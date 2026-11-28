@@ -117,6 +117,109 @@ export async function cancelRegistration(memberId: string, registrationId: strin
   return { cancelled: true, refundEligible: decision.refundEligible && registration.amountMinor > 0 };
 }
 
+export async function getHostOnboardingDraft(userId: string) {
+  const [profile, verification, user] = await Promise.all([
+    prisma.eventHostProfile.findUnique({ where: { userId } }),
+    prisma.verificationRequest.findUnique({
+      where: { userId_module: { userId, module: "EVENTS" } },
+      include: { documents: { include: { file: true } } },
+    }),
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: { name: true, email: true, phone: true },
+    }),
+  ]);
+  return { profile, verification, user };
+}
+
+export async function hostDashboardData(userId: string) {
+  const host = await prisma.eventHostProfile.findUnique({ where: { userId } });
+  if (!host) throw new AppError("Host profile not found.", 404, "NOT_FOUND");
+
+  const [events, verification] = await Promise.all([
+    prisma.event.findMany({
+      where: { hostId: host.id },
+      include: {
+        tickets: true,
+        registrations: {
+          include: {
+            member: { select: { name: true, email: true, phone: true } },
+            ticketType: true,
+            attendance: true,
+          },
+        },
+      },
+      orderBy: { startsAt: "desc" },
+    }),
+    prisma.verificationRequest.findUnique({
+      where: { userId_module: { userId, module: "EVENTS" } },
+    }),
+  ]);
+
+  const totalBookings = events.reduce((sum, e) => sum + e.registrations.length, 0);
+  const totalRevenuePaise = events.reduce(
+    (sum, e) => sum + e.registrations.filter((r) => r.status === "CONFIRMED").reduce((rSum, r) => rSum + r.amountMinor, 0),
+    0
+  );
+  const totalAttendees = events.reduce(
+    (sum, e) => sum + e.registrations.filter((r) => r.attendance !== null).length,
+    0
+  );
+
+  return {
+    host,
+    verification,
+    events,
+    stats: {
+      totalEvents: events.length,
+      publishedEvents: events.filter((e) => e.status === "PUBLISHED").length,
+      pendingEvents: events.filter((e) => e.status === "PENDING_REVIEW").length,
+      totalBookings,
+      totalRevenuePaise,
+      totalAttendees,
+    },
+  };
+}
+
+export async function checkInAttendee(actorId: string, registrationId: string) {
+  const host = await prisma.eventHostProfile.findUnique({ where: { userId: actorId } });
+  if (!host) throw new AppError("Host not found.", 403, "FORBIDDEN");
+
+  const reg = await prisma.eventRegistration.findUnique({
+    where: { id: registrationId },
+    include: { event: true, attendance: true },
+  });
+  if (!reg || reg.event.hostId !== host.id) {
+    throw new AppError("Registration not found or unauthorized.", 404, "NOT_FOUND");
+  }
+  if (reg.status !== "CONFIRMED") {
+    throw new AppError(`Cannot check in registration with status ${reg.status}.`, 400, "INVALID_STATUS");
+  }
+  if (reg.attendance) {
+    throw new AppError("Attendee has already checked in.", 409, "ALREADY_CHECKED_IN");
+  }
+
+  const attendance = await prisma.attendance.create({
+    data: {
+      module: "EVENTS",
+      memberId: reg.memberId,
+      providerId: actorId,
+      registrationId: reg.id,
+      tokenHash: `CHECKIN_${reg.id}_${Date.now()}`,
+    },
+  });
+
+  await notify({
+    userId: reg.memberId,
+    type: "BOOKING_CONFIRMED",
+    title: "Check-in Confirmed",
+    body: `Welcome to ${reg.event.title}! Your attendance is marked.`,
+    href: "/women-events/my-registrations",
+  });
+
+  return attendance;
+}
+
 export async function saveHost(userId: string, input: z.infer<typeof hostProfileSchema>) {
   const host = await prisma.eventHostProfile.upsert({
     where: { userId },

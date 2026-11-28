@@ -7,6 +7,7 @@ interface BrandLogoProps {
   className?: string;
   iconSize?: number;
   priority?: boolean;
+  subtitle?: string;
 }
 
 export function BrandLogo({
@@ -15,6 +16,7 @@ export function BrandLogo({
   className = "",
   iconSize,
   priority = false,
+  subtitle,
 }: BrandLogoProps) {
   // Determine icon dimensions by variant
   let width = 36;
@@ -72,7 +74,7 @@ export function BrandLogo({
           Fight D Fear
         </span>
         <span className={subtitleClasses}>
-          Women Healthcare & Safety
+          {subtitle || (variant === "sidebar" ? "Admin Console" : "Women Healthcare & Safety")}
         </span>
       </div>
     </div>

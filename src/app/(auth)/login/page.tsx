@@ -6,7 +6,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   return (
     <>
       <h1 className="text-2xl font-semibold">Member login</h1>
-      <div className="mt-4"><AuthForm mode="login" next={params.next || "/dashboard"} /></div>
+      <div className="mt-4"><AuthForm mode="login" next={params.next} /></div>
       <p className="mt-4 text-sm"><Link href="/forgot-password">Forgot password</Link></p>
     </>
   );

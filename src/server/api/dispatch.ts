@@ -265,7 +265,7 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     return addProgress(user.id, body.memberId, body.metric, body.value, body.note);
   }
   if (key === "POST fitness/trainer/submit") return submitForReview((await requireUser(["FITNESS_TRAINER"])).id, "FITNESS");
-  if (key === "GET fitness/trainers" ) return listTrainers(search(request));
+  if (key === "GET fitness/trainers") return listTrainers(search(request));
   if (a === "fitness" && b === "trainers" && c && method === "GET" && d === "slots") return trainerSlots(c);
 
   if (["POST qr-checkin", "POST fitness/qr/check-in", "POST fitness/user/check-in", "POST fitness/api/qr-checkin"].includes(key)) {

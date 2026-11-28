@@ -200,6 +200,8 @@ model User {
   investments          InvestmentRecord[]
   prescriptionsAsDoctor Prescription[]       @relation("PrescriptionDoctor")
   prescriptionsAsMember Prescription[]       @relation("PrescriptionMember")
+  lawyerMatters         LegalMatter[]        @relation("LawyerLegalMatters")
+  clientMatters         LegalMatter[]        @relation("ClientLegalMatters")
   progressNotes        FitnessProgress[]
   attendance           Attendance[]
 
@@ -305,6 +307,7 @@ model UploadedFile {
   purpose     String
   createdAt   DateTime       @default(now())
   documents   VerificationDocument[]
+  legalMatterDocuments LegalMatterDocument[]
 
   @@index([ownerId])
 }
@@ -406,6 +409,7 @@ model Booking {
   review         Review?
   prescription   Prescription?
   attendance     Attendance?
+  legalMatter    LegalMatter?
 
   @@index([memberId, module, status])
   @@index([providerId, status, startsAt])
@@ -470,21 +474,84 @@ model Prescription {
 }
 
 model LawyerProfile {
-  id              String  @id @default(cuid())
-  userId          String  @unique
-  user            User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  practiceAreas   String
-  barCouncilId    String
-  qualifications  String
-  experienceYears Int
-  officeAddress   String
-  city            String
-  bio             String
-  feeMinor        Int
-  modes           String
-  isDemo          Boolean @default(false)
+  id               String  @id @default(cuid())
+  userId           String  @unique
+  user             User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  practiceAreas    String
+  barCouncilId     String
+  qualifications   String
+  experienceYears  Int
+  officeAddress    String
+  city             String
+  bio              String
+  feeMinor         Int
+  feeOnlineMinor   Int     @default(0)
+  feeInPersonMinor Int     @default(0)
+  modes            String
+  isDemo           Boolean @default(false)
+  professionalData Json?
 
   @@index([city])
+  @@index([practiceAreas])
+}
+
+model LegalMatter {
+  id             String                @id @default(cuid())
+  matterNumber   String                @unique
+  title          String
+  category       String
+  description    String?
+  status         LegalMatterStatus     @default(INTAKE)
+  urgency        String                @default("MEDIUM")
+  jurisdiction   String?
+  clientUserId   String
+  clientUser     User                  @relation("ClientLegalMatters", fields: [clientUserId], references: [id])
+  lawyerUserId   String
+  lawyerUser     User                  @relation("LawyerLegalMatters", fields: [lawyerUserId], references: [id])
+  bookingId      String?               @unique
+  booking        Booking?              @relation(fields: [bookingId], references: [id])
+  conflictStatus ConflictCheckStatus   @default(CLEARED)
+  conflictNotes  String?
+  opposingParty  String?
+  notes          String?
+  sharedUpdates  String?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  documents      LegalMatterDocument[]
+
+  @@index([lawyerUserId, status])
+  @@index([clientUserId, status])
+}
+
+model LegalMatterDocument {
+  id          String      @id @default(cuid())
+  matterId    String
+  matter      LegalMatter @relation(fields: [matterId], references: [id], onDelete: Cascade)
+  fileId      String
+  file        UploadedFile @relation(fields: [fileId], references: [id])
+  category    String      // e.g. "LEGAL_NOTICE", "EVIDENCE", "AGREEMENT", "COURT_DOCUMENT"
+  description String?
+  uploadedBy  String
+  createdAt   DateTime    @default(now())
+
+  @@index([matterId])
+}
+
+enum LegalMatterStatus {
+  INTAKE
+  CONFLICT_REVIEW
+  ACTIVE
+  AWAITING_CLIENT
+  ON_HOLD
+  COMPLETED
+  CLOSED
+  WITHDRAWN
+}
+
+enum ConflictCheckStatus {
+  CLEARED
+  POTENTIAL_CONFLICT
+  FLAGGED
 }
 
 model FitnessTrainerProfile {
@@ -718,20 +785,21 @@ model BeltProgress {
 }
 
 model EventHostProfile {
-  id           String  @id @default(cuid())
-  userId       String  @unique
-  user         User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  organization String
-  city         String
-  bio          String
-  isDemo       Boolean @default(false)
-  events       Event[]
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization     String
+  city             String
+  bio              String
+  professionalData Json?
+  isDemo           Boolean  @default(false)
+  events           Event[]
 }
 
 model Event {
-  id                   String           @id @default(cuid())
+  id                   String              @id @default(cuid())
   hostId               String
-  host                 EventHostProfile @relation(fields: [hostId], references: [id], onDelete: Cascade)
+  host                 EventHostProfile    @relation(fields: [hostId], references: [id], onDelete: Cascade)
   title                String
   category             String
   description          String
@@ -743,11 +811,16 @@ model Event {
   meetingLink          String?
   registrationDeadline DateTime
   cancellationPolicy   String
-  status               EventStatus      @default(DRAFT)
+  coverImage           String?
+  agendaJson           Json?
+  speakersJson         Json?
+  faqJson              Json?
+  safetyInfo           String?
+  status               EventStatus         @default(DRAFT)
   reviewNote           String?
-  isDemo               Boolean          @default(false)
-  createdAt            DateTime         @default(now())
-  updatedAt            DateTime         @updatedAt
+  isDemo               Boolean             @default(false)
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
   tickets              TicketType[]
   registrations        EventRegistration[]
 

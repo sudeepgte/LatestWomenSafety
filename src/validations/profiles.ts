@@ -37,13 +37,15 @@ export const doctorDraftProfileSchema = z.object({
 
 export const lawyerProfileSchema = z.object({
   practiceAreas: text(2, 200),
-  barCouncilId: text(3, 40),
+  barCouncilId: text(3, 80),
   qualifications: text(2, 200),
   experienceYears: z.coerce.number().int().min(0).max(60),
   officeAddress: text(5, 240),
   city: text(2, 80),
   bio: text(20, 2000),
-  fee: money,
+  fee: money.optional(),
+  feeOnline: money.optional(),
+  feeInPerson: money.optional(),
   modes: z.enum(["ONLINE", "IN_PERSON", "BOTH"]),
 });
 
@@ -80,6 +82,7 @@ export const hostProfileSchema = z.object({
   organization: text(2, 120),
   city: text(2, 80),
   bio: text(20, 2000),
+  professionalData: z.record(z.string(), z.any()).optional(),
 });
 
 export const entrepreneurProfileSchema = z.object({

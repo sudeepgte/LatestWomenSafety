@@ -128,11 +128,85 @@ async function main() {
   const lawyerProfile = await prisma.lawyerProfile.upsert({
     where: { userId: lawyer.id },
     create: {
-      userId: lawyer.id, practiceAreas: "Family law, workplace rights", barCouncilId: "DEMO-BAR-2001", qualifications: "LLB (demo)",
-      experienceYears: 9, officeAddress: "40 Demo Chambers", city: "Mumbai", bio: "Demo lawyer profile. Not a licensed advocate.", feeMinor: 150000, modes: "BOTH", isDemo: true,
+      userId: lawyer.id,
+      practiceAreas: "Family law, workplace rights, Domestic Violence",
+      barCouncilId: "MAH/2045/2017",
+      qualifications: "BA LLB (Hons), LLM (Human Rights)",
+      experienceYears: 9,
+      officeAddress: "Suite 402, High Court Chambers, Fort",
+      city: "Mumbai",
+      bio: "Senior advocate specializing in family law, domestic violence protection orders, maintenance, and workplace harassment (POSH) advocacy for women.",
+      feeMinor: 150000,
+      feeOnlineMinor: 150000,
+      feeInPersonMinor: 200000,
+      modes: "BOTH",
+      isDemo: true,
+      professionalData: {
+        personal: { firstName: "Priya", lastName: "Sharma", displayName: "Adv. Priya Sharma", phone: "919800000002", city: "Mumbai" },
+        enrollment: { stateBarCouncil: "Bar Council of Maharashtra & Goa", enrollmentNumber: "MAH/2045/2017", enrollmentYear: 2017, aibeStatus: "CLEARED" },
+        education: { qualificationsList: [{ degreeName: "BA LLB (Hons)", stream: "Civil & Family Law", university: "Government Law College", completionYear: 2017 }] },
+        practice: { primary: "Family Law", additional: ["Domestic Violence & Protection", "Women Rights & Gender Justice"], bio: "Senior advocate specializing in women legal defense and matrimonial civil rights." },
+        experience: { totalYears: 9, currentDesignation: "Principal Advocate", currentChambers: "Nyaya Chambers" },
+        courts: { primaryCourts: ["High Court", "Family Court"], barAssociationMemberships: "Bombay Bar Association" },
+        office: { name: "Nyaya Legal Chambers", address: "Suite 402, High Court Chambers, Fort", city: "Mumbai", pinCode: "400001" },
+        consultation: { modes: "BOTH", feeOnline: "1500", feeInPerson: "2000" },
+        declarations: { accurateInfo: true, ownershipOfCredentials: true, agreeToPartnerTerms: true },
+      },
     },
-    update: { isDemo: true },
+    update: {
+      isDemo: true,
+      feeOnlineMinor: 150000,
+      feeInPersonMinor: 200000,
+    },
   });
+
+  const extraLawyers = [
+    ["lawyer.02@demo.fightdfear.test", "Adv. Ananya Roy", "Matrimonial Law & Divorce", "Delhi", "12", "BOTH", "APPROVED", "D/1092/2014", "1800", "2500"],
+    ["lawyer.03@demo.fightdfear.test", "Adv. Meera Iyer", "Workplace Harassment (POSH)", "Bengaluru", "8", "ONLINE", "APPROVED", "KAR/883/2018", "1200", "1500"],
+    ["lawyer.04@demo.fightdfear.test", "Adv. Sunita Patil", "Domestic Violence & Protection", "Pune", "10", "BOTH", "APPROVED", "MAH/3301/2016", "1400", "1800"],
+    ["pending.lawyer.1@demo.fightdfear.test", "Adv. Kavita Deshmukh", "Family Law", "Mumbai", "5", "BOTH", "PENDING_REVIEW", "MAH/5012/2021", "1000", "1500"],
+    ["changes.lawyer.1@demo.fightdfear.test", "Adv. Shalini Verma", "Criminal Law & Bail", "Nagpur", "6", "ONLINE", "CHANGES_REQUESTED", "MAH/4102/2020", "1200", "1200"],
+  ] as const;
+
+  for (const [email, name, practiceAreas, city, years, modes, status, barId, feeOn, feeIn] of extraLawyers) {
+    const acc = await ensureUser({ email, name, role: "LAWYER", status: status === "APPROVED" ? "ACTIVE" : "PENDING_VERIFICATION" });
+    await verify(acc.id, "LAWYERS", status);
+    const lProf = await prisma.lawyerProfile.upsert({
+      where: { userId: acc.id },
+      create: {
+        userId: acc.id,
+        practiceAreas,
+        barCouncilId: barId,
+        qualifications: "LLB",
+        experienceYears: Number(years),
+        officeAddress: "Law Chambers Road",
+        city,
+        bio: `Advocate dedicated to women legal advocacy in ${city}. Practice focused on ${practiceAreas}.`,
+        feeMinor: Number(feeOn) * 100,
+        feeOnlineMinor: Number(feeOn) * 100,
+        feeInPersonMinor: Number(feeIn) * 100,
+        modes,
+        isDemo: true,
+        professionalData: {
+          personal: { firstName: name.replace("Adv. ", "").split(" ")[0], lastName: name.replace("Adv. ", "").split(" ")[1] || "Lawyer", displayName: name, phone: "919800000020", city },
+          enrollment: { stateBarCouncil: "Bar Council of Maharashtra & Goa", enrollmentNumber: barId, enrollmentYear: 2018 },
+          education: { qualificationsList: [{ degreeName: "LLB", stream: "Law", university: "National Law University", completionYear: 2018 }] },
+          practice: { primary: practiceAreas, additional: [], bio: `Advocate dedicated to women legal advocacy in ${city}.` },
+          experience: { totalYears: Number(years) },
+          office: { name: "Advocate Chambers", address: "Chamber Road", city, pinCode: "400001" },
+          consultation: { modes, feeOnline: feeOn, feeInPerson: feeIn },
+          declarations: { accurateInfo: true, ownershipOfCredentials: true, agreeToPartnerTerms: true },
+        },
+      },
+      update: { isDemo: true, feeOnlineMinor: Number(feeOn) * 100, feeInPersonMinor: Number(feeIn) * 100 },
+    });
+    if (status === "APPROVED") {
+      await prisma.availabilityRule.deleteMany({ where: { ownerId: acc.id, resourceId: lProf.id } });
+      await prisma.availabilityRule.createMany({
+        data: [1, 2, 3, 4, 5].map((dayOfWeek) => ({ ownerId: acc.id, resourceId: lProf.id, dayOfWeek, startMinute: 10 * 60, endMinute: 17 * 60, slotMinutes: 45 })),
+      });
+    }
+  }
   const trainerProfile = await prisma.fitnessTrainerProfile.upsert({
     where: { userId: trainer.id },
     create: {

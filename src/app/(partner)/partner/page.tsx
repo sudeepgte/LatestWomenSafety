@@ -128,6 +128,12 @@ export default async function PartnerHomePage() {
   let hasProfile = false;
   if (user.role === "DOCTOR") {
     hasProfile = isDoctorProfileComplete(await prisma.doctorProfile.findUnique({ where: { userId: user.id } }));
+  } else if (user.role === "LAWYER") {
+    const lProf = await prisma.lawyerProfile.findUnique({ where: { userId: user.id } });
+    const pData = (lProf?.professionalData && typeof lProf.professionalData === "object" ? (lProf.professionalData as Record<string, unknown>) : {}) as {
+      personal?: { firstName?: string };
+    };
+    hasProfile = Boolean(lProf && pData?.personal?.firstName && lProf.barCouncilId);
   } else {
     hasProfile = Boolean(verification);
   }

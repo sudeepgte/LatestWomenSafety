@@ -51,7 +51,17 @@ function OtpForm() {
               body: JSON.stringify({ email: form.get("email"), code: form.get("code"), purpose: "verify-email" }),
             });
             push("Email verified successfully.");
-            router.push(result.user.role === "MEMBER" ? "/dashboard" : result.user.role === "DOCTOR" ? "/doctors/profile-completion" : "/partner");
+            router.push(
+              result.user.role === "MEMBER"
+                ? "/dashboard"
+                : result.user.role === "DOCTOR"
+                ? "/doctors/profile-completion"
+                : result.user.role === "LAWYER"
+                ? "/lawyer/profile-completion"
+                : result.user.role === "EVENT_HOST"
+                ? "/women-events/organizer/profile-completion"
+                : "/partner"
+            );
             router.refresh();
           } catch (error) {
             push(error instanceof Error ? error.message : "Invalid verification code.", "err");
