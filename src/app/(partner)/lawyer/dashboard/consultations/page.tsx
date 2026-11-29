@@ -1,8 +1,8 @@
 import Link from "next/link";
-import { requirePageUser } from "@/server/auth/page-guard";
+import { requireCompletedLawyerProfile } from "@/server/auth/page-guard";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import { ROLE_LABELS } from "@/config/status";
-import { lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
+import { LAWYER_LOCKED_WHEN_NOT_APPROVED, lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
 import { providerConsultations } from "@/server/services/lawyer-service";
 import { formatWhen } from "@/lib/time";
 import { formatPaise } from "@/lib/money";
@@ -13,69 +13,90 @@ export const metadata = {
   title: "Lawyer Consultations | Fight D Fear",
 };
 
+function modeDisplay(mode: string | null) {
+  if (mode === "ONLINE") return "Video";
+  if (mode === "IN_PERSON") return "In-Person";
+  return mode || "Video";
+}
+
 export default async function LawyerConsultationsPage() {
-  const user = await requirePageUser(["LAWYER"]);
+  const user = await requireCompletedLawyerProfile();
   const consultations = await providerConsultations(user.id);
 
   return (
     <DashboardShell
       homeHref="/lawyer/dashboard"
+      brandSubtitle="Lawyer Portal"
       name={user.name}
       roleLabel={ROLE_LABELS.LAWYER || "Lawyer Partner"}
       links={lawyerNav}
       groups={lawyerNavGroups}
+      lockedHrefs={LAWYER_LOCKED_WHEN_NOT_APPROVED}
     >
       <div className="space-y-6">
         <div>
-          <p className="text-xs font-bold tracking-[0.16em] text-[var(--primary-button)] uppercase">Client Management</p>
-          <h1 className="mt-1 text-3xl font-black text-[var(--navy)]">Legal Consultations</h1>
+          <p className="text-xs font-bold tracking-[0.16em] text-[var(--primary-button)] uppercase">Workspace</p>
+          <h1 className="mt-1 text-3xl font-black text-[var(--navy)]">Consultation History</h1>
           <p className="mt-2 text-sm text-muted">
-            Overview of all scheduled, completed, and pending legal consultation appointments.
+            Verified record of all scheduled, active, and completed legal consultations.
           </p>
         </div>
 
-        <div className="surface rounded-2xl border border-line overflow-hidden">
+        <div className="surface rounded-2xl border border-line overflow-x-auto">
           {consultations.length === 0 ? (
             <div className="p-12 text-center text-xs text-muted">
-              No consultations recorded. Consultations appear here once booked by platform members.
+              No consultations recorded yet. Consultations appear here once booked by users.
             </div>
           ) : (
-            <div className="divide-y divide-line text-xs">
-              {consultations.map((c) => (
-                <div key={c.id} className="p-4 sm:flex sm:items-center sm:justify-between gap-4 hover:bg-slate-50 transition">
-                  <div>
-                    <p className="font-bold text-sm text-[var(--navy)]">{c.member.name}</p>
-                    <p className="text-muted text-xs mt-0.5">
-                      {formatWhen(c.startsAt)} · {c.mode} · Fee: {formatPaise(c.amountMinor)}
-                    </p>
-                    {c.legalMatter && (
-                      <p className="text-[11px] font-mono text-[var(--primary-button)] mt-1">
-                        Matter: {c.legalMatter.matterNumber} ({c.legalMatter.title})
-                      </p>
-                    )}
-                  </div>
-                  <div className="mt-2 sm:mt-0 flex items-center gap-2">
-                    <span className="rounded-full bg-slate-100 px-2.5 py-1 font-bold text-slate-700 text-[11px]">
-                      {c.status}
-                    </span>
-                    <Link
-                      href={`/messages?with=${c.member.id}`}
-                      className="rounded-lg border border-line bg-white px-3 py-1 font-semibold text-[var(--navy)] hover:bg-slate-50"
-                    >
-                      Message
-                    </Link>
-                    {c.legalMatter && (
-                      <Link
-                        href={`/lawyer/dashboard/legal-matters/${c.legalMatter.id}`}
-                        className="rounded-lg bg-[var(--rose-soft)] px-3 py-1 font-bold text-[var(--primary-button)] hover:bg-rose-100"
-                      >
-                        Matter File
-                      </Link>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
+            <table className="data-table min-w-[760px]">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Amount</th>
+                  <th>Client Notes</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {consultations.map((c) => {
+                  const notesText = c.notes || c.legalMatter?.description || "No additional notes";
+                  const typeLabel = c.legalMatter?.category || "Consultation";
+                  return (
+                    <tr key={c.id}>
+                      <td className="whitespace-nowrap text-xs font-medium text-[var(--navy)]">
+                        {formatWhen(c.startsAt)}
+                      </td>
+                      <td className="whitespace-nowrap text-xs font-bold text-[var(--navy)]">
+                        {c.amountMinor > 0 ? formatPaise(c.amountMinor) : "Free (₹0)"}
+                      </td>
+                      <td className="text-xs text-[var(--text-dark)] max-w-md">
+                        <span className="font-semibold text-[var(--navy)]">
+                          [Mode: {modeDisplay(c.mode)}] [Type: {typeLabel}]
+                        </span>{" "}
+                        – {notesText}
+                        <p className="text-[11px] text-muted mt-0.5">Client: {c.member.name}</p>
+                      </td>
+                      <td>
+                        <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-bold text-slate-700 whitespace-nowrap">
+                          {c.status.replaceAll("_", " ")}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap">
+                        <div className="flex items-center gap-2 text-xs">
+                          <Link
+                            href={c.legalMatter ? `/lawyer/dashboard/legal-matters/${c.legalMatter.id}` : `/lawyer/dashboard/appointments?q=${encodeURIComponent(c.id)}`}
+                            className="rounded-lg bg-[var(--rose-soft)] px-3 py-1.5 font-bold text-[var(--primary-button)] hover:bg-rose-100"
+                          >
+                            View Details
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           )}
         </div>
       </div>

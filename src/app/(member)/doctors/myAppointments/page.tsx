@@ -78,7 +78,31 @@ export default async function MyAppointmentsPage({ searchParams }: { searchParam
           {item.status === "COMPLETED" && !item.review ? (
             <div className="mt-3">
               <p className="text-xs text-muted">Do not include private clinical details in a public review.</p>
-              <ReviewForm bookingId={item.id} />
+              <ReviewForm
+                bookingId={item.id}
+                doctorName={item.provider.name}
+                doctorAvatarFileId={avatarId}
+                consultationDate={formatWhen(item.startsAt)}
+                consultationMode={item.mode}
+                patientName={user.name}
+              />
+            </div>
+          ) : null}
+          {item.status === "COMPLETED" && item.review ? (
+            <div className="mt-3 rounded-xl border border-line bg-[#f8fafc] p-3 text-xs space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-[var(--navy)]">Your Review · {item.review.rating}/5 ★</span>
+                <Link href="/reviews" className="font-semibold text-[var(--primary-button)] hover:underline">
+                  View in Reviews →
+                </Link>
+              </div>
+              {item.review.title ? <p className="font-semibold">{item.review.title}</p> : null}
+              <p className="text-[var(--text-dark)]">{item.review.comment}</p>
+              {item.review.doctorReply ? (
+                <p className="mt-1 rounded-lg bg-[var(--rose-soft)]/60 p-2 text-[var(--navy)]">
+                  <span className="font-bold text-[var(--primary-button)]">Doctor Reply:</span> {item.review.doctorReply}
+                </p>
+              ) : null}
             </div>
           ) : null}
         </article>

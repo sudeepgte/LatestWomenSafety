@@ -45,12 +45,12 @@ export async function listDoctors(search: URLSearchParams) {
     ...(Number.isInteger(experienceMin) && experienceMin > 0 ? { experienceYears: { gte: experienceMin } } : {}),
     ...(q
       ? {
-          OR: [
-            { specialization: { contains: q, mode: "insensitive" } },
-            { city: { contains: q, mode: "insensitive" } },
-            { user: { name: { contains: q, mode: "insensitive" } } },
-          ],
-        }
+        OR: [
+          { specialization: { contains: q, mode: "insensitive" } },
+          { city: { contains: q, mode: "insensitive" } },
+          { user: { name: { contains: q, mode: "insensitive" } } },
+        ],
+      }
       : {}),
   });
   if (sort === "rating") {
@@ -82,7 +82,12 @@ export async function getPublicDoctor(userId: string) {
           id: true,
           name: true,
           isDemo: true,
-          reviewsReceived: { where: { module: "DOCTORS" }, include: { author: { select: { name: true } } }, take: 10 },
+          reviewsReceived: {
+            where: { module: "DOCTORS" },
+            include: { author: { select: { name: true } } },
+            orderBy: { createdAt: "desc" },
+            take: 20,
+          },
         },
       },
     },
@@ -130,7 +135,7 @@ export async function bookDoctor(input: {
   member: { id: string; role: string; status: string };
   doctorUserId: string;
   startsAt: string;
-  mode: "ONLINE" | "IN_PERSON" | "VIDEO" | "CHAT";
+  mode: "ONLINE" | "IN_PERSON" | "VIDEO" | "AUDIO" | "CHAT";
   idempotencyKey?: string;
 }) {
   const doctor = await getPublicDoctor(input.doctorUserId);
@@ -147,9 +152,13 @@ export async function bookDoctor(input: {
     if (Array.isArray(selectedModes) && !selectedModes.includes("CHAT")) {
       throw new AppError("Chat consultation is not offered by this doctor.", 400, "INVALID_MODE");
     }
-    amount = pData?.consultation?.feeChat ? parseFee(String(pData.consultation.feeChat)) : doctor.feeOnlineMinor;
-  } else if (input.mode === "VIDEO") {
-    if (Array.isArray(selectedModes) && !selectedModes.includes("VIDEO")) {
+    amount = 0;
+  } else if (input.mode === "VIDEO" || input.mode === "AUDIO") {
+    if (
+      input.mode === "VIDEO" &&
+      Array.isArray(selectedModes) &&
+      !selectedModes.includes("VIDEO")
+    ) {
       throw new AppError("Video consultation is not offered by this doctor.", 400, "INVALID_MODE");
     }
     amount = doctor.feeOnlineMinor;
@@ -158,7 +167,11 @@ export async function bookDoctor(input: {
   }
 
   const cfg = extractSlotConfig(pData);
-  const isOnline = input.mode === "ONLINE" || input.mode === "VIDEO" || input.mode === "CHAT";
+  const isOnline =
+    input.mode === "ONLINE" ||
+    input.mode === "VIDEO" ||
+    input.mode === "AUDIO" ||
+    input.mode === "CHAT";
 
   return bookFixedSlot({
     module: "DOCTORS",
@@ -435,11 +448,155 @@ function rest(input: z.infer<typeof doctorProfileSchema>) {
   };
 }
 
-export async function saveDoctorAvailability(userId: string, rules: Parameters<typeof replaceAvailability>[2]) {
+function formatMinutesHHMM(minute: number): string {
+  const h = Math.floor(minute / 60);
+  const m = minute % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+export type SaveDoctorAvailabilityInput = {
+  rules: Parameters<typeof replaceAvailability>[2];
+  durationMinutes?: number;
+  bufferMinutes?: number;
+  breakStart?: string;
+  breakEnd?: string;
+  blockedDates?: string[];
+};
+
+export async function saveDoctorAvailability(
+  userId: string,
+  input: SaveDoctorAvailabilityInput | Parameters<typeof replaceAvailability>[2],
+) {
   await assertDoctorApproved(userId);
   const profile = await prisma.doctorProfile.findUnique({ where: { userId } });
   if (!profile) throw new AppError("Complete your profile first.", 400, "INCOMPLETE");
-  await replaceAvailability(userId, profile.id, rules);
+
+  const normalized: SaveDoctorAvailabilityInput = Array.isArray(input) ? { rules: input } : input;
+  const rules = normalized.rules;
+  const existingPd = (profile.professionalData as DoctorProfessionalData | null) || {};
+  const durationMinutes =
+    normalized.durationMinutes ?? Number(existingPd.consultation?.durationMinutes || rules[0]?.slotMinutes || 30);
+  const bufferMinutes = normalized.bufferMinutes ?? Number(existingPd.consultation?.bufferMinutes || 0);
+  const breakStartStr =
+    normalized.breakStart !== undefined ? normalized.breakStart : existingPd.consultation?.breakStart || "";
+  const breakEndStr =
+    normalized.breakEnd !== undefined ? normalized.breakEnd : existingPd.consultation?.breakEnd || "";
+  const blockedDates =
+    normalized.blockedDates !== undefined ? normalized.blockedDates : existingPd.consultation?.blockedDates || [];
+
+  const breakStartMin = breakStartStr ? toMinutes(breakStartStr) : null;
+  const breakEndMin = breakEndStr ? toMinutes(breakEndStr) : null;
+  if ((breakStartStr && breakStartMin === null) || (breakEndStr && breakEndMin === null)) {
+    throw new AppError("Invalid break timing format.", 400, "INVALID_BREAK");
+  }
+  if (breakStartMin !== null && breakEndMin !== null && breakStartMin >= breakEndMin) {
+    throw new AppError("Break end time must be after break start time.", 400, "INVALID_BREAK");
+  }
+
+  // Validate per-day intervals: end > start, no duplicates, no overlaps, no break overlap
+  const byDay = new Map<number, Array<{ startMinute: number; endMinute: number }>>();
+  for (const rule of rules) {
+    const dayLabel = WEEKDAYS.find((w) => w.dayOfWeek === rule.dayOfWeek)?.label || `Day ${rule.dayOfWeek}`;
+    if (rule.endMinute <= rule.startMinute) {
+      throw new AppError(`End time must be after start time on ${dayLabel}.`, 400, "INVALID_SLOT");
+    }
+    if (breakStartMin !== null && breakEndMin !== null && rule.startMinute < breakEndMin && rule.endMinute > breakStartMin) {
+      throw new AppError(`Slot on ${dayLabel} overlaps with break timings.`, 400, "SLOT_BREAK_OVERLAP");
+    }
+    const existingForDay = byDay.get(rule.dayOfWeek) || [];
+    for (const prev of existingForDay) {
+      if (prev.startMinute === rule.startMinute && prev.endMinute === rule.endMinute) {
+        throw new AppError(`Duplicate time slot on ${dayLabel}.`, 400, "DUPLICATE_SLOT");
+      }
+      if (rule.startMinute < prev.endMinute && rule.endMinute > prev.startMinute) {
+        throw new AppError(`Overlapping time slots detected on ${dayLabel}.`, 400, "SLOT_OVERLAP");
+      }
+    }
+    existingForDay.push({ startMinute: rule.startMinute, endMinute: rule.endMinute });
+    byDay.set(rule.dayOfWeek, existingForDay);
+  }
+
+  // Protect existing future confirmed/in-progress/pending-payment appointments
+  const activeBookings = await prisma.booking.findMany({
+    where: {
+      providerId: userId,
+      module: "DOCTORS",
+      status: { in: ["CONFIRMED", "IN_PROGRESS", "PENDING_PAYMENT"] },
+      startsAt: { gt: new Date() },
+    },
+    select: { id: true, startsAt: true, endsAt: true },
+  });
+
+  const blockedSet = new Set(blockedDates);
+  for (const booking of activeBookings) {
+    const dateKey = istDateKey(booking.startsAt);
+    if (blockedSet.has(dateKey)) {
+      throw new AppError(
+        `Cannot block ${dateKey} because you have an active appointment scheduled on that date.`,
+        409,
+        "SLOT_HAS_BOOKINGS",
+      );
+    }
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Kolkata",
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(booking.startsAt);
+    const weekdayShort = parts.find((p) => p.type === "weekday")?.value || "";
+    const hour = Number(parts.find((p) => p.type === "hour")?.value || 0) % 24;
+    const minute = Number(parts.find((p) => p.type === "minute")?.value || 0);
+    const startMin = hour * 60 + minute;
+    const durationMin = Math.max(10, Math.round((booking.endsAt.getTime() - booking.startsAt.getTime()) / 60000));
+    const endMin = startMin + durationMin;
+    const weekdayMap: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+    const dow = weekdayMap[weekdayShort];
+    const dayIntervals = byDay.get(dow) || [];
+    const covered = dayIntervals.some((r) => startMin >= r.startMinute && endMin <= r.endMinute);
+    if (!covered) {
+      throw new AppError(
+        `Cannot remove or shrink availability on ${weekdayShort} because an active appointment exists at ${formatMinutesHHMM(startMin)}.`,
+        409,
+        "SLOT_HAS_BOOKINGS",
+      );
+    }
+  }
+
+  const normalizedRules = rules.map((r) => ({ ...r, slotMinutes: durationMinutes }));
+  await replaceAvailability(userId, profile.id, normalizedRules);
+
+  // Sync professionalData.consultation.schedule so My Profile, Schedule & Availability stay in sync
+  const schedule = WEEKDAYS.map((dayMeta) => {
+    const intervals = (byDay.get(dayMeta.dayOfWeek) || []).sort((a, b) => a.startMinute - b.startMinute);
+    return {
+      day: dayMeta.key,
+      enabled: intervals.length > 0,
+      slots: intervals.map((i) => ({
+        startTime: formatMinutesHHMM(i.startMinute),
+        endTime: formatMinutesHHMM(i.endMinute),
+      })),
+    };
+  });
+
+  const nextPd: DoctorProfessionalData = {
+    ...existingPd,
+    consultation: {
+      ...existingPd.consultation,
+      durationMinutes,
+      bufferMinutes,
+      breakStart: breakStartStr,
+      breakEnd: breakEndStr,
+      blockedDates,
+      schedule,
+    },
+  };
+
+  await prisma.doctorProfile.update({
+    where: { id: profile.id },
+    data: { professionalData: nextPd as Prisma.InputJsonValue },
+  });
+
   return { saved: true };
 }
 
@@ -455,7 +612,17 @@ export async function memberAppointments(memberId: string) {
         },
       },
       prescription: { select: { id: true, createdAt: true } },
-      review: { select: { id: true } },
+      review: {
+        select: {
+          id: true,
+          rating: true,
+          title: true,
+          comment: true,
+          doctorReply: true,
+          doctorRepliedAt: true,
+          createdAt: true,
+        },
+      },
       paymentOrder: { select: { id: true, status: true } },
     },
     orderBy: { startsAt: "desc" },
@@ -465,7 +632,10 @@ export async function memberAppointments(memberId: string) {
 export async function providerAppointments(providerId: string) {
   return prisma.booking.findMany({
     where: { providerId, module: "DOCTORS" },
-    include: { member: { select: { id: true, name: true } } },
+    include: {
+      member: { select: { id: true, name: true, email: true, phone: true } },
+      paymentOrder: { include: { commission: true, refunds: true } },
+    },
     orderBy: { startsAt: "asc" },
   });
 }
@@ -520,32 +690,104 @@ export async function addPrescription(doctorId: string, bookingId: string, conte
 }
 
 export async function doctorPracticeSummary(providerId: string) {
-  const [appointments, reviews, commissions] = await Promise.all([
+  const [appointments, reviews, commissions, profile, freeLimitSetting] = await Promise.all([
     providerAppointments(providerId),
     prisma.review.findMany({ where: { subjectUserId: providerId, module: "DOCTORS" }, include: { author: { select: { name: true } } }, orderBy: { createdAt: "desc" } }),
-    prisma.commission.findMany({ where: { providerId, module: "DOCTORS" }, include: { order: true }, orderBy: { createdAt: "desc" } }),
+    prisma.commission.findMany({ where: { providerId, module: "DOCTORS" }, include: { order: { include: { refunds: true, booking: { include: { member: { select: { name: true } } } } } } }, orderBy: { createdAt: "desc" } }),
+    prisma.doctorProfile.findUnique({ where: { userId: providerId } }),
+    prisma.platformSetting.findUnique({ where: { key: "doctor_free_consultation_limit" } }),
   ]);
   const today = new Date();
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const end = new Date(start.getTime() + 86_400_000);
-  const gross = commissions.reduce((sum, row) => sum + row.order.amountMinor, 0);
-  const commission = commissions.reduce((sum, row) => sum + row.amountMinor, 0);
+
+  const paidOrders = appointments
+    .map((a) => a.paymentOrder)
+    .filter((o): o is NonNullable<typeof o> => Boolean(o && o.status === "PAID"));
+  const pendingOrders = appointments
+    .map((a) => a.paymentOrder)
+    .filter((o): o is NonNullable<typeof o> => Boolean(o && (o.status === "PENDING" || o.status === "CREATED")));
+
+  const gross = paidOrders.reduce((sum, order) => sum + order.amountMinor, 0);
+  const commission = paidOrders.reduce((sum, order) => sum + (order.commission?.amountMinor || 0), 0);
+  const refunded = paidOrders.reduce(
+    (sum, order) => sum + order.refunds.filter((r) => r.status === "PAID" || r.status === "REFUNDED").reduce((rs, r) => rs + r.amountMinor, 0),
+    0,
+  );
+  const pendingAmountMinor = pendingOrders.reduce((sum, order) => sum + order.amountMinor, 0);
+  const freeConsultationsUsed = appointments.filter(
+    (item) => item.amountMinor === 0 && ["CONFIRMED", "IN_PROGRESS", "COMPLETED"].includes(item.status),
+  ).length;
+  const parsedFreeLimit = Number(freeLimitSetting?.value);
+  const freeConsultationsLimit = Number.isInteger(parsedFreeLimit) && parsedFreeLimit >= 0 ? parsedFreeLimit : null;
+
   const ratingTotal = reviews.reduce((sum, row) => sum + row.rating, 0);
   const patients = new Map(appointments.map((item) => [item.member.id, item.member]));
   return {
+    profile,
     appointments,
     reviews,
     commissions,
+    paidOrders,
+    pendingOrders,
+    paidBookingsCount: paidOrders.length,
+    pendingAmountMinor,
+    freeConsultationsUsed,
+    freeConsultationsLimit,
     patients: [...patients.values()],
     today: appointments.filter((item) => item.startsAt >= start && item.startsAt < end),
-    pending: appointments.filter((item) => item.status === "PENDING_PAYMENT"),
-    upcoming: appointments.filter((item) => ["CONFIRMED", "IN_PROGRESS", "PENDING_PAYMENT"].includes(item.status) && item.startsAt >= start),
+    pending: appointments.filter((item) => ["PENDING", "PENDING_PAYMENT"].includes(item.status)),
+    confirmed: appointments.filter((item) => ["CONFIRMED", "IN_PROGRESS"].includes(item.status)),
+    cancelled: appointments.filter((item) => ["CANCELLED", "REJECTED", "REFUNDED"].includes(item.status)),
+    upcoming: appointments.filter((item) => ["CONFIRMED", "IN_PROGRESS", "PENDING", "PENDING_PAYMENT"].includes(item.status) && item.startsAt >= start),
     completed: appointments.filter((item) => item.status === "COMPLETED"),
     grossMinor: gross,
     commissionMinor: commission,
-    netMinor: gross - commission,
+    netMinor: Math.max(0, gross - commission - refunded),
     averageRating: reviews.length ? ratingTotal / reviews.length : 0,
   };
+}
+
+export async function updatePrescription(doctorId: string, bookingId: string, content: string) {
+  await assertDoctorApproved(doctorId);
+  const existing = await prisma.prescription.findUnique({ where: { bookingId } });
+  if (!existing || existing.doctorId !== doctorId) {
+    throw new AppError("Prescription not found.", 404, "NOT_FOUND");
+  }
+  return prisma.prescription.update({
+    where: { bookingId },
+    data: { content },
+  });
+}
+
+export async function getPrescriptionWorkspace(userId: string, bookingId: string) {
+  const booking = await prisma.booking.findUnique({
+    where: { id: bookingId },
+    include: {
+      member: { select: { id: true, name: true, email: true, phone: true } },
+      provider: {
+        select: {
+          id: true,
+          name: true,
+          doctorProfile: {
+            select: {
+              specialization: true,
+              qualifications: true,
+              registrationNumber: true,
+              clinicName: true,
+              clinicAddress: true,
+              city: true,
+            },
+          },
+        },
+      },
+      prescription: true,
+    },
+  });
+  if (!booking || (booking.memberId !== userId && booking.providerId !== userId)) {
+    throw new AppError("Prescription not found.", 404, "NOT_FOUND");
+  }
+  return booking;
 }
 
 export async function readPrescription(userId: string, bookingId: string) {

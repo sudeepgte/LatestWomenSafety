@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { SELF_SERVE_ROLES } from "@/lib/rbac";
 
+const DOCTOR_PASSWORD_SPECIAL_REGEX = /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>/?`~]/;
+
 export const registerSchema = z
   .object({
     name: z
@@ -42,20 +44,27 @@ export const registerSchema = z
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["phone"],
-          message: "Phone Number is required.",
+          message: "Mobile number is required.",
         });
-      } else if (!/^\+?[0-9]{10,15}$/.test(data.phone)) {
+      } else if (!/^\d{10}$/.test(data.phone)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["phone"],
-          message: "Enter a valid phone number (10 to 15 digits).",
+          message: "Enter a valid 10-digit mobile number.",
+        });
+      }
+      if (!/\d/.test(data.password) || !DOCTOR_PASSWORD_SPECIAL_REGEX.test(data.password)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["password"],
+          message: "At least 6 characters, including a number and a special character (!@#$%^&*)",
         });
       }
       if (!data.confirmPassword || data.confirmPassword.length === 0) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["confirmPassword"],
-          message: "Confirm Password is required.",
+          message: "Confirm password is required.",
         });
       } else if (data.confirmPassword !== data.password) {
         ctx.addIssue({
@@ -114,6 +123,128 @@ export const doctorOtpVerifySchema = z.object({
   code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit OTP."),
 });
 
+export const userOtpRequestSchema = doctorOtpRequestSchema;
+export const userOtpVerifySchema = doctorOtpVerifySchema;
+export const lawyerOtpRequestSchema = doctorOtpRequestSchema;
+export const lawyerOtpVerifySchema = doctorOtpVerifySchema;
+
+export const BAR_COUNCIL_ID_REGEX = /^[A-Z]{1,6}\/\d{1,6}\/\d{4}$/i;
+
+export const lawyerRegisterSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Lawyer Name is required.")
+      .min(2, "Lawyer Name must be at least 2 characters.")
+      .max(80, "Lawyer Name must be 80 characters or fewer.")
+      .regex(/^[\p{L}\s.'-]+$/u, "Please enter a valid name."),
+    barCouncilId: z
+      .string()
+      .trim()
+      .min(1, "Bar Council Enrollment ID is required.")
+      .regex(
+        BAR_COUNCIL_ID_REGEX,
+        "Enter a valid Bar Council Enrollment ID (e.g. MAH/1234/2020, D/456/2019, KAR/789/2021).",
+      ),
+    phone: z
+      .string()
+      .trim()
+      .transform((val) => val.replace(/[\s()-]/g, ""))
+      .refine((val) => /^\d{10}$/.test(val), "Enter a valid 10-digit mobile number."),
+    email: z
+      .string()
+      .trim()
+      .min(1, "Email is required.")
+      .email("Enter a valid email address.")
+      .max(160),
+    password: z
+      .string()
+      .min(6, "At least 6 characters, including a number and a special character (!@#$%^&*)")
+      .max(72, "Password must be 72 characters or fewer.")
+      .refine(
+        (val) => /\d/.test(val) && /[!@#$%^&*]/.test(val),
+        "At least 6 characters, including a number and a special character (!@#$%^&*)",
+      ),
+    confirmPassword: z.string().min(1, "Confirm Password is required."),
+    emailVerificationToken: z.string().min(1, "Please verify your email address with OTP before creating your account."),
+    acceptTerms: z.literal(true, { errorMap: () => ({ message: "You must agree to the Terms & Conditions and Privacy Policy." }) }),
+  })
+  .superRefine((data, ctx) => {
+    if (data.confirmPassword !== data.password) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["confirmPassword"],
+        message: "Password and Confirm Password do not match.",
+      });
+    }
+  });
+
+export function isAtLeast12YearsOld(dobStr: string): boolean {
+  const dob = new Date(dobStr);
+  if (Number.isNaN(dob.getTime())) return false;
+  const now = new Date();
+  const minDate = new Date(now.getFullYear() - 12, now.getMonth(), now.getDate());
+  return dob <= minDate;
+}
+
+export const userRegisterSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Full Name is required.")
+      .min(2, "Full Name must be at least 2 characters.")
+      .max(80, "Full Name must be 80 characters or fewer.")
+      .regex(/^[\p{L}\s.'-]+$/u, "Please enter a valid full name."),
+    email: z
+      .string()
+      .trim()
+      .min(1, "Email Address is required.")
+      .email("Enter a valid email address.")
+      .max(160),
+    phone: z
+      .string()
+      .trim()
+      .transform((val) => val.replace(/[\s()-]/g, ""))
+      .refine((val) => /^\d{10}$/.test(val), "Enter a valid 10-digit phone number."),
+    city: z.string().trim().min(2, "City / Location is required.").max(160),
+    latitude: z.number().nullable().optional(),
+    longitude: z.number().nullable().optional(),
+    mapAddress: z.string().trim().max(300).optional(),
+    gender: z.enum(["Female", "Other"], { errorMap: () => ({ message: "Please select a valid gender." }) }),
+    dateOfBirth: z.string().trim().optional().or(z.literal("")),
+    password: z
+      .string()
+      .min(6, "Min 6 characters with a number and special character (!@#$%^&*)")
+      .max(72, "Password must be 72 characters or fewer.")
+      .refine(
+        (val) => /\d/.test(val) && /[!@#$%^&*]/.test(val),
+        "Min 6 characters with a number and special character (!@#$%^&*)",
+      ),
+    confirmPassword: z.string().min(1, "Confirm Password is required."),
+    emailVerificationToken: z.string().min(1, "Please verify your email address with OTP before creating your account."),
+    acceptTerms: z.literal(true, { errorMap: () => ({ message: "You must agree to the Terms & Conditions and Privacy Policy." }) }),
+  })
+  .superRefine((data, ctx) => {
+    if (data.confirmPassword !== data.password) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["confirmPassword"],
+        message: "Password and Confirm Password do not match.",
+      });
+    }
+    if (data.dateOfBirth) {
+      if (!isAtLeast12YearsOld(data.dateOfBirth)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["dateOfBirth"],
+          message: "You must be at least 12 years old to register.",
+        });
+      }
+    }
+  });
+
 export const forgotSchema = z.object({
   email: z.string().trim().email(),
 });
@@ -125,8 +256,20 @@ export const resetSchema = z.object({
 
 export const profileSettingsSchema = z.object({
   name: z.string().trim().min(2).max(80),
-  phone: z.string().trim().regex(/^\+?[0-9]{10,15}$/).optional().or(z.literal("")),
-  city: z.string().trim().max(80).optional(),
+  phone: z.string().trim().transform((v) => v.replace(/[\s()-]/g, "")).refine((v) => v === "" || /^\d{10}$/.test(v), "Enter a valid 10-digit phone number.").optional().or(z.literal("")),
+  city: z.string().trim().max(160).optional(),
+  latitude: z.number().nullable().optional(),
+  longitude: z.number().nullable().optional(),
+  mapAddress: z.string().trim().max(300).optional(),
+  gender: z.enum(["Female", "Other"]).optional(),
+  dateOfBirth: z.string().trim().optional().or(z.literal("")),
   bio: z.string().trim().max(1000).optional(),
-  timezone: z.string().trim().min(3).max(60),
+  avatarKey: z.string().trim().max(120).optional().nullable(),
+  emergencyName: z.string().trim().max(80).optional(),
+  emergencyPhone: z.string().trim().transform((v) => v.replace(/[\s()-]/g, "")).refine((v) => v === "" || /^\d{10}$/.test(v), "Enter a valid 10-digit emergency contact number.").optional().or(z.literal("")),
+  emergencyLocation: z.string().trim().max(300).optional(),
+  emergencyLatitude: z.number().nullable().optional(),
+  emergencyLongitude: z.number().nullable().optional(),
+  emergencyRelationship: z.enum(["Mother", "Father", "Friend", "Sister", "Brother"]).optional().or(z.literal("")),
+  timezone: z.string().trim().min(3).max(60).default("Asia/Kolkata"),
 });

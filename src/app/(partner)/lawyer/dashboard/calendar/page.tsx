@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requirePageUser } from "@/server/auth/page-guard";
+import { requireCompletedLawyerProfile } from "@/server/auth/page-guard";
 import { lawyerPracticeSummary } from "@/server/services/lawyer-service";
 import { prisma } from "@/server/database/prisma";
 import { localDateParts, fromLocal } from "@/lib/time";
@@ -18,7 +18,7 @@ function shiftMonth(year: number, month: number, delta: number) {
 }
 
 export default async function LawyerCalendarPage({ searchParams }: { searchParams: Promise<{ view?: string; month?: string }> }) {
-  const user = await requirePageUser(["LAWYER"]);
+  const user = await requireCompletedLawyerProfile();
   const params = await searchParams;
   const view = params.view === "day" || params.view === "week" ? params.view : "month";
   const summary = await lawyerPracticeSummary(user.id);

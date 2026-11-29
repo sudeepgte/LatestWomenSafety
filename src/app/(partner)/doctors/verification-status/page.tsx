@@ -35,6 +35,7 @@ export default async function VerificationStatusPage() {
       homeHref="/doctors/dashboard"
       name={user.name}
       roleLabel={ROLE_LABELS.DOCTOR}
+      brandSubtitle="Doctor Portal"
       links={doctorNav}
       groups={doctorNavGroups}
       lockedHrefs={unlocked ? [] : DOCTOR_LOCKED_WHEN_NOT_APPROVED}

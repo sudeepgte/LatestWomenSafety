@@ -6,7 +6,9 @@ import { useRouter } from "next/navigation";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
 import { localDateParts } from "@/lib/time";
-import { ShieldCheck, Video, MapPin, Loader2 } from "lucide-react";
+import { ShieldCheck, Video, MapPin, Loader2, Upload } from "lucide-react";
+import { formatPaise } from "@/lib/money";
+import { safeRandomUUID } from "@/lib/id";
 
 type Slot = { start: string; end: string };
 
@@ -35,11 +37,21 @@ export function LawyerSlotBooker({
   bookUrl,
   modes,
   initialSlots,
+  lawyerName,
+  lawyerUserId,
+  feeOnlineMinor = 0,
+  feeInPersonMinor = 0,
+  currentUser,
 }: {
   slotsUrl: string;
   bookUrl: string;
   modes: string[];
   initialSlots?: Slot[];
+  lawyerName?: string;
+  lawyerUserId?: string;
+  feeOnlineMinor?: number;
+  feeInPersonMinor?: number;
+  currentUser?: { name: string; email: string; phone?: string | null } | null;
 }) {
   const router = useRouter();
   const push = useToasts((state) => state.push);
@@ -47,8 +59,13 @@ export function LawyerSlotBooker({
   const [selected, setSelected] = useState<string | null>(null);
   const [legalCategory, setLegalCategory] = useState("Family Law");
   const [matterDescription, setMatterDescription] = useState("");
+  const [clientNotes, setClientNotes] = useState("");
   const [opposingParty, setOpposingParty] = useState("");
+  const [uploadedDocs, setUploadedDocs] = useState<Array<{ id: string; name: string }>>([]);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
   const [pending, setPending] = useState(false);
+
+  const activeFeeMinor = mode === "IN_PERSON" ? feeInPersonMinor : feeOnlineMinor;
 
   const slots = useQuery({
     queryKey: ["slots", slotsUrl],
@@ -83,13 +100,15 @@ export function LawyerSlotBooker({
     try {
       const result = await api<{ id?: string; paymentOrder?: { id: string } | null; payment?: { id: string } | null }>(bookUrl, {
         method: "POST",
-        headers: { "idempotency-key": crypto.randomUUID() },
+        headers: { "idempotency-key": safeRandomUUID() },
         body: JSON.stringify({
           startsAt: selected,
           mode,
           legalCategory,
           matterDescription: matterDescription.trim(),
+          clientNotes: clientNotes.trim() || undefined,
           opposingParty: opposingParty.trim() || undefined,
+          documentFileIds: uploadedDocs.map((d) => d.id),
         }),
       });
 
@@ -234,6 +253,59 @@ export function LawyerSlotBooker({
         </div>
 
         <div>
+          <label className="font-semibold text-slate-700 block mb-1">Client Notes (Optional)</label>
+          <textarea
+            rows={2}
+            value={clientNotes}
+            onChange={(e) => setClientNotes(e.target.value)}
+            placeholder="Any specific questions, timelines, or preferences for the advocate..."
+            className="w-full rounded-xl border border-line p-2 text-xs text-[var(--navy)] placeholder:text-muted"
+          />
+        </div>
+
+        <div>
+          <label className="font-semibold text-slate-700 block mb-1">
+            Supporting Documents (Optional, PDF/Images)
+          </label>
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-dashed border-line bg-slate-50 px-3 py-2 text-xs font-semibold text-[var(--navy)] hover:bg-slate-100">
+            <Upload className="h-3.5 w-3.5 text-[var(--primary-button)]" />
+            <span>{uploadingDoc ? "Uploading..." : "Attach Document"}</span>
+            <input
+              type="file"
+              accept=".pdf,image/*"
+              className="hidden"
+              disabled={uploadingDoc || uploadedDocs.length >= 5}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                setUploadingDoc(true);
+                try {
+                  const fd = new FormData();
+                  fd.append("file", file);
+                  const res = await fetch("/api/uploads", { method: "POST", body: fd });
+                  const json = (await res.json()) as { data?: { id: string; fileName: string }; error?: { message?: string } };
+                  if (!res.ok || !json.data?.id) throw new Error(json.error?.message || "Upload failed");
+                  setUploadedDocs((prev) => [...prev, { id: json.data!.id, name: json.data!.fileName || file.name }]);
+                  push("Document attached.", "ok");
+                } catch (err) {
+                  push(err instanceof Error ? err.message : "Could not upload document.", "err");
+                } finally {
+                  setUploadingDoc(false);
+                  e.target.value = "";
+                }
+              }}
+            />
+          </label>
+          {uploadedDocs.length > 0 && (
+            <ul className="mt-1.5 space-y-1 text-[11px] text-emerald-700">
+              {uploadedDocs.map((d) => (
+                <li key={d.id}>✓ {d.name}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div>
           <label className="font-semibold text-slate-700 block mb-1">
             Opposing Party / Adverse Individuals (For Conflict Screening)
           </label>
@@ -251,11 +323,24 @@ export function LawyerSlotBooker({
       </div>
 
       {/* 4. SUMMARY & ACTION BUTTON */}
-      <div className="rounded-xl bg-slate-50 border border-line p-3 text-xs space-y-1">
+      <div className="rounded-xl bg-slate-50 border border-line p-3.5 text-xs space-y-1">
         <span className="font-bold text-[var(--navy)] block">Consultation Summary</span>
+        {currentUser && (
+          <p className="text-[11px] text-muted">
+            Client: <strong className="text-[var(--navy)]">{currentUser.name}</strong> ({currentUser.email}{currentUser.phone ? ` · ${currentUser.phone}` : ""})
+          </p>
+        )}
+        {lawyerName && (
+          <p className="text-[11px] text-muted">
+            Advocate: <strong className="text-[var(--navy)]">{lawyerName}</strong>{lawyerUserId ? ` · ID: ${lawyerUserId.slice(0, 10)}` : ""}
+          </p>
+        )}
         <p className="text-muted">
           {mode === "ONLINE" ? "Online Consultation" : "In-Person Chamber Counsel"}
           {selectedDate ? ` · ${dayLabel(selectedDate)} at ${timeLabel(selectedDate)}` : " · Select an open slot above"}
+        </p>
+        <p className="font-bold text-[var(--navy)]">
+          Consultation Fee: {activeFeeMinor > 0 ? formatPaise(activeFeeMinor) : "Free (₹0)"}
         </p>
       </div>
 

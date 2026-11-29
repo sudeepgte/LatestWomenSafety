@@ -6,7 +6,7 @@ import { prisma } from "@/server/database/prisma";
 import { ROLE_LABELS } from "@/config/status";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import { VerificationBanner } from "@/components/common/status-badge";
-import { lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
+import { LAWYER_LOCKED_WHEN_NOT_APPROVED, lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
 import { isLawyerProfileComplete } from "@/lib/lawyer-profile";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +31,9 @@ export default async function LawyerVerificationStatusPage() {
 
   const pData = (profile?.professionalData && typeof profile.professionalData === "object"
     ? profile.professionalData
-    : {}) as Parameters<typeof isLawyerProfileComplete>[0];
+    : {}) as Parameters<typeof isLawyerProfileComplete>[0] & { personal?: { avatarFileId?: string } };
+
+  const avatarUrl = pData?.personal?.avatarFileId ? `/api/files/${pData.personal.avatarFileId}` : undefined;
 
   const { complete, missing } = isLawyerProfileComplete(pData);
 
@@ -46,10 +48,13 @@ export default async function LawyerVerificationStatusPage() {
   return (
     <DashboardShell
       homeHref="/lawyer/dashboard"
+      brandSubtitle="Lawyer Portal"
       name={user.name}
       roleLabel={ROLE_LABELS.LAWYER || "Lawyer Partner"}
+      avatarUrl={avatarUrl}
       links={lawyerNav}
       groups={lawyerNavGroups}
+      lockedHrefs={LAWYER_LOCKED_WHEN_NOT_APPROVED}
     >
       <section className="space-y-6">
         <div>

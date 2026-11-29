@@ -12,8 +12,11 @@ import { requirePageUser } from "@/server/auth/page-guard";
 import { lawyerPracticeSummary, lawyerVerification } from "@/server/services/lawyer-service";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import { ROLE_LABELS } from "@/config/status";
-import { lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
+import { LAWYER_LOCKED_WHEN_NOT_APPROVED, lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
 import { VerificationBanner } from "@/components/common/status-badge";
+import { LawyerStatusPopups } from "@/components/lawyers/lawyer-status-popups";
+import { prisma } from "@/server/database/prisma";
+import { isLawyerProfileComplete } from "@/lib/lawyer-profile";
 
 export const dynamic = "force-dynamic";
 
@@ -23,10 +26,17 @@ export const metadata = {
 
 export default async function LawyerDashboard() {
   const user = await requirePageUser(["LAWYER"]);
-  const [summary, verification] = await Promise.all([
+  const [summary, verification, profile] = await Promise.all([
     lawyerPracticeSummary(user.id),
     lawyerVerification(user.id),
+    prisma.lawyerProfile.findUnique({ where: { userId: user.id } }),
   ]);
+
+  const check = isLawyerProfileComplete(profile as Parameters<typeof isLawyerProfileComplete>[0]);
+  const pd = (profile?.professionalData as Record<string, unknown> | null) || {};
+  const personal = (pd.personal as Record<string, unknown> | undefined) || {};
+  const avatarUrl = typeof personal.avatarFileId === "string" && personal.avatarFileId ? `/api/files/${personal.avatarFileId}` : null;
+  const approvalPopupSeen = Boolean(pd.approvalPopupSeen);
 
   const first = user.name.replace(/^Adv\.?\s*/i, "").split(" ")[0];
   const todayLabel = new Intl.DateTimeFormat("en-IN", {
@@ -38,15 +48,25 @@ export default async function LawyerDashboard() {
   }).format(new Date());
 
   const isApproved = verification?.status === "APPROVED";
+  const unlocked = check.complete && isApproved;
 
   return (
     <DashboardShell
       homeHref="/lawyer/dashboard"
       name={user.name}
       roleLabel={ROLE_LABELS.LAWYER || "Lawyer Partner"}
+      brandSubtitle="Lawyer Portal"
+      avatarUrl={avatarUrl}
       links={lawyerNav}
       groups={lawyerNavGroups}
+      lockedHrefs={unlocked ? [] : LAWYER_LOCKED_WHEN_NOT_APPROVED}
     >
+      <LawyerStatusPopups
+        profileComplete={check.complete}
+        verificationStatus={verification?.status}
+        reviewNote={verification?.reviewNote}
+        approvalPopupSeen={approvalPopupSeen}
+      />
       <div className="space-y-8 pb-12">
         {/* 1. PRACTICE WORKSPACE HEADER */}
         <div className="surface rounded-3xl border border-[var(--rose-border)] bg-gradient-to-r from-white via-white to-[var(--rose-soft)]/60 p-6 md:p-8 shadow-xs">

@@ -13,7 +13,7 @@ test.describe.serial("Phase 1: Doctor Registration, OTP Verification, Responsive
   const timestamp = Date.now();
   const validEmail = `dr.otp.${timestamp}@fightdfear.test`;
   const validPhone = `9${String(timestamp).slice(-9)}`;
-  const validPassword = "doc123";
+  const validPassword = "Doc@123";
 
   test.afterAll(async () => {
     await prisma.$disconnect();
@@ -149,17 +149,20 @@ test.describe.serial("Phase 1: Doctor Registration, OTP Verification, Responsive
       "Password and Confirm Password do not match.",
     );
 
-    // Fix confirm password & complete registration
+    // Fix confirm password & check terms before completing registration
     await page.fill('input[name="confirmPassword"]', validPassword);
     await page.click('button[type="submit"]');
+    await expect(page.locator("#doctor-terms-error")).toHaveText(
+      "You must agree to the Terms & Conditions and Privacy Policy.",
+    );
 
-    const dialog = page.locator('[role="dialog"]');
-    await expect(dialog).toHaveCount(1);
-    await expect(dialog.locator("h2")).toHaveText("Registration Successful!");
-    await expect(dialog).toContainText("Your doctor account has been created successfully. Please log in to continue.");
+    await page.check('input[name="acceptTerms"]');
+    await page.click('button[type="submit"]');
 
-    await dialog.getByRole("button", { name: "Continue to Login" }).click();
     await page.waitForURL(/\/doctors\/login/);
+    await expect(page.locator("body")).toContainText(
+      "Your account has been created successfully. Please sign in to continue.",
+    );
 
     // Mobile login page responsive check
     const loginOverflow = await page.evaluate(

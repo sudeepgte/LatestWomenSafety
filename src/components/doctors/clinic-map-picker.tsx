@@ -10,12 +10,14 @@ type MapSelection = {
   googleMapsUrl: string;
 };
 
-type NominatimResult = {
-  place_id: number;
+type GeoResult = {
+  place_id: number | string;
   display_name: string;
   lat: string;
   lon: string;
 };
+
+const GOOGLE_MAPS_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "";
 
 export function ClinicMapPicker({
   latitude,
@@ -23,17 +25,21 @@ export function ClinicMapPicker({
   mapAddress,
   googleMapsUrl,
   onSelect,
+  title = "Select Clinic Location",
+  emptyLabel = "No clinic map location selected yet.",
 }: {
   latitude: number | null;
   longitude: number | null;
   mapAddress: string;
   googleMapsUrl: string;
   onSelect: (loc: MapSelection) => void;
+  title?: string;
+  emptyLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
-  const [results, setResults] = useState<NominatimResult[]>([]);
+  const [results, setResults] = useState<GeoResult[]>([]);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [draftLat, setDraftLat] = useState<string>(latitude !== null ? String(latitude) : "");
   const [draftLng, setDraftLng] = useState<string>(longitude !== null ? String(longitude) : "");
@@ -53,12 +59,10 @@ export function ClinicMapPicker({
     setSearching(true);
     setSearchError(null);
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(q)}`,
-        { headers: { Accept: "application/json" } },
-      );
-      if (!res.ok) throw new Error("Location search failed.");
-      const data = (await res.json()) as NominatimResult[];
+      const res = await fetch(`/api/location/geocode?q=${encodeURIComponent(q)}`);
+      const json = (await res.json()) as { data?: GeoResult[]; error?: { message?: string } };
+      if (!res.ok) throw new Error(json.error?.message || "Location search failed.");
+      const data = Array.isArray(json.data) ? json.data : [];
       setResults(data);
       if (data.length === 0) {
         setSearchError("No matching locations found. Try a broader search or enter coordinates.");
@@ -76,16 +80,27 @@ export function ClinicMapPicker({
       return;
     }
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      async (pos) => {
         const lat = Number(pos.coords.latitude.toFixed(6));
         const lng = Number(pos.coords.longitude.toFixed(6));
         setDraftLat(String(lat));
         setDraftLng(String(lng));
-        if (!draftAddress) setDraftAddress(`Pinned Location (${lat}, ${lng})`);
         setSearchError(null);
+        try {
+          const res = await fetch(`/api/location/geocode?lat=${lat}&lng=${lng}`);
+          const json = (await res.json()) as { data?: GeoResult[] };
+          const first = Array.isArray(json.data) ? json.data[0] : undefined;
+          if (first?.display_name) {
+            setDraftAddress(first.display_name);
+            return;
+          }
+        } catch {
+          // Fall back to coordinate label
+        }
+        if (!draftAddress) setDraftAddress(`Pinned Location (${lat}, ${lng})`);
       },
       () => {
-        setSearchError("Unable to access device location. Search for your clinic or enter coordinates.");
+        setSearchError("Unable to access device location. Search for your address or enter coordinates.");
       },
     );
   }
@@ -148,13 +163,13 @@ export function ClinicMapPicker({
 
       {hasLocation ? (
         <div className="rounded-xl border border-line bg-[#f8fafc] p-3 text-xs text-[var(--text-gray)]">
-          <p className="font-semibold text-[var(--navy)]">{mapAddress || "Selected Clinic Location"}</p>
+          <p className="font-semibold text-[var(--navy)]">{mapAddress || "Selected Location"}</p>
           <p className="mt-0.5 font-mono text-[11px]">
             Lat: {latitude}, Lng: {longitude}
           </p>
         </div>
       ) : (
-        <p className="text-xs text-muted">No clinic map location selected yet.</p>
+        <p className="text-xs text-muted">{emptyLabel}</p>
       )}
 
       {open ? (
@@ -175,10 +190,10 @@ export function ClinicMapPicker({
             </button>
 
             <h3 id="clinic-map-picker-title" className="text-lg font-bold text-[var(--navy)]">
-              Select Clinic Location
+              {title}
             </h3>
             <p className="mt-1 text-xs text-[var(--text-gray)]">
-              Search for your clinic address, use your current location, or pin exact coordinates.
+              Search for your address, use your current location, or pin exact coordinates.
             </p>
 
             <div className="mt-4 flex flex-col gap-2 sm:flex-row">
@@ -279,9 +294,13 @@ export function ClinicMapPicker({
             {canPreview ? (
               <div className="mt-4 overflow-hidden rounded-xl border border-line">
                 <iframe
-                  title="Selected clinic map preview"
+                  title="Selected map preview"
                   className="h-52 w-full"
-                  src={`https://www.openstreetmap.org/export/embed.html?bbox=${previewLng - 0.01},${previewLat - 0.01},${previewLng + 0.01},${previewLat + 0.01}&layer=mapnik&marker=${previewLat},${previewLng}`}
+                  src={
+                    GOOGLE_MAPS_KEY
+                      ? `https://www.google.com/maps/embed/v1/place?key=${encodeURIComponent(GOOGLE_MAPS_KEY)}&q=${previewLat},${previewLng}&zoom=15`
+                      : `https://www.openstreetmap.org/export/embed.html?bbox=${previewLng - 0.01},${previewLat - 0.01},${previewLng + 0.01},${previewLat + 0.01}&layer=mapnik&marker=${previewLat},${previewLng}`
+                  }
                 />
               </div>
             ) : null}

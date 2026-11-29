@@ -35,7 +35,7 @@ export async function submitForReview(userId: string, module: ModuleKey) {
   if (!["DRAFT", "INCOMPLETE", "CHANGES_REQUESTED", "REJECTED"].includes(request.status)) {
     throw new AppError("This application is already with the review team.", 409, "INVALID_STATE");
   }
-  if (request.documents.length === 0) {
+  if (module !== "LAWYERS" && request.documents.length === 0) {
     throw new AppError("Upload at least one verification document.", 400, "DOCUMENT_REQUIRED");
   }
   if (module === "DOCTORS") {
@@ -51,6 +51,7 @@ export async function submitForReview(userId: string, module: ModuleKey) {
       throw new AppError(`Cannot submit incomplete profile. Missing: ${check.missing.join(", ")}`, 400, "INCOMPLETE");
     }
   }
+  const isResubmit = request.status === "CHANGES_REQUESTED" || request.status === "REJECTED";
   const updated = await prisma.verificationRequest.update({
     where: { id: request.id },
     data: { status: "PENDING_REVIEW", submittedAt: new Date() },
@@ -58,6 +59,30 @@ export async function submitForReview(userId: string, module: ModuleKey) {
   await prisma.verificationHistory.create({
     data: { requestId: request.id, actorId: userId, fromStatus: request.status, toStatus: "PENDING_REVIEW" },
   });
+  if (module === "LAWYERS") {
+    const owner = await prisma.user.findUnique({ where: { id: userId }, select: { name: true, email: true } });
+    if (owner) {
+      const loginUrl = `${process.env.APP_ORIGIN || "http://localhost:3000"}/lawyer/login`;
+      await sendEmail(
+        owner.email,
+        isResubmit
+          ? "Fight D Fear — Lawyer Profile Resubmitted for Verification"
+          : "Fight D Fear — Lawyer Profile Submitted for Verification",
+        [
+          `Dear Advocate ${owner.name},`,
+          "",
+          isResubmit
+            ? "Your updated professional profile has been resubmitted for verification."
+            : "Your professional profile has been submitted successfully to our team for verification.",
+          "",
+          `You will receive an update once our review is completed. Track your status at ${loginUrl}.`,
+          "",
+          "Best Regards,",
+          "Fight D Fear Team",
+        ].join("\n"),
+      ).catch((err) => console.error("Failed to send lawyer submission email:", err));
+    }
+  }
   await notifyAdmins({
     type: "PROFILE_SUBMITTED",
     title: "Partner profile submitted",
@@ -111,6 +136,16 @@ export async function reviewVerification(input: {
           throw new AppError(`Cannot approve incomplete lawyer profile. Missing: ${check.missing.join(", ")}`, 400, "INCOMPLETE_PROFILE");
         }
       }
+      if (request.module === "LAWYERS") {
+        const lp = await tx.lawyerProfile.findUnique({ where: { userId: request.userId } });
+        if (lp?.professionalData && typeof lp.professionalData === "object") {
+          const nextPd = { ...(lp.professionalData as Record<string, unknown>), approvalPopupSeen: false };
+          await tx.lawyerProfile.update({
+            where: { userId: request.userId },
+            data: { professionalData: nextPd as Prisma.InputJsonValue },
+          });
+        }
+      }
       await tx.user.update({ where: { id: request.userId }, data: { status: "ACTIVE" } });
       if (request.module === "DOCTORS") {
         const docProfile = await tx.doctorProfile.findUnique({ where: { userId: request.userId } });
@@ -121,6 +156,16 @@ export async function reviewVerification(input: {
             data: { professionalData: nextPd as Prisma.InputJsonValue },
           });
         }
+      }
+    }
+    if ((status === "REJECTED" || status === "CHANGES_REQUESTED") && request.module === "LAWYERS") {
+      const lp = await tx.lawyerProfile.findUnique({ where: { userId: request.userId } });
+      if (lp?.professionalData && typeof lp.professionalData === "object") {
+        const nextPd = { ...(lp.professionalData as Record<string, unknown>), approvalPopupSeen: false };
+        await tx.lawyerProfile.update({
+          where: { userId: request.userId },
+          data: { professionalData: nextPd as Prisma.InputJsonValue },
+        });
       }
     }
     if (status === "SUSPENDED") {
@@ -147,6 +192,46 @@ export async function reviewVerification(input: {
     await sendEmail(request.user.email, subject, body).catch((err) => {
       console.error("Failed to send doctor approval email:", err);
     });
+  }
+
+  if (request.module === "LAWYERS") {
+    const loginUrl = `${process.env.APP_ORIGIN || "http://localhost:3000"}/lawyer/login`;
+    let subject = "Fight D Fear — Lawyer Verification Update";
+    let lines: string[] = [];
+    if (status === "APPROVED") {
+      subject = "Congratulations! Your Lawyer Profile Has Been Approved";
+      lines = [
+        `Dear Advocate ${request.user.name},`,
+        "",
+        "Congratulations! Your professional profile has been verified and approved by our team.",
+        `You can now access your lawyer dashboard and manage consultations at ${loginUrl}.`,
+      ];
+    } else if (status === "REJECTED") {
+      subject = "Fight D Fear — Lawyer Profile Verification Update";
+      lines = [
+        `Dear Advocate ${request.user.name},`,
+        "",
+        "Your professional profile could not be approved at this time.",
+        `Reason: ${input.note || "Please contact support for details."}`,
+        `Sign in at ${loginUrl} to review your profile.`,
+      ];
+    } else if (status === "CHANGES_REQUESTED") {
+      subject = "Fight D Fear — Changes Requested on Your Lawyer Profile";
+      lines = [
+        `Dear Advocate ${request.user.name},`,
+        "",
+        "Our team has reviewed your professional profile and requested a few changes.",
+        `Comments: ${input.note || "Please review and update your details."}`,
+        `Sign in at ${loginUrl} to update and resubmit your profile.`,
+      ];
+    }
+    if (lines.length > 0) {
+      await sendEmail(
+        request.user.email,
+        subject,
+        [...lines, "", "Best Regards,", "Fight D Fear Team"].join("\n"),
+      ).catch((err) => console.error("Failed to send lawyer verification email:", err));
+    }
   }
 
   const type = status === "APPROVED" ? "APPROVED" : status === "CHANGES_REQUESTED" ? "CHANGES_REQUESTED" : "REJECTED";

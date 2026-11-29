@@ -246,12 +246,24 @@ model PasswordResetToken {
 }
 
 model MemberProfile {
-  id        String  @id @default(cuid())
-  userId    String  @unique
-  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  city      String?
-  bio       String?
-  avatarKey String?
+  id                    String    @id @default(cuid())
+  userId                String    @unique
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  city                  String?
+  latitude              Float?
+  longitude             Float?
+  mapAddress            String?
+  gender                String?
+  dateOfBirth           DateTime?
+  bio                   String?
+  avatarKey             String?
+  emergencyName         String?
+  emergencyPhone        String?
+  emergencyLocation     String?
+  emergencyLatitude     Float?
+  emergencyLongitude    Float?
+  emergencyRelationship String?
+  profileCompleted      Boolean   @default(false)
 }
 
 model VerificationRequest {
@@ -329,17 +341,19 @@ model AuditLog {
 }
 
 model Notification {
-  id        String           @id @default(cuid())
-  userId    String
-  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  type      NotificationType
-  title     String
-  body      String
-  href      String?
-  readAt    DateTime?
-  createdAt DateTime         @default(now())
+  id         String           @id @default(cuid())
+  userId     String
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type       NotificationType
+  title      String
+  body       String
+  href       String?
+  readAt     DateTime?
+  archivedAt DateTime?
+  createdAt  DateTime         @default(now())
 
   @@index([userId, readAt, createdAt])
+  @@index([userId, archivedAt, createdAt])
 }
 
 model NotificationPreference {
@@ -1077,18 +1091,27 @@ model Settlement {
 }
 
 model Review {
-  id            String    @id @default(cuid())
-  bookingId     String?   @unique
-  booking       Booking?  @relation(fields: [bookingId], references: [id])
-  module        ModuleKey
-  authorId      String
-  author        User      @relation("ReviewAuthor", fields: [authorId], references: [id])
-  subjectUserId String
-  subject       User      @relation("ReviewSubject", fields: [subjectUserId], references: [id])
-  rating        Int
-  comment       String
-  isDemo        Boolean   @default(false)
-  createdAt     DateTime  @default(now())
+  id                    String    @id @default(cuid())
+  bookingId             String?   @unique
+  booking               Booking?  @relation(fields: [bookingId], references: [id])
+  module                ModuleKey
+  authorId              String
+  author                User      @relation("ReviewAuthor", fields: [authorId], references: [id])
+  subjectUserId         String
+  subject               User      @relation("ReviewSubject", fields: [subjectUserId], references: [id])
+  rating                Int
+  communicationRating   Int?
+  professionalismRating Int?
+  listeningRating       Int?
+  experienceRating      Int?
+  title                 String?
+  comment               String
+  wouldRecommend        Boolean?
+  doctorReply           String?
+  doctorRepliedAt       DateTime?
+  isDemo                Boolean   @default(false)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @default(now()) @updatedAt
 
   @@index([subjectUserId, module])
 }

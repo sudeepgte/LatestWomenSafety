@@ -23,7 +23,6 @@ export const doctorNavGroups: DoctorNavGroup[] = [
     items: [
       { href: "/doctors/dashboard/consultations", label: "Consultations", icon: "consultations" },
       { href: "/doctors/dashboard/prescriptions", label: "Prescriptions", icon: "prescriptions" },
-      { href: "/doctors/dashboard/messages", label: "Messages", icon: "messages" },
     ],
   },
   {
@@ -36,10 +35,7 @@ export const doctorNavGroups: DoctorNavGroup[] = [
   {
     label: "Account",
     items: [
-      { href: "/doctors/verification-status", label: "Verification", icon: "verification" },
       { href: "/doctors/dashboard/reviews", label: "Reviews", icon: "reviews" },
-      { href: "/notifications", label: "Notifications", icon: "notifications" },
-      { href: "/support", label: "Help and support", icon: "support" },
     ],
   },
 ];

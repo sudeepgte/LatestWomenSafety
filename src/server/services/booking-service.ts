@@ -188,7 +188,10 @@ export async function changeBookingStatus(input: {
   next: Status;
   reason?: string;
 }) {
-  const booking = await prisma.booking.findUnique({ where: { id: input.bookingId } });
+  const booking = await prisma.booking.findUnique({
+    where: { id: input.bookingId },
+    include: { paymentOrder: true, member: { select: { name: true } }, provider: { select: { name: true } } },
+  });
   if (!booking) throw new AppError("Booking not found.", 404, "NOT_FOUND");
   const allowed = input.actorIsProvider ? booking.providerId === input.actorId : booking.memberId === input.actorId;
   if (!allowed) throw new AppError("You do not have access to this booking.", 403, "FORBIDDEN");
@@ -197,10 +200,12 @@ export async function changeBookingStatus(input: {
   } catch (error) {
     throw new AppError(error instanceof Error ? error.message : "That status change is not allowed.", 409, "INVALID_STATE");
   }
+  let refundEligible = true;
   if (input.next === "CANCELLED" && !input.actorIsProvider) {
     const window = await prisma.platformSetting.findUnique({ where: { key: "cancel_window_hours" } });
     const decision = cancellationDecision(booking.startsAt, new Date(), Number(window?.value ?? 24));
     if (!decision.allowed) throw new AppError("This booking can no longer be cancelled.", 409, "CANCEL_WINDOW");
+    refundEligible = decision.refundEligible;
   }
   const updated = await prisma.$transaction(async (tx) => {
     const row = await tx.booking.update({
@@ -212,14 +217,50 @@ export async function changeBookingStatus(input: {
     }
     return row;
   });
+
+  if ((input.next === "CANCELLED" || input.next === "REJECTED") && booking.paymentOrder?.status === "PAID" && (input.actorIsProvider || refundEligible)) {
+    const { createRefund } = await import("@/server/services/payment-service");
+    await createRefund({
+      actorId: input.actorId,
+      orderId: booking.paymentOrder.id,
+      amountMinor: booking.paymentOrder.amountMinor,
+      reason: input.reason || `Booking ${input.next.toLowerCase()}`,
+      idempotencyKey: `refund:booking:${booking.id}:${input.next}`,
+    }).catch(() => {});
+  }
+
+  const recipientId = booking.memberId === input.actorId ? booking.providerId : booking.memberId;
+  const recipientIsProvider = recipientId === booking.providerId;
+  const memberHref = booking.module === "LAWYERS" ? "/lawyers/consultations" : booking.module === "DOCTORS" ? "/doctors/myAppointments" : "/dashboard";
+  const providerHref = booking.module === "LAWYERS" ? "/lawyer/dashboard/appointments" : booking.module === "DOCTORS" ? "/doctors/dashboard/appointments" : dashboardHref(booking.module);
   const type = input.next === "CANCELLED" ? "BOOKING_CANCELLED" : input.next === "CONFIRMED" ? "BOOKING_CONFIRMED" : "GENERAL";
+  const refCode = booking.id.slice(0, 10);
+  const titleMap: Partial<Record<Status, string>> = {
+    CONFIRMED: "Booking confirmed",
+    CANCELLED: "Appointment cancelled",
+    REJECTED: "Booking rejected",
+    COMPLETED: "Consultation completed",
+  };
+
   await notify({
-    userId: booking.memberId === input.actorId ? booking.providerId : booking.memberId,
+    userId: recipientId,
     type,
-    title: "Booking updated",
-    body: `A booking status is now ${input.next.replaceAll("_", " ").toLowerCase()}.`,
-    href: "/dashboard",
+    title: titleMap[input.next] || "Booking updated",
+    body: `${recipientIsProvider ? booking.member.name : booking.provider.name} · Ref ${refCode} is now ${input.next.replaceAll("_", " ").toLowerCase()}${input.reason ? ` (${input.reason})` : ""}.`,
+    href: recipientIsProvider ? providerHref : memberHref,
   });
+
+  if (input.next === "COMPLETED" && booking.memberId !== input.actorId) {
+    await notify({
+      userId: input.actorId,
+      type: "GENERAL",
+      title: "Consultation completed",
+      body: `Consultation with ${booking.member.name} (Ref ${refCode}) has been marked completed.`,
+      href: providerHref,
+      email: false,
+    });
+  }
+
   await audit({
     actorId: input.actorId,
     action: `BOOKING_${input.next}`,

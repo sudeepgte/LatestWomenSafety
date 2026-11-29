@@ -8,9 +8,16 @@ interface LawyerSortFilterProps {
   currentMode?: string;
   currentFeeMax?: string;
   currentExperienceMin?: string;
+  currentAvailableDate?: string;
 }
 
-export function LawyerSortFilter({ currentSort, currentMode, currentFeeMax, currentExperienceMin }: LawyerSortFilterProps) {
+export function LawyerSortFilter({
+  currentSort,
+  currentMode,
+  currentFeeMax,
+  currentExperienceMin,
+  currentAvailableDate,
+}: LawyerSortFilterProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -31,7 +38,8 @@ export function LawyerSortFilter({ currentSort, currentMode, currentFeeMax, curr
     searchParams.get("sort") ||
     searchParams.get("mode") ||
     searchParams.get("feeMax") ||
-    searchParams.get("experienceMin")
+    searchParams.get("experienceMin") ||
+    searchParams.get("availableDate")
   );
 
   return (
@@ -47,6 +55,7 @@ export function LawyerSortFilter({ currentSort, currentMode, currentFeeMax, curr
           className="rounded-xl border border-line bg-white px-2.5 py-1.5 font-bold text-[var(--navy)] text-xs focus:ring-2 focus:ring-[var(--primary-button)]"
         >
           <option value="experience">Experience (Highest First)</option>
+          <option value="rating">Rating (Highest First)</option>
           <option value="fee-asc">Fee (Lowest First)</option>
           <option value="fee-desc">Fee (Highest First)</option>
         </select>
@@ -64,6 +73,17 @@ export function LawyerSortFilter({ currentSort, currentMode, currentFeeMax, curr
           <option value="ONLINE">Online Video</option>
           <option value="IN_PERSON">In-Person Chamber</option>
         </select>
+
+        <label htmlFor="date-filter" className="text-muted font-semibold ml-1">
+          Date:
+        </label>
+        <input
+          id="date-filter"
+          type="date"
+          value={currentAvailableDate || ""}
+          onChange={(e) => updateQuery("availableDate", e.target.value)}
+          className="rounded-xl border border-line bg-white px-2.5 py-1.5 font-bold text-[var(--navy)] text-xs focus:ring-2 focus:ring-[var(--primary-button)]"
+        />
 
         <label htmlFor="exp-select" className="text-muted font-semibold ml-1">
           Min Exp:

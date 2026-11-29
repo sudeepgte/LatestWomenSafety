@@ -9,6 +9,7 @@ import { useToasts } from "@/components/ui/toast";
 
 type Order = {
   id: string;
+  module?: string;
   amountMinor: number;
   currency: string;
   provider: string;
@@ -23,6 +24,7 @@ type Order = {
     provider: {
       name: string;
       doctorProfile?: { specialization: string; clinicAddress: string; city: string } | null;
+      lawyerProfile?: { practiceAreas: string; officeAddress: string; city: string } | null;
     };
   } | null;
 };
@@ -162,6 +164,13 @@ function CheckoutForm() {
     }
   }
 
+  const isLawyerOrder = order?.module === "LAWYERS" || Boolean(order?.booking?.provider.lawyerProfile);
+  const providerTitle = isLawyerOrder ? "Advocate" : "Doctor";
+  const specialtyLabel = isLawyerOrder
+    ? order?.booking?.provider.lawyerProfile?.practiceAreas
+    : order?.booking?.provider.doctorProfile?.specialization;
+  const appointmentsHref = isLawyerOrder ? "/lawyers/consultations" : "/doctors/myAppointments";
+
   return (
     <>
       <section className="mx-auto grid max-w-5xl gap-4 lg:grid-cols-2">
@@ -171,13 +180,13 @@ function CheckoutForm() {
           {order?.booking ? (
             <dl className="mt-5 grid gap-3 text-sm">
               <div>
-                <dt className="text-muted">Doctor</dt>
+                <dt className="text-muted">{providerTitle}</dt>
                 <dd className="font-semibold">{order.booking.provider.name}</dd>
               </div>
-              {order.booking.provider.doctorProfile?.specialization ? (
+              {specialtyLabel ? (
                 <div>
-                  <dt className="text-muted">Specialization</dt>
-                  <dd className="font-semibold">{order.booking.provider.doctorProfile.specialization}</dd>
+                  <dt className="text-muted">{isLawyerOrder ? "Practice Areas" : "Specialization"}</dt>
+                  <dd className="font-semibold">{specialtyLabel}</dd>
                 </div>
               ) : null}
               <div>
@@ -253,7 +262,7 @@ function CheckoutForm() {
               Appointment Booked Successfully!
             </h2>
             <p className="mt-2 text-center text-sm leading-6 text-[var(--text-gray)]">
-              Your appointment has been successfully booked and payment has been received. Your doctor has been notified about your appointment.
+              Your appointment has been successfully booked and payment has been received. Your {providerTitle.toLowerCase()} has been notified about your appointment.
             </p>
             <dl className="mt-4 space-y-1.5 rounded-xl border border-line bg-[#f8fafc] p-3.5 text-xs">
               {order.booking ? (
@@ -263,7 +272,7 @@ function CheckoutForm() {
                     <dd className="font-mono font-semibold">{order.booking.id}</dd>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <dt className="text-muted">Doctor</dt>
+                    <dt className="text-muted">{providerTitle}</dt>
                     <dd className="font-semibold">{order.booking.provider.name}</dd>
                   </div>
                   <div className="flex justify-between gap-2">
@@ -289,7 +298,7 @@ function CheckoutForm() {
             </dl>
             <div className="mt-6">
               <Link
-                href="/doctors/myAppointments"
+                href={appointmentsHref}
                 className="bg-brand inline-flex w-full min-h-[44px] items-center justify-center text-sm font-bold"
               >
                 View My Appointments

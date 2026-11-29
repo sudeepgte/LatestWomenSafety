@@ -202,12 +202,18 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
   });
 
   if (newlyPaid) {
+    const memberHref =
+      order.module === "DOCTORS"
+        ? "/doctors/myAppointments"
+        : order.module === "LAWYERS"
+          ? "/lawyers/consultations"
+          : "/payments";
     await notify({
       userId: order.userId,
       type: "PAYMENT_SUCCESS",
       title: "Payment confirmed",
-      body: "Your payment was confirmed. Open your dashboard for the booking details.",
-      href: order.module === "DOCTORS" ? "/doctors/myAppointments" : "/payments",
+      body: `Your payment${order.bookingId ? ` for booking ${order.bookingId.slice(0, 10)}` : ""} was confirmed. Your consultation is now booked.`,
+      href: memberHref,
     });
 
     if (order.bookingId) {
@@ -221,12 +227,18 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
           timeStyle: "short",
           timeZone: "Asia/Kolkata",
         }).format(booking.startsAt);
+        const providerHref =
+          booking.module === "DOCTORS"
+            ? "/doctors/dashboard/appointments"
+            : booking.module === "LAWYERS"
+              ? "/lawyer/dashboard/appointments"
+              : "/partner";
         await notify({
           userId: booking.providerId,
           type: "BOOKING_CONFIRMED",
           title: `New appointment (${booking.status})`,
           body: `${booking.member.name} booked ${booking.mode || "IN_PERSON"} for ${whenStr} · Ref ${booking.id.slice(0, 10)} · Payment PAID`,
-          href: booking.module === "DOCTORS" ? "/doctors/dashboard/appointments" : "/partner",
+          href: providerHref,
         });
       }
     }
@@ -346,8 +358,8 @@ export async function createRefund(input: {
     userId: order.userId,
     type: "REFUND",
     title: "Refund updated",
-    body: "A refund on your payment was recorded. Open payment history for the status.",
-    href: "/payments",
+    body: `A refund on your payment${order.bookingId ? ` (Ref ${order.bookingId.slice(0, 10)})` : ""} was recorded. Open your appointments or payment history for status.`,
+    href: order.module === "LAWYERS" ? "/lawyers/consultations" : "/payments",
   });
   await audit({
     actorId: input.actorId,

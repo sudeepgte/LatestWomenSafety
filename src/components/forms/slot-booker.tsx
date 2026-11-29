@@ -51,7 +51,8 @@ function timeLabel(date: Date) {
 
 function modeDisplay(mode: string) {
   if (mode === "VIDEO") return "Video Consultation";
-  if (mode === "CHAT") return "Chat Consultation";
+  if (mode === "AUDIO") return "Audio Consultation";
+  if (mode === "CHAT") return "Chat Consultation (Free)";
   if (mode === "ONLINE") return "Online Consultation";
   return "In-Person Clinic Visit";
 }
@@ -105,8 +106,8 @@ export function SlotBooker({
 
   const currentFeeMinor = useMemo(() => {
     if (!doctorInfo) return null;
-    if (mode === "CHAT") return doctorInfo.feeChatMinor ?? doctorInfo.feeOnlineMinor;
-    if (mode === "VIDEO" || mode === "ONLINE") return doctorInfo.feeOnlineMinor;
+    if (mode === "CHAT") return 0;
+    if (mode === "VIDEO" || mode === "AUDIO" || mode === "ONLINE") return doctorInfo.feeOnlineMinor;
     return doctorInfo.feeInPersonMinor;
   }, [doctorInfo, mode]);
 
@@ -276,7 +277,7 @@ export function SlotBooker({
         {currentFeeMinor !== null ? (
           <div className="flex items-center justify-between border-t border-line pt-2 text-sm font-bold text-[var(--navy)]">
             <span>Final Payable Amount</span>
-            <span>₹{(currentFeeMinor / 100).toFixed(2)}</span>
+            <span>{currentFeeMinor === 0 ? "Free (₹0.00)" : `₹${(currentFeeMinor / 100).toFixed(2)}`}</span>
           </div>
         ) : null}
       </div>

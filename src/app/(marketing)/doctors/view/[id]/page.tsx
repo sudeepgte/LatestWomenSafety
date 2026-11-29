@@ -266,7 +266,7 @@ export default async function DoctorProfilePage({ params }: { params: Promise<{ 
                   <p className="text-center text-xs text-[var(--text-gray)] py-4">No reviews yet. Only members who complete a consultation can leave feedback.</p>
                 ) : (
                   ratings.map((review) => (
-                    <blockquote key={review.id} className="rounded-xl border border-line bg-[#f8fafc] p-4 text-xs">
+                    <blockquote key={review.id} className="rounded-xl border border-line bg-[#f8fafc] p-4 text-xs space-y-2">
                       <div className="flex items-center justify-between font-bold text-[var(--navy)]">
                         <span>{review.author.name}</span>
                         <div className="flex items-center gap-1 text-amber-500">
@@ -274,7 +274,14 @@ export default async function DoctorProfilePage({ params }: { params: Promise<{ 
                           <span>{review.rating}.0</span>
                         </div>
                       </div>
-                      <p className="mt-2 leading-relaxed text-[var(--text-dark)]">{review.comment}</p>
+                      {review.title ? <p className="font-semibold text-[var(--navy)]">{review.title}</p> : null}
+                      <p className="leading-relaxed text-[var(--text-dark)]">{review.comment}</p>
+                      {review.doctorReply ? (
+                        <div className="rounded-lg border border-[var(--rose-border)] bg-[var(--rose-soft)]/50 p-2.5 text-[11px] text-[var(--navy)]">
+                          <span className="font-bold text-[var(--primary-button)]">Doctor’s Reply:</span>{" "}
+                          {review.doctorReply}
+                        </div>
+                      ) : null}
                     </blockquote>
                   ))
                 )}
