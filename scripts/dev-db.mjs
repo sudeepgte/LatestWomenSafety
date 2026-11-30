@@ -6,7 +6,7 @@ const port = Number(process.env.DEV_DB_PORT || 5433);
 const dataDir = path.join(process.cwd(), ".data", "pglite");
 
 const db = await PGlite.create(dataDir);
-const server = new PGLiteSocketServer({ db, port, host: "127.0.0.1" });
+const server = new PGLiteSocketServer({ db, port, host: "127.0.0.1", maxConnections: 10 });
 
 await server.start();
 console.log(`Fight D Fear Postgres is ready on 127.0.0.1:${port} (embedded PGlite)`);
