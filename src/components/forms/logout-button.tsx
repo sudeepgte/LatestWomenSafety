@@ -7,9 +7,11 @@ import { api } from "@/lib/api-client";
 export function LogoutButton({
   className,
   compact = false,
+  redirectTo = "/",
 }: {
   className?: string;
   compact?: boolean;
+  redirectTo?: string;
 }) {
   const router = useRouter();
   return (
@@ -23,7 +25,7 @@ export function LogoutButton({
       title="Logout"
       onClick={async () => {
         await api("/api/auth/logout", { method: "POST" });
-        router.push("/");
+        router.push(redirectTo);
         router.refresh();
       }}
     >

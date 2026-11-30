@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
+import { generateUniqueId } from "@/lib/id";
 
 export function ClassBookButton({ classId }: { classId: string }) {
   const router = useRouter();
@@ -19,7 +20,7 @@ export function ClassBookButton({ classId }: { classId: string }) {
         try {
           const result = await api<{ payment?: { id: string } | null }>("/api/fitness/classes/book", {
             method: "POST",
-            headers: { "idempotency-key": crypto.randomUUID() },
+            headers: { "idempotency-key": generateUniqueId() },
             body: JSON.stringify({ classId }),
           });
           if (result.payment?.id) router.push(`/payments/checkout?orderId=${result.payment.id}`);

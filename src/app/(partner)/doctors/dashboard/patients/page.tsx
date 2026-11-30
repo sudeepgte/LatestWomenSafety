@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { formatWhen } from "@/lib/time";
-import { requirePageUser } from "@/server/auth/page-guard";
+import { requireCompletedDoctorProfile } from "@/server/auth/page-guard";
 import { doctorPracticeSummary } from "@/server/services/doctor-service";
 import { EmptyState, PageHeader, initials } from "@/components/doctors/ui";
 
 export const dynamic = "force-dynamic";
 
 export default async function PatientsPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  const user = await requirePageUser(["DOCTOR"]);
+  const user = await requireCompletedDoctorProfile();
   const query = ((await searchParams).q || "").trim().toLowerCase();
   const summary = await doctorPracticeSummary(user.id);
   const patients = summary.patients.filter((patient) => patient.name.toLowerCase().includes(query));

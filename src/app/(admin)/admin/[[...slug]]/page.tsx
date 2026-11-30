@@ -10,6 +10,7 @@ import { formatWhen } from "@/lib/time";
 import { ROLE_LABELS } from "@/config/status";
 import { AdminDashboardShell } from "@/components/layout/admin-dashboard-shell";
 import { StatusBadge } from "@/components/common/status-badge";
+import type { DoctorProfessionalData } from "@/lib/doctor-profile";
 
 export const dynamic = "force-dynamic";
 
@@ -230,70 +231,121 @@ async function DoctorApplication({ userId }: { userId: string }) {
   });
   if (!row) return <p className="mt-4 text-sm text-muted">No doctor application for this account.</p>;
   const profile = row.user.doctorProfile;
-  const pData = (profile?.professionalData && typeof profile.professionalData === "object" ? (profile.professionalData as Record<string, unknown>) : null) as {
-    registration?: { authority?: string; registrationType?: string; councilState?: string };
-    experience?: { currentDesignation?: string; currentHospital?: string };
-    education?: { qualificationsList?: Array<{ degreeName?: string; stream?: string; university?: string; completionYear?: string | number }> };
-    declarations?: boolean | Record<string, unknown>;
-  } | null;
+  const pData = (profile?.professionalData && typeof profile.professionalData === "object"
+    ? (profile.professionalData as DoctorProfessionalData)
+    : null);
 
   return (
     <div className="mt-4 grid gap-4 lg:grid-cols-[1.4fr_0.8fr]">
       <article className="surface p-5 text-sm space-y-4">
-        <div className="border-b border-line pb-3">
-          <p className="font-bold text-base text-[var(--navy)]">{row.user.name}</p>
-          <p className="text-xs text-muted">{row.user.email} · Phone: {row.user.phone || "Not provided"}</p>
-          <div className="mt-2"><StatusBadge status={row.status} /></div>
+        <div className="flex flex-wrap items-start gap-4 border-b border-line pb-4">
+          {pData?.personal?.avatarFileId ? (
+            <img
+              src={`/api/files/${pData.personal.avatarFileId}`}
+              alt={row.user.name}
+              className="h-16 w-16 rounded-2xl border border-line object-cover"
+            />
+          ) : null}
+          <div>
+            <p className="font-bold text-base text-[var(--navy)]">{row.user.name}</p>
+            <p className="text-xs text-muted">
+              {row.user.email} · Phone: {row.user.phone || "Not provided"}
+              {pData?.personal?.gender ? ` · Gender: ${pData.personal.gender}` : ""}
+            </p>
+            <div className="mt-2"><StatusBadge status={row.status} /></div>
+          </div>
         </div>
 
         {profile ? (
           <div className="space-y-4">
             <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">1. Medical Licensure</h3>
+              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">1. Professional & Licensure</h3>
               <dl className="mt-1.5 grid gap-1 text-xs">
-                <div><strong>Council Authority:</strong> {pData?.registration?.authority || "National Medical Commission (NMC)"}</div>
-                <div><strong>Registration Number:</strong> <span className="font-mono font-bold">{profile.registrationNumber}</span></div>
-                <div><strong>Registration Type:</strong> {pData?.registration?.registrationType || "PERMANENT"}</div>
-                <div><strong>State:</strong> {pData?.registration?.councilState || profile.city}</div>
-              </dl>
-            </div>
-
-            <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">2. Clinical Specialization & Experience</h3>
-              <dl className="mt-1.5 grid gap-1 text-xs">
-                <div><strong>Primary Specialization:</strong> {profile.specialization}</div>
-                <div><strong>Cumulative Experience:</strong> {profile.experienceYears} Years</div>
-                <div><strong>Current Designation:</strong> {pData?.experience?.currentDesignation || "Practicing Specialist"}</div>
-                <div><strong>Hospital / Organization:</strong> {pData?.experience?.currentHospital || profile.clinicName}</div>
-                <div><strong>Biography:</strong> {profile.bio}</div>
-              </dl>
-            </div>
-
-            <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">3. Education & Qualifications</h3>
-              <dl className="mt-1.5 grid gap-1 text-xs">
-                <div><strong>Qualifications Listed:</strong> {profile.qualifications}</div>
+                <div><strong>Specialization:</strong> {profile.specialization}</div>
+                <div><strong>Medical Registration Number:</strong> <span className="font-mono font-bold">{profile.registrationNumber}</span></div>
+                <div><strong>Years of Experience:</strong> {profile.experienceYears} Years</div>
+                <div><strong>Qualifications:</strong> {profile.qualifications}</div>
                 {pData?.education?.qualificationsList?.map((q, i: number) => (
                   <div key={i} className="pl-2 border-l-2 border-line text-muted">
-                    {q.degreeName} ({q.stream || "General"}) · {q.university} ({q.completionYear})
+                    {q.degreeName} {q.stream ? `(${q.stream})` : ""} · {q.university || "—"} ({q.completionYear || "—"})
                   </div>
                 ))}
               </dl>
             </div>
 
             <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">4. Clinic Practice & Consultation Tariffs</h3>
+              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">2. Clinic / Hospital & Map Location</h3>
               <dl className="mt-1.5 grid gap-1 text-xs">
-                <div><strong>Practice Location:</strong> {profile.clinicName}, {profile.clinicAddress}, {profile.city}</div>
-                <div><strong>Supported Modes:</strong> {profile.modes}</div>
-                <div><strong>In-Person Fee:</strong> {formatPaise(profile.feeInPersonMinor)}</div>
-                <div><strong>Online Video Fee:</strong> {formatPaise(profile.feeOnlineMinor)}</div>
+                <div><strong>Clinic / Hospital Name:</strong> {profile.clinicName}</div>
+                <div><strong>Address:</strong> {profile.clinicAddress}</div>
+                <div>
+                  <strong>Location:</strong>{" "}
+                  {[pData?.clinic?.district || profile.city, pData?.clinic?.state, pData?.clinic?.country, pData?.clinic?.pinCode]
+                    .filter(Boolean)
+                    .join(", ")}
+                </div>
+                {pData?.clinic?.googleMapsUrl ? (
+                  <div>
+                    <strong>Map Location:</strong>{" "}
+                    <a href={pData.clinic.googleMapsUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-[var(--primary-button)] hover:underline">
+                      {pData.clinic.mapAddress || `${pData.clinic.latitude}, ${pData.clinic.longitude}`}
+                    </a>
+                  </div>
+                ) : null}
+              </dl>
+            </div>
+
+            <div>
+              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">3. Consultation Modes, Languages, Services & Fees</h3>
+              <dl className="mt-1.5 grid gap-1 text-xs">
+                <div><strong>Modes:</strong> {pData?.consultation?.selectedModes?.join(", ") || profile.modes}</div>
+                <div>
+                  <strong>Fees:</strong> In-Person {formatPaise(profile.feeInPersonMinor)} · Video {formatPaise(profile.feeOnlineMinor)}
+                  {pData?.consultation?.feeChat ? ` · Chat ₹${pData.consultation.feeChat}` : ""}
+                </div>
+                <div><strong>Languages:</strong> {pData?.personal?.languages?.join(", ") || "Not specified"}</div>
+                <div><strong>Services Offered:</strong> {pData?.specialization?.services?.join(", ") || "Not specified"}</div>
+                <div><strong>Professional Bio:</strong> {profile.bio}</div>
+              </dl>
+            </div>
+
+            <div>
+              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">4. Availability & Schedule Settings</h3>
+              <dl className="mt-1.5 grid gap-1 text-xs">
+                <div>
+                  <strong>Slot Duration:</strong> {pData?.consultation?.durationMinutes ?? 30} min ·{" "}
+                  <strong>Buffer:</strong> {pData?.consultation?.bufferMinutes ?? 0} min ·{" "}
+                  <strong>Break:</strong> {pData?.consultation?.breakStart || "—"} to {pData?.consultation?.breakEnd || "—"}
+                </div>
+                <div>
+                  <strong>Auto-confirm:</strong> {pData?.consultation?.autoConfirm ? "Yes" : "No"} ·{" "}
+                  <strong>Emergency Consultation:</strong> {pData?.consultation?.emergencyAvailable ? "Available" : "No"}
+                </div>
+                <div>
+                  <strong>Blocked Dates:</strong>{" "}
+                  {pData?.consultation?.blockedDates?.length ? pData.consultation.blockedDates.join(", ") : "None"}
+                </div>
+                {pData?.consultation?.schedule?.filter((d) => d.enabled).map((d) => (
+                  <div key={d.day} className="pl-2 border-l-2 border-line text-muted">
+                    <strong>{d.day}:</strong> {d.slots.map((s) => `${s.startTime}-${s.endTime}`).join(", ")}
+                  </div>
+                ))}
+              </dl>
+            </div>
+
+            <div>
+              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">5. Payout & Bank Details (Masked)</h3>
+              <dl className="mt-1.5 grid gap-1 text-xs">
+                <div><strong>UPI ID:</strong> {pData?.payout?.upiId || "Not provided"}</div>
+                <div><strong>Account Type:</strong> {pData?.payout?.accountType || "—"} · <strong>Holder:</strong> {pData?.payout?.accountHolderName || "—"}</div>
+                <div><strong>Bank / Branch:</strong> {pData?.payout?.bankName || "—"} / {pData?.payout?.branchName || "—"}</div>
+                <div><strong>Account Number:</strong> <span className="font-mono">{pData?.payout?.accountNumberMasked || "Not provided"}</span> · <strong>IFSC:</strong> {pData?.payout?.ifscCode || "—"}</div>
               </dl>
             </div>
 
             {Boolean(pData?.declarations) && (
               <div>
-                <h3 className="font-bold text-xs uppercase tracking-wider text-emerald-700">5. Signed Declarations</h3>
+                <h3 className="font-bold text-xs uppercase tracking-wider text-emerald-700">6. Signed Declarations</h3>
                 <p className="mt-1 text-xs text-muted">✓ Accurate information confirmed · ✓ Credential ownership confirmed · ✓ Partner terms accepted</p>
               </div>
             )}
@@ -324,10 +376,10 @@ async function DoctorApplication({ userId }: { userId: string }) {
       <article className="surface h-fit p-5 lg:sticky lg:top-24">
         <h2 className="font-semibold">Review Decision</h2>
         <p className="mt-2 text-xs text-muted">
-          Review the submitted medical council registration certificate and qualification degree proofs before making a determination.
+          Review all submitted profile details, clinic location, and credential documents before approving, requesting changes, or rejecting.
         </p>
         <div className="mt-4">
-          <ReviewButtons requestId={row.id} />
+          <ReviewButtons requestId={row.id} currentStatus={row.status} />
         </div>
       </article>
     </div>
@@ -588,46 +640,103 @@ async function LawyerApplication({ userId }: { userId: string }) {
   const pData = (profile?.professionalData && typeof profile.professionalData === "object"
     ? (profile.professionalData as Record<string, unknown>)
     : null) as {
-    personal?: { firstName?: string; lastName?: string; phone?: string; city?: string; state?: string; pinCode?: string; languages?: string[] };
+    personal?: {
+      firstName?: string;
+      lastName?: string;
+      designation?: string;
+      phone?: string;
+      whatsapp?: string;
+      city?: string;
+      state?: string;
+      pinCode?: string;
+      languages?: string[];
+      avatarFileId?: string;
+      chamberPhotoIds?: string[];
+    };
     enrollment?: { stateBarCouncil?: string; enrollmentNumber?: string; enrollmentYear?: number; placeOfEnrollment?: string; copNumber?: string; aibeStatus?: string };
     education?: { qualificationsList?: Array<{ degreeName?: string; stream?: string; university?: string; college?: string; country?: string; completionYear?: string | number }> };
-    practice?: { primary?: string; additional?: string[]; professionalExpertise?: string[]; servicesOffered?: string; bio?: string; approach?: string };
+    practice?: { primary?: string; additional?: string[]; areas?: string[]; clientFocus?: string[]; professionalExpertise?: string[]; servicesOffered?: string; bio?: string; approach?: string };
     experience?: { totalYears?: number; currentDesignation?: string; currentChambers?: string; history?: Array<{ organization?: string; designation?: string; practiceArea?: string; currentlyWorking?: boolean; startDate?: string; endDate?: string }> };
     courts?: { primaryCourts?: string[]; jurisdictionStates?: string[]; barAssociationMemberships?: string };
-    office?: { name?: string; practiceType?: string; address?: string; city?: string; state?: string; pinCode?: string; landmark?: string };
-    consultation?: { modes?: string; feeOnline?: string; feeInPerson?: string; durationMinutes?: number; bufferMinutes?: number; cancellationPolicy?: string };
+    office?: { name?: string; practiceType?: string; address?: string; country?: string; city?: string; state?: string; pinCode?: string; landmark?: string; facilities?: string[] };
+    consultation?: {
+      modes?: string;
+      selectedModes?: string[];
+      feeOnline?: string;
+      feeInPerson?: string;
+      durationMinutes?: number;
+      bufferMinutes?: number;
+      breakStart?: string;
+      breakEnd?: string;
+      blockedDates?: string[];
+      schedule?: Record<string, { enabled?: boolean; start?: string; end?: string }>;
+      cancellationPolicy?: string;
+    };
+    payout?: { upiId?: string; accountType?: string; accountHolderName?: string; bankName?: string; branchName?: string; ifscCode?: string; accountLast4?: string };
     declarations?: { accurateInfo?: boolean; ownershipOfCredentials?: boolean; agreeToPartnerTerms?: boolean; advocateConductAgreement?: boolean; clientConfidentialityAgreement?: boolean };
   } | null;
+
+  const avatarFileId = pData?.personal?.avatarFileId;
+  const chamberPhotoIds = Array.isArray(pData?.personal?.chamberPhotoIds) ? pData.personal.chamberPhotoIds : [];
+  const enabledDays = pData?.consultation?.schedule
+    ? Object.entries(pData.consultation.schedule)
+        .filter(([, v]) => v?.enabled)
+        .map(([day, v]) => `${day}: ${v?.start || "09:00"}-${v?.end || "18:00"}`)
+    : [];
 
   return (
     <div className="mt-4 grid gap-4 lg:grid-cols-[1.4fr_0.8fr]">
       <article className="surface p-5 text-sm space-y-4">
-        <div className="border-b border-line pb-3">
-          <p className="font-bold text-base text-[var(--navy)]">
-            {row.user.name.startsWith("Adv.") ? row.user.name : `Adv. ${row.user.name}`}
-          </p>
-          <p className="text-xs text-muted">{row.user.email} · Phone: {row.user.phone || "Not provided"}</p>
-          <div className="mt-2"><StatusBadge status={row.status} /></div>
+        <div className="border-b border-line pb-3 flex items-start gap-4">
+          {avatarFileId ? (
+            <img
+              src={`/api/files/${avatarFileId}`}
+              alt={row.user.name}
+              className="h-16 w-16 rounded-2xl border border-line object-cover shrink-0"
+            />
+          ) : null}
+          <div>
+            <p className="font-bold text-base text-[var(--navy)]">
+              {row.user.name.startsWith("Adv.") ? row.user.name : `Adv. ${row.user.name}`}
+              {pData?.personal?.designation ? ` · ${pData.personal.designation}` : ""}
+            </p>
+            <p className="text-xs text-muted">
+              {row.user.email} · Phone: {row.user.phone || "Not provided"}
+              {pData?.personal?.whatsapp ? ` · WhatsApp: ${pData.personal.whatsapp}` : ""}
+            </p>
+            {pData?.personal?.languages && pData.personal.languages.length > 0 ? (
+              <p className="text-xs text-muted mt-0.5">Languages: {pData.personal.languages.join(", ")}</p>
+            ) : null}
+            <div className="mt-2"><StatusBadge status={row.status} /></div>
+          </div>
         </div>
 
         {profile ? (
           <div className="space-y-4">
             <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">1. Bar Council Licensure & Enrollment</h3>
+              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">1. Bar Council Licensure &amp; Enrollment</h3>
               <dl className="mt-1.5 grid gap-1 text-xs">
-                <div><strong>State Bar Council:</strong> {pData?.enrollment?.stateBarCouncil || "Bar Council of Maharashtra & Goa"}</div>
+                <div><strong>State Bar Council:</strong> {pData?.enrollment?.stateBarCouncil || "Not specified"}</div>
                 <div><strong>Enrollment Number:</strong> <span className="font-mono font-bold">{profile.barCouncilId}</span></div>
-                <div><strong>Enrollment Year:</strong> {pData?.enrollment?.enrollmentYear || "N/A"}</div>
-                <div><strong>AIBE Status:</strong> {pData?.enrollment?.aibeStatus || "CLEARED / Active"}</div>
-                <div><strong>Place of Enrollment:</strong> {pData?.enrollment?.placeOfEnrollment || profile.city}</div>
+                {pData?.enrollment?.enrollmentYear ? <div><strong>Enrollment Year:</strong> {pData.enrollment.enrollmentYear}</div> : null}
+                {pData?.enrollment?.aibeStatus ? <div><strong>AIBE Status:</strong> {pData.enrollment.aibeStatus}</div> : null}
+                {pData?.enrollment?.placeOfEnrollment ? <div><strong>Place of Enrollment:</strong> {pData.enrollment.placeOfEnrollment}</div> : null}
                 {pData?.enrollment?.copNumber && <div><strong>Certificate of Practice (COP):</strong> {pData.enrollment.copNumber}</div>}
               </dl>
             </div>
 
             <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">2. Legal Specialization & Practice Scope</h3>
+              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">2. Legal Specialization &amp; Practice Scope</h3>
               <dl className="mt-1.5 grid gap-1 text-xs">
-                <div><strong>Primary Practice Area:</strong> {pData?.practice?.primary || profile.practiceAreas}</div>
+                <div>
+                  <strong>Practice Areas:</strong>{" "}
+                  {pData?.practice?.areas && pData.practice.areas.length > 0
+                    ? pData.practice.areas.join(", ")
+                    : pData?.practice?.primary || profile.practiceAreas}
+                </div>
+                {pData?.practice?.clientFocus && pData.practice.clientFocus.length > 0 && (
+                  <div><strong>Client Focus:</strong> {pData.practice.clientFocus.join(", ")}</div>
+                )}
                 {pData?.practice?.additional && pData.practice.additional.length > 0 && (
                   <div><strong>Additional Practice Areas:</strong> {pData.practice.additional.join(", ")}</div>
                 )}
@@ -635,15 +744,15 @@ async function LawyerApplication({ userId }: { userId: string }) {
                   <div><strong>Core Expertise:</strong> {pData.practice.professionalExpertise.join(", ")}</div>
                 )}
                 <div><strong>Cumulative Experience:</strong> {profile.experienceYears} Years at the Bar</div>
-                <div><strong>Current Designation:</strong> {pData?.experience?.currentDesignation || "Advocate"}</div>
-                <div><strong>Current Chambers:</strong> {pData?.experience?.currentChambers || "Independent Practice"}</div>
-                <div><strong>Services Offered:</strong> {pData?.practice?.servicesOffered || "General Legal Counsel"}</div>
+                <div><strong>Current Designation:</strong> {pData?.personal?.designation || pData?.experience?.currentDesignation || "Advocate"}</div>
+                {pData?.experience?.currentChambers ? <div><strong>Current Chambers:</strong> {pData.experience.currentChambers}</div> : null}
+                {pData?.practice?.servicesOffered ? <div><strong>Services Offered:</strong> {pData.practice.servicesOffered}</div> : null}
                 <div><strong>Biography:</strong> {profile.bio}</div>
               </dl>
             </div>
 
             <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">3. Academic & Legal Qualifications</h3>
+              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">3. Academic &amp; Legal Qualifications</h3>
               <dl className="mt-1.5 grid gap-1 text-xs">
                 <div><strong>Qualifications Listed:</strong> {profile.qualifications}</div>
                 {pData?.education?.qualificationsList && pData.education.qualificationsList.length > 0 ? (
@@ -659,38 +768,75 @@ async function LawyerApplication({ userId }: { userId: string }) {
             </div>
 
             <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">4. Courts & Jurisdiction Scope</h3>
+              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">4. Chambers, Facilities &amp; Consultation Tariffs</h3>
               <dl className="mt-1.5 grid gap-1 text-xs">
                 <div>
-                  <strong>Primary Courts of Practice:</strong>{" "}
-                  {pData?.courts?.primaryCourts && pData.courts.primaryCourts.length > 0
-                    ? pData.courts.primaryCourts.join(", ")
-                    : "High Court, Family Court, District Court"}
+                  <strong>Chambers Address:</strong> {profile.officeAddress}, {profile.city}
+                  {pData?.office?.state ? `, ${pData.office.state}` : ""}
+                  {pData?.office?.country ? `, ${pData.office.country}` : ""}
+                  {pData?.office?.pinCode ? ` - ${pData.office.pinCode}` : ""}
                 </div>
-                {pData?.courts?.barAssociationMemberships && (
-                  <div><strong>Bar Memberships:</strong> {pData.courts.barAssociationMemberships}</div>
+                {pData?.office?.facilities && pData.office.facilities.length > 0 && (
+                  <div><strong>Chamber Facilities:</strong> {pData.office.facilities.join(", ")}</div>
                 )}
-              </dl>
-            </div>
-
-            <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">5. Chambers & Consultation Tariffs</h3>
-              <dl className="mt-1.5 grid gap-1 text-xs">
-                <div><strong>Chambers Address:</strong> {profile.officeAddress}, {profile.city} {pData?.office?.pinCode ? `- ${pData.office.pinCode}` : ""}</div>
                 <div><strong>Permitted Modes:</strong> {profile.modes}</div>
                 <div><strong>Online Video Fee:</strong> {formatPaise(profile.feeOnlineMinor > 0 ? profile.feeOnlineMinor : profile.feeMinor)}</div>
                 <div><strong>In-Person Fee:</strong> {formatPaise(profile.feeInPersonMinor > 0 ? profile.feeInPersonMinor : profile.feeMinor)}</div>
                 {pData?.consultation?.durationMinutes && (
-                  <div><strong>Consultation Duration:</strong> {pData.consultation.durationMinutes} mins</div>
+                  <div>
+                    <strong>Session &amp; Buffer:</strong> {pData.consultation.durationMinutes} mins
+                    {typeof pData.consultation.bufferMinutes === "number" ? ` (+${pData.consultation.bufferMinutes} min buffer)` : ""}
+                    {pData.consultation.breakStart && pData.consultation.breakEnd ? ` · Break ${pData.consultation.breakStart}-${pData.consultation.breakEnd}` : ""}
+                  </div>
+                )}
+                {enabledDays.length > 0 && (
+                  <div><strong>Weekly Schedule:</strong> {enabledDays.join(" · ")}</div>
+                )}
+                {pData?.consultation?.blockedDates && pData.consultation.blockedDates.length > 0 && (
+                  <div><strong>Blocked Dates:</strong> {pData.consultation.blockedDates.join(", ")}</div>
                 )}
               </dl>
+              {chamberPhotoIds.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-xs font-semibold text-[var(--navy)] mb-1.5">Chamber Photos ({chamberPhotoIds.length})</p>
+                  <div className="flex flex-wrap gap-2">
+                    {chamberPhotoIds.map((fid) => (
+                      <Link key={fid} href={`/api/files/${fid}`} target="_blank">
+                        <img
+                          src={`/api/files/${fid}`}
+                          alt="Chamber photo"
+                          className="h-16 w-24 rounded-xl border border-line object-cover hover:opacity-90"
+                        />
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
+
+            {pData?.payout && (pData.payout.bankName || pData.payout.upiId) ? (
+              <div>
+                <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">5. Payout &amp; Banking Details</h3>
+                <dl className="mt-1.5 grid gap-1 text-xs">
+                  {pData.payout.accountHolderName && <div><strong>Account Holder:</strong> {pData.payout.accountHolderName}</div>}
+                  {pData.payout.bankName && (
+                    <div>
+                      <strong>Bank:</strong> {pData.payout.bankName}
+                      {pData.payout.branchName ? ` (${pData.payout.branchName})` : ""}
+                      {pData.payout.accountLast4 ? ` · ****${pData.payout.accountLast4}` : ""}
+                    </div>
+                  )}
+                  {pData.payout.ifscCode && <div><strong>IFSC:</strong> {pData.payout.ifscCode}</div>}
+                  {pData.payout.upiId && <div><strong>UPI ID:</strong> {pData.payout.upiId}</div>}
+                </dl>
+              </div>
+            ) : null}
 
             {Boolean(pData?.declarations) && (
               <div>
                 <h3 className="font-bold text-xs uppercase tracking-wider text-emerald-700">6. Signed Legal Declarations (All 5 Affirmed)</h3>
                 <p className="mt-1 text-xs text-muted">
-                  ✓ Accurate information confirmed · ✓ Active Bar Council license affirmed · ✓ Fight D Fear partner terms accepted · ✓ BCI professional conduct standards accepted · ✓ Client legal privilege & confidentiality affirmed
+                  ✓ Accurate information confirmed · ✓ Active Bar Council license affirmed · ✓ Fight D Fear partner terms accepted · ✓ BCI professional conduct standards accepted · ✓ Client legal privilege &amp; confidentiality affirmed
                 </p>
               </div>
             )}
@@ -728,7 +874,7 @@ async function LawyerApplication({ userId }: { userId: string }) {
           Review the submitted State Bar Council enrollment certificate and law degree documents before making an official approval determination.
         </p>
         <div className="mt-4">
-          <ReviewButtons requestId={row.id} />
+          <ReviewButtons requestId={row.id} currentStatus={row.status} />
         </div>
       </article>
     </div>
@@ -840,7 +986,7 @@ async function EventHostApplication({ userId }: { userId: string }) {
           Review the submitted event host accreditation and safety credentials before making an official approval determination.
         </p>
         <div className="mt-4">
-          <ReviewButtons requestId={row.id} />
+          <ReviewButtons requestId={row.id} currentStatus={row.status} />
         </div>
       </article>
     </div>

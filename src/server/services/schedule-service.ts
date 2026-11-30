@@ -15,14 +15,26 @@ export async function replaceAvailability(ownerId: string, resourceId: string, r
   });
 }
 
-export async function openSlots(providerId: string, resourceId: string, slotMinutes?: number) {
+export async function openSlots(
+  providerId: string,
+  resourceId: string,
+  slotMinutes?: number,
+  options?: {
+    bufferMinutes?: number;
+    breakRange?: { startMinute: number; endMinute: number } | null;
+    limit?: number;
+  },
+) {
   const rules = await prisma.availabilityRule.findMany({ where: { ownerId: providerId, resourceId } });
   const busy = await busyRanges(providerId, resourceId);
-  return generateSlots({
+  const generated = generateSlots({
     rules: rules.map((rule) => ({ ...rule, slotMinutes: slotMinutes ?? rule.slotMinutes })),
     from: new Date(),
     busy: busy.map((item) => ({ start: item.startsAt, end: item.endsAt })),
-  }).slice(0, 48);
+    bufferMinutes: options?.bufferMinutes,
+    breakRange: options?.breakRange,
+  });
+  return generated.slice(0, options?.limit ?? 200);
 }
 
 export async function bookFixedSlot(input: {
@@ -37,10 +49,15 @@ export async function bookFixedSlot(input: {
   durationMinutes: number;
   idempotencyKey?: string;
   meetingLink?: string;
+  slotOptions?: {
+    bufferMinutes?: number;
+    breakRange?: { startMinute: number; endMinute: number } | null;
+    limit?: number;
+  };
 }) {
   requireMember(input.member);
   await assertApproved(input.providerId, input.module);
-  const slots = await openSlots(input.providerId, input.resourceId);
+  const slots = await openSlots(input.providerId, input.resourceId, input.durationMinutes, input.slotOptions);
   const start = new Date(input.startsAt);
   const match = slots.find((slot) => slot.start.toISOString() === start.toISOString());
   if (!match) throw new AppError("That time is not available.", 409, "SLOT_UNAVAILABLE");

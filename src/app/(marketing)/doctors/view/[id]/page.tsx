@@ -12,6 +12,7 @@ import {
 import { formatPaise } from "@/lib/money";
 import { SlotBooker } from "@/components/forms/slot-booker";
 import { initials, modeLabel } from "@/components/doctors/ui";
+import type { DoctorProfessionalData } from "@/lib/doctor-profile";
 import { doctorSlots, getPublicDoctor } from "@/server/services/doctor-service";
 import { AppError } from "@/lib/errors";
 
@@ -34,12 +35,21 @@ export default async function DoctorProfilePage({ params }: { params: Promise<{ 
   const { id } = await params;
   try {
     const doctor = await getPublicDoctor(id);
-    const modes = doctor.modes === "BOTH" ? ["ONLINE", "IN_PERSON"] : [doctor.modes];
+    const pData = doctor.professionalData as DoctorProfessionalData | null;
+    const selectedModes = pData?.consultation?.selectedModes;
+    const modes =
+      Array.isArray(selectedModes) && selectedModes.length > 0
+        ? selectedModes
+        : doctor.modes === "BOTH"
+          ? ["ONLINE", "IN_PERSON"]
+          : [doctor.modes];
     const open = await doctorSlots(doctor.userId);
     const initialSlots = open.map((slot) => ({ start: slot.start.toISOString(), end: slot.end.toISOString() }));
     const ratings = doctor.user.reviewsReceived;
     const average = ratings.length ? ratings.reduce((sum, row) => sum + row.rating, 0) / ratings.length : null;
     const buckets = [5, 4, 3, 2, 1].map((rating) => ratings.filter((row) => row.rating === rating).length);
+    const avatarFileId = pData?.personal?.avatarFileId;
+    const chatFeeMinor = pData?.consultation?.feeChat ? Math.round(Number(pData.consultation.feeChat) * 100) : doctor.feeOnlineMinor;
 
     return (
       <div className="bg-[#f8fafc] pb-24">
@@ -58,9 +68,17 @@ export default async function DoctorProfilePage({ params }: { params: Promise<{ 
             {/* 1. Identity & Credentials Header Card */}
             <article className="surface p-6 md:p-8 shadow-sm">
               <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
-                <span className="grid h-24 w-24 shrink-0 place-items-center rounded-3xl bg-gradient-to-br from-[var(--navy)] to-[#0b1120] text-3xl font-black text-white shadow-md">
-                  {initials(doctor.user.name)}
-                </span>
+                {avatarFileId ? (
+                  <img
+                    src={`/api/files/${avatarFileId}`}
+                    alt={doctor.user.name}
+                    className="h-24 w-24 shrink-0 rounded-3xl border border-line object-cover shadow-md"
+                  />
+                ) : (
+                  <span className="grid h-24 w-24 shrink-0 place-items-center rounded-3xl bg-gradient-to-br from-[var(--navy)] to-[#0b1120] text-3xl font-black text-white shadow-md">
+                    {initials(doctor.user.name)}
+                  </span>
+                )}
                 <div className="flex-1">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <h1 className="text-2xl font-black text-[var(--navy)] md:text-3xl">{doctor.user.name}</h1>
@@ -125,9 +143,60 @@ export default async function DoctorProfilePage({ params }: { params: Promise<{ 
                     <span>Affiliated Clinic & Hospital</span>
                   </div>
                   <p className="mt-2 text-xs font-bold text-[var(--navy)]">{doctor.clinicName}</p>
-                  <p className="mt-0.5 text-xs text-[var(--text-gray)]">{doctor.clinicAddress ? `${doctor.clinicAddress.replace(/,\s*$/, "")}, ` : ""}{doctor.city}</p>
+                  <p className="mt-0.5 text-xs text-[var(--text-gray)]">
+                    {[doctor.clinicAddress, pData?.clinic?.district || doctor.city, pData?.clinic?.state, pData?.clinic?.country, pData?.clinic?.pinCode]
+                      .filter(Boolean)
+                      .join(", ")}
+                  </p>
+                  {pData?.clinic?.googleMapsUrl ? (
+                    <a
+                      href={pData.clinic.googleMapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-1.5 inline-block text-xs font-semibold text-[var(--primary-button)] hover:underline"
+                    >
+                      View Clinic on Google Maps →
+                    </a>
+                  ) : null}
                 </div>
               </div>
+
+              {(pData?.personal?.languages?.length || pData?.specialization?.services?.length || pData?.consultation?.schedule?.length) ? (
+                <div className="mt-6 border-t border-line/80 pt-6 grid gap-6 sm:grid-cols-2 text-xs">
+                  <div>
+                    <p className="font-bold text-[var(--navy)]">Languages & Services</p>
+                    {pData?.personal?.languages?.length ? (
+                      <p className="mt-1.5 text-[var(--text-gray)]">
+                        <strong>Languages:</strong> {pData.personal.languages.join(", ")}
+                      </p>
+                    ) : null}
+                    {pData?.specialization?.services?.length ? (
+                      <p className="mt-1 text-[var(--text-gray)]">
+                        <strong>Services:</strong> {pData.specialization.services.join(", ")}
+                      </p>
+                    ) : null}
+                    {pData?.consultation?.emergencyAvailable ? (
+                      <span className="mt-2 inline-block rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                        Emergency / Instant Consultation Available
+                      </span>
+                    ) : null}
+                  </div>
+                  <div>
+                    <p className="font-bold text-[var(--navy)]">Weekly Availability & Timings</p>
+                    <p className="mt-1 text-[var(--text-gray)]">
+                      Slot Duration: {pData?.consultation?.durationMinutes ?? 30} min
+                      {pData?.consultation?.breakStart && pData?.consultation?.breakEnd
+                        ? ` · Break: ${pData.consultation.breakStart}–${pData.consultation.breakEnd}`
+                        : ""}
+                    </p>
+                    {pData?.consultation?.schedule?.filter((d) => d.enabled).map((d) => (
+                      <p key={d.day} className="mt-0.5 text-[var(--text-gray)]">
+                        <strong>{d.day.slice(0, 3)}:</strong> {d.slots.map((s) => `${s.startTime}–${s.endTime}`).join(", ")}
+                      </p>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </article>
 
             {/* 3. Fee Breakdown Cards */}
@@ -197,7 +266,7 @@ export default async function DoctorProfilePage({ params }: { params: Promise<{ 
                   <p className="text-center text-xs text-[var(--text-gray)] py-4">No reviews yet. Only members who complete a consultation can leave feedback.</p>
                 ) : (
                   ratings.map((review) => (
-                    <blockquote key={review.id} className="rounded-xl border border-line bg-[#f8fafc] p-4 text-xs">
+                    <blockquote key={review.id} className="rounded-xl border border-line bg-[#f8fafc] p-4 text-xs space-y-2">
                       <div className="flex items-center justify-between font-bold text-[var(--navy)]">
                         <span>{review.author.name}</span>
                         <div className="flex items-center gap-1 text-amber-500">
@@ -205,7 +274,14 @@ export default async function DoctorProfilePage({ params }: { params: Promise<{ 
                           <span>{review.rating}.0</span>
                         </div>
                       </div>
-                      <p className="mt-2 leading-relaxed text-[var(--text-dark)]">{review.comment}</p>
+                      {review.title ? <p className="font-semibold text-[var(--navy)]">{review.title}</p> : null}
+                      <p className="leading-relaxed text-[var(--text-dark)]">{review.comment}</p>
+                      {review.doctorReply ? (
+                        <div className="rounded-lg border border-[var(--rose-border)] bg-[var(--rose-soft)]/50 p-2.5 text-[11px] text-[var(--navy)]">
+                          <span className="font-bold text-[var(--primary-button)]">Doctor’s Reply:</span>{" "}
+                          {review.doctorReply}
+                        </div>
+                      ) : null}
                     </blockquote>
                   ))
                 )}
@@ -221,6 +297,15 @@ export default async function DoctorProfilePage({ params }: { params: Promise<{ 
                 bookUrl={`/api/doctors/${doctor.userId}/appointments`}
                 modes={modes}
                 initialSlots={initialSlots}
+                doctorInfo={{
+                  name: doctor.user.name,
+                  avatarFileId,
+                  specialization: doctor.specialization,
+                  clinicAddress: `${doctor.clinicName}, ${doctor.clinicAddress}, ${doctor.city}`,
+                  feeInPersonMinor: doctor.feeInPersonMinor,
+                  feeOnlineMinor: doctor.feeOnlineMinor,
+                  feeChatMinor: chatFeeMinor,
+                }}
               />
             </div>
           </div>

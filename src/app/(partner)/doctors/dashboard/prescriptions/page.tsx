@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { formatWhen } from "@/lib/time";
-import { requirePageUser } from "@/server/auth/page-guard";
+import { requireCompletedDoctorProfile } from "@/server/auth/page-guard";
 import { doctorPracticeSummary, doctorVerification } from "@/server/services/doctor-service";
 import { prisma } from "@/server/database/prisma";
 import { PrescriptionComposer } from "@/components/doctors/prescription-composer";
@@ -10,7 +10,7 @@ import { PageHeader } from "@/components/doctors/ui";
 export const dynamic = "force-dynamic";
 
 export default async function PrescriptionsPage() {
-  const user = await requirePageUser(["DOCTOR"]);
+  const user = await requireCompletedDoctorProfile();
   const [verification, summary, notes] = await Promise.all([
     doctorVerification(user.id),
     doctorPracticeSummary(user.id),

@@ -40,9 +40,9 @@ export function PublicNavbar({ user }: { user: PublicUser | null }) {
         <div className="ml-auto hidden items-center gap-3 lg:flex">
           {user ? <Link className="bg-brand" href={dashboard}>Dashboard</Link> : (
             <>
-              <Link className="rounded-xl px-3 py-2 text-sm font-semibold" href="/login">Member Login</Link>
+              <Link className="rounded-xl px-3 py-2 text-sm font-semibold" href="/login">User Login</Link>
               <Link className="rounded-xl border border-line px-3 py-2 text-sm font-semibold" href="/partner">Join as Partner</Link>
-              <Link className="bg-brand" href="/register">Register</Link>
+              <Link className="bg-brand" href="/users/register">Register</Link>
             </>
           )}
         </div>
@@ -56,7 +56,7 @@ export function PublicNavbar({ user }: { user: PublicUser | null }) {
           {MODULES.map((module) => <Link key={module.key} href={module.href}>{module.title}</Link>)}
           <Link href="/about">About Us</Link>
           <Link href="/contact">Contact Us</Link>
-          {user ? <Link href={dashboard}>Dashboard</Link> : <><Link href="/login">Member Login</Link><Link href="/partner">Join as Partner</Link><Link href="/register">Register</Link></>}
+          {user ? <Link href={dashboard}>Dashboard</Link> : <><Link href="/login">User Login</Link><Link href="/partner">Join as Partner</Link><Link href="/users/register">Register</Link></>}
         </nav>
       ) : null}
     </header>

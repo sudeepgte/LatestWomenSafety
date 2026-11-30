@@ -6,7 +6,17 @@ import { Eye, EyeOff, Lock, Mail, Phone, User } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
 
-export function AuthForm({ mode, role, next }: { mode: "login" | "register"; role?: string; next?: string }) {
+export function AuthForm({
+  mode,
+  role,
+  next,
+  defaultEmail,
+}: {
+  mode: "login" | "register";
+  role?: string;
+  next?: string;
+  defaultEmail?: string;
+}) {
   const router = useRouter();
   const push = useToasts((state) => state.push);
   const [pending, setPending] = useState(false);
@@ -18,21 +28,25 @@ export function AuthForm({ mode, role, next }: { mode: "login" | "register"; rol
       method="post"
       onSubmit={async (event) => {
         event.preventDefault();
+        if (pending) return;
         const form = new FormData(event.currentTarget);
         setPending(true);
         try {
           if (mode === "register") {
-            const result = await api<{ devOtp?: string }>("/api/auth/register", {
+            const rawPhone = String(form.get("phone") || "").trim();
+            const phone = rawPhone ? rawPhone.replace(/[\s-]/g, "") : "";
+            const result = await api<{ devOtp?: string; message?: string }>("/api/auth/register", {
               method: "POST",
               body: JSON.stringify({
                 name: form.get("name"),
                 email: form.get("email"),
-                phone: form.get("phone") || "",
+                phone,
                 password: form.get("password"),
                 role: role || "MEMBER",
                 acceptTerms: true,
               }),
             });
+            push(result.message || "Registration successful! Please verify your email.", "ok");
             const params = new URLSearchParams({ email: String(form.get("email")) });
             if (result.devOtp) params.set("devOtp", result.devOtp);
             router.push(`/verify-otp?${params.toString()}`);
@@ -79,6 +93,7 @@ export function AuthForm({ mode, role, next }: { mode: "login" | "register"; rol
             name="email"
             type="email"
             required
+            defaultValue={defaultEmail || ""}
             placeholder="you@example.com"
             className="has-left-icon text-sm"
           />
@@ -119,8 +134,8 @@ export function AuthForm({ mode, role, next }: { mode: "login" | "register"; rol
             name="password"
             type={showPassword ? "text" : "password"}
             required
-            minLength={10}
-            placeholder="Minimum 10 characters"
+            minLength={mode === "register" ? 10 : 1}
+            placeholder={mode === "register" ? "Minimum 10 characters" : "Enter your password"}
             className="has-left-icon has-right-icon text-sm"
           />
           <button

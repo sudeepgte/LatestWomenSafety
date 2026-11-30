@@ -1,42 +1,35 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  User,
-  Award,
-  GraduationCap,
-  Stethoscope,
-  Briefcase,
-  Building2,
-  CalendarCheck,
-  FileCheck2,
-  CreditCard,
-  ShieldCheck,
-  Plus,
-  Trash2,
+  Check,
   CheckCircle2,
-  ChevronRight,
   ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  Edit3,
+  Eye,
+  FileCheck2,
+  Loader2,
+  Plus,
   Save,
   Send,
-  Loader2,
+  Trash2,
+  Upload,
+  X,
 } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
-
-export const ONBOARDING_STEPS = [
-  { id: "personal", title: "Personal & Contact", icon: User },
-  { id: "registration", title: "Medical Registration", icon: Award },
-  { id: "education", title: "Education & Degrees", icon: GraduationCap },
-  { id: "specialization", title: "Specialization & Scope", icon: Stethoscope },
-  { id: "experience", title: "Clinical Experience", icon: Briefcase },
-  { id: "clinic", title: "Clinic & Practice", icon: Building2 },
-  { id: "consultation", title: "Consultation Modes & Fees", icon: CalendarCheck },
-  { id: "documents", title: "Credential Documents", icon: FileCheck2 },
-  { id: "payout", title: "Settlement & Banking", icon: CreditCard },
-  { id: "review", title: "Declarations & Submit", icon: ShieldCheck },
-] as const;
+import {
+  DOCTOR_SERVICES_MASTER,
+  LANGUAGE_OPTIONS,
+  QUALIFICATION_OPTIONS,
+  WEEKDAYS,
+  validatePincodeForCountry,
+} from "@/lib/locations";
+import type { DoctorDaySchedule, DoctorProfessionalData } from "@/lib/doctor-profile";
+import { ClinicMapPicker } from "@/components/doctors/clinic-map-picker";
 
 export const SPECIALIZATION_OPTIONS = [
   "General Medicine",
@@ -57,486 +50,729 @@ export const SPECIALIZATION_OPTIONS = [
   "Oncology",
 ] as const;
 
-export const MEDICAL_COUNCILS = [
-  "National Medical Commission (NMC)",
-  "Maharashtra Medical Council",
-  "Karnataka Medical Council",
-  "Delhi Medical Council",
-  "Tamil Nadu Medical Council",
-  "Uttar Pradesh Medical Council",
-  "West Bengal Medical Council",
-  "Gujarat Medical Council",
-  "Kerala State Medical Council",
-  "Andhra Pradesh Medical Council",
-  "Telangana State Medical Council",
-  "Other State Medical Council",
+const WIZARD_STEPS = [
+  { id: "personal", short: "Personal Information" },
+  { id: "professional", short: "Professional Details" },
+  { id: "clinic", short: "Clinic & Location" },
+  { id: "consultation", short: "Consultation & Fees" },
+  { id: "availability", short: "Availability" },
+  { id: "payout", short: "Payout" },
+  { id: "review", short: "Verification & Review" },
 ] as const;
 
-interface QualificationItem {
+type UploadedDoc = {
+  id: string;
+  name: string;
+  kind: string;
+};
+
+type QualificationRow = {
   id: string;
   degreeName: string;
   stream: string;
   university: string;
-  college: string;
-  country: string;
   completionYear: number;
-  certificateFileName?: string;
+};
+
+type DraftApiResponse = {
+  profile?: {
+    specialization: string;
+    qualifications: string;
+    registrationNumber: string;
+    experienceYears: number;
+    clinicName: string;
+    clinicAddress: string;
+    city: string;
+    bio: string;
+    feeInPersonMinor: number;
+    feeOnlineMinor: number;
+    modes: string;
+    professionalData?: DoctorProfessionalData;
+  } | null;
+  verification?: {
+    status: string;
+    reviewNote?: string | null;
+    submittedAt?: string | null;
+    reviewedAt?: string | null;
+    updatedAt?: string | null;
+    documents?: { file: { id: string; fileName: string }; kind: string }[];
+  } | null;
+  user?: { name: string; email: string; phone?: string | null } | null;
+};
+
+type CountryMeta = { name: string; code: string; pincodeHint: string };
+
+const DEFAULT_SCHEDULE: DoctorDaySchedule[] = WEEKDAYS.map((d) => ({
+  day: d.key,
+  enabled: ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"].includes(d.key),
+  slots: [{ startTime: "09:00", endTime: "13:00" }],
+}));
+
+function toMinutes(hhmm: string): number | null {
+  const match = /^(\d{2}):(\d{2})$/.exec(hhmm.trim());
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h * 60 + m;
 }
 
-interface ExperienceItem {
-  id: string;
-  organization: string;
-  designation: string;
-  department: string;
-  employmentType: string;
-  startDate: string;
-  endDate: string;
-  currentlyWorking: boolean;
-  city: string;
-  responsibilities: string;
-}
+const DOC_SLOTS = [
+  { kind: "GOVERNMENT_ID", label: "Government ID" },
+  { kind: "MEDICAL_REGISTRATION_CERTIFICATE", label: "Medical Registration Certificate" },
+  { kind: "MEDICAL_LICENSE", label: "Medical License" },
+] as const;
 
 export function DoctorOnboardingForm() {
   const router = useRouter();
   const push = useToasts((state) => state.push);
-  const [currentStep, setCurrentStep] = useState(0);
+
+  const [step, setStep] = useState(0);
+  const [completedSteps, setCompletedSteps] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [verificationStatus, setVerificationStatus] = useState<string>("DRAFT");
+  const [reviewNote, setReviewNote] = useState<string | null>(null);
 
-  // Form State
-  const [personal, setPersonal] = useState({
-    firstName: "",
-    middleName: "",
-    lastName: "",
-    displayName: "",
-    email: "",
-    phone: "",
-    alternatePhone: "",
-    gender: "FEMALE",
-    dateOfBirth: "",
-    country: "India",
-    state: "Maharashtra",
-    city: "Mumbai",
-    pinCode: "400001",
-    languages: ["English", "Hindi"],
-  });
+  // Step 1: Personal Information
+  const [avatarFileId, setAvatarFileId] = useState<string>("");
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [doctorName, setDoctorName] = useState("");
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [gender, setGender] = useState<"FEMALE" | "MALE" | "OTHER" | "PREFER_NOT_TO_SAY">("FEMALE");
 
-  const [registration, setRegistration] = useState({
-    category: "ALLOPATHY",
-    authority: "National Medical Commission (NMC)",
-    councilState: "Maharashtra",
-    registrationNumber: "",
-    registrationYear: new Date().getFullYear() - 5,
-    registrationType: "PERMANENT",
-  });
-
-  const [qualifications, setQualifications] = useState<QualificationItem[]>([
-    {
-      id: "q-1",
-      degreeName: "MBBS",
-      stream: "General Medicine",
-      university: "Maharashtra University of Health Sciences",
-      college: "Grant Medical College",
-      country: "India",
-      completionYear: new Date().getFullYear() - 6,
-    },
+  // Step 2: Professional Information
+  const [specialization, setSpecialization] = useState("Gynecology");
+  const [qualifications, setQualifications] = useState<QualificationRow[]>([
+    { id: "q-1", degreeName: "MBBS", stream: "General Medicine", university: "", completionYear: 2018 },
   ]);
+  const [registrationNumber, setRegistrationNumber] = useState("");
+  const [experienceYears, setExperienceYears] = useState<string>("0");
+  const [bio, setBio] = useState("");
+  const [languages, setLanguages] = useState<string[]>(["English", "Hindi"]);
+  const [languageSearch, setLanguageSearch] = useState("");
+  const [services, setServices] = useState<string[]>(["General Medical Consultation"]);
 
-  const [specialization, setSpecialization] = useState({
-    primary: "Gynecology",
-    additional: [] as string[],
-    clinicalExpertise: ["High-risk pregnancy", "PCOS/PCOD", "Laparoscopic surgery"],
-    servicesOffered: "Comprehensive women healthcare, antenatal counseling, and preventive screenings.",
-    conditionsTreated: "PCOS, menstrual irregularities, prenatal care, menopause management.",
-    bio: "",
-    approach: "Patient-centered, compassionate and evidence-based clinical practice.",
-  });
-
-  const [experience, setExperience] = useState<{
-    totalYears: number;
-    currentDesignation: string;
-    currentHospital: string;
-    history: ExperienceItem[];
+  // Step 3: Clinic & Location
+  const [clinicName, setClinicName] = useState("");
+  const [clinicAddress, setClinicAddress] = useState("");
+  const [country, setCountry] = useState("India");
+  const [stateName, setStateName] = useState("Maharashtra");
+  const [district, setDistrict] = useState("Mumbai");
+  const [pinCode, setPinCode] = useState("");
+  const [mapLoc, setMapLoc] = useState<{
+    latitude: number | null;
+    longitude: number | null;
+    mapAddress: string;
+    googleMapsUrl: string;
   }>({
-    totalYears: 8,
-    currentDesignation: "Senior Consultant",
-    currentHospital: "City Women Hospital",
-    history: [
-      {
-        id: "exp-1",
-        organization: "City Women Hospital",
-        designation: "Consultant Obstetrician",
-        department: "Obstetrics & Gynecology",
-        employmentType: "FULL_TIME",
-        startDate: "2020-01",
-        endDate: "",
-        currentlyWorking: true,
-        city: "Mumbai",
-        responsibilities: "Leading maternal care consultations and clinical diagnostics.",
-      },
-    ],
+    latitude: null,
+    longitude: null,
+    mapAddress: "",
+    googleMapsUrl: "",
   });
+  const [countries, setCountries] = useState<CountryMeta[]>([]);
+  const [states, setStates] = useState<string[]>([]);
+  const [districts, setDistricts] = useState<string[]>([]);
 
-  const [clinic, setClinic] = useState({
-    name: "Aura Women Health Clinic",
-    practiceType: "PRIVATE_CLINIC",
-    contactNumber: "",
-    address: "",
-    locality: "Bandra West",
-    city: "Mumbai",
-    state: "Maharashtra",
-    pinCode: "400050",
-    landmark: "Near Metro Station",
-  });
+  // Step 4: Consultation & Fees
+  const [selectedModes, setSelectedModes] = useState<string[]>(["VIDEO", "IN_PERSON"]);
+  const [feeInPerson, setFeeInPerson] = useState("800");
+  const [feeOnline, setFeeOnline] = useState("600");
+  const [feeChat, setFeeChat] = useState("400");
+  const [emergencyAvailable, setEmergencyAvailable] = useState<boolean>(false);
 
-  const [consultation, setConsultation] = useState({
-    modes: "BOTH" as "ONLINE" | "IN_PERSON" | "BOTH",
-    feeOnline: "600",
-    feeInPerson: "1000",
-    durationMinutes: 30,
-    bufferMinutes: 10,
-    minAdvanceBookingHours: 2,
-    maxAdvanceBookingDays: 30,
-    cancellationPolicy: "Free cancellation up to 4 hours before the appointment.",
-  });
+  // Step 5: Availability
+  const [schedule, setSchedule] = useState<DoctorDaySchedule[]>(DEFAULT_SCHEDULE);
+  const [durationMinutes, setDurationMinutes] = useState<string>("30");
+  const [bufferMinutes, setBufferMinutes] = useState<string>("10");
+  const [breakStart, setBreakStart] = useState<string>("13:00");
+  const [breakEnd, setBreakEnd] = useState<string>("14:00");
+  const [blockedDates, setBlockedDates] = useState<string[]>([]);
+  const [newBlockedDate, setNewBlockedDate] = useState<string>("");
+  const [autoConfirm, setAutoConfirm] = useState<boolean>(true);
 
-  const [documents, setDocuments] = useState<{
-    registrationCertFile?: File | null;
-    degreeCertFile?: File | null;
-    idProofFile?: File | null;
-    uploadedFiles: { id: string; name: string; kind: string }[];
-  }>({
-    registrationCertFile: null,
-    degreeCertFile: null,
-    idProofFile: null,
-    uploadedFiles: [],
-  });
+  // Step 6: Payout
+  const [upiId, setUpiId] = useState("");
+  const [accountType, setAccountType] = useState<"SAVINGS" | "CURRENT">("SAVINGS");
+  const [accountHolderName, setAccountHolderName] = useState("");
+  const [bankName, setBankName] = useState("");
+  const [branchName, setBranchName] = useState("");
+  const [accountNumber, setAccountNumber] = useState("");
+  const [confirmAccountNumber, setConfirmAccountNumber] = useState("");
+  const [accountNumberMasked, setAccountNumberMasked] = useState("");
+  const [ifscCode, setIfscCode] = useState("");
 
-  const [payout, setPayout] = useState({
-    accountHolderName: "",
-    bankName: "State Bank of India",
-    accountType: "SAVINGS",
-    accountNumber: "",
-    ifscCode: "SBIN0001234",
-    upiId: "",
-  });
-
+  // Step 7: Documents & Declarations
+  const [uploadedDocs, setUploadedDocs] = useState<UploadedDoc[]>([]);
+  const [uploadingKind, setUploadingKind] = useState<string | null>(null);
   const [declarations, setDeclarations] = useState({
     accurateInfo: true,
-    ownershipOfCredentials: true,
     agreeToPartnerTerms: true,
     understandVerificationPolicy: true,
-    ethicalPracticeAgreement: true,
   });
 
-  // Step validation errors
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submittedModalOpen, setSubmittedModalOpen] = useState(false);
 
-  // Fetch Existing Draft on Mount
   useEffect(() => {
-    async function fetchDraft() {
-      try {
-        const data = await api<{
-          profile?: {
-            specialization: string;
-            qualifications: string;
-            registrationNumber: string;
-            experienceYears: number;
-            clinicName: string;
-            clinicAddress: string;
-            city: string;
-            bio: string;
-            feeInPersonMinor: number;
-            feeOnlineMinor: number;
-            modes: string;
-            professionalData?: {
-              personal?: Partial<typeof personal>;
-              registration?: Partial<typeof registration>;
-              education?: { qualificationsList?: QualificationItem[] };
-              specialization?: Partial<typeof specialization>;
-              experience?: Partial<typeof experience>;
-              clinic?: Partial<typeof clinic>;
-              consultation?: Partial<typeof consultation>;
-              payout?: Partial<typeof payout>;
-              declarations?: Partial<typeof declarations>;
-            };
-          };
-          verification?: {
-            status: string;
-            documents?: { file: { id: string; fileName: string }; kind: string }[];
-          };
-          user?: { name: string; email: string; phone?: string };
-        }>("/api/doctors/provider/draft");
+    api<CountryMeta[]>("/api/locations/countries")
+      .then((list) => setCountries(list))
+      .catch(() => { });
+  }, []);
 
-        if (data.user) {
-          const parts = data.user.name.split(" ");
-          setPersonal((p) => ({
-            ...p,
-            firstName: parts[0] || "",
-            lastName: parts.slice(1).join(" ") || "",
-            displayName: data.user?.name || "",
-            email: data.user?.email || "",
-            phone: data.user?.phone || "",
-          }));
+  useEffect(() => {
+    if (!country) return;
+    api<string[]>(`/api/locations/states?country=${encodeURIComponent(country)}`)
+      .then((list) => {
+        setStates(list);
+        if (list.length > 0 && !list.includes(stateName)) {
+          setStateName(list[0]);
         }
+      })
+      .catch(() => setStates([]));
+  }, [country, stateName]);
 
-        if (data.profile) {
-          const prof = data.profile;
-          setSpecialization((s) => ({
-            ...s,
-            primary: prof.specialization || s.primary,
-            bio: prof.bio || s.bio,
-          }));
-          setRegistration((r) => ({
-            ...r,
-            registrationNumber: prof.registrationNumber || r.registrationNumber,
-          }));
-          setClinic((c) => ({
-            ...c,
-            name: prof.clinicName || c.name,
-            address: prof.clinicAddress || c.address,
-            city: prof.city || c.city,
-          }));
-          setConsultation((cs) => ({
-            ...cs,
-            modes: (prof.modes as "ONLINE" | "IN_PERSON" | "BOTH") || "BOTH",
-            feeInPerson: prof.feeInPersonMinor ? String(prof.feeInPersonMinor / 100) : cs.feeInPerson,
-            feeOnline: prof.feeOnlineMinor ? String(prof.feeOnlineMinor / 100) : cs.feeOnline,
-          }));
-          setExperience((e) => ({
-            ...e,
-            totalYears: prof.experienceYears ?? e.totalYears,
-          }));
+  useEffect(() => {
+    if (!country || !stateName) return;
+    api<string[]>(
+      `/api/locations/districts?country=${encodeURIComponent(country)}&state=${encodeURIComponent(stateName)}`,
+    )
+      .then((list) => {
+        setDistricts(list);
+        if (list.length > 0 && !list.includes(district)) {
+          setDistrict(list[0]);
+        }
+      })
+      .catch(() => setDistricts([]));
+  }, [country, stateName, district]);
 
-          // If comprehensive professionalData was persisted
-          if (prof.professionalData) {
-            const pd = prof.professionalData;
-            if (pd.personal) setPersonal((prev) => ({ ...prev, ...pd.personal }));
-            if (pd.registration) setRegistration((prev) => ({ ...prev, ...pd.registration }));
-            if (pd.education?.qualificationsList) setQualifications(pd.education.qualificationsList);
-            if (pd.specialization) setSpecialization((prev) => ({ ...prev, ...pd.specialization }));
-            if (pd.experience) setExperience((prev) => ({ ...prev, ...pd.experience }));
-            if (pd.clinic) setClinic((prev) => ({ ...prev, ...pd.clinic }));
-            if (pd.consultation) setConsultation((prev) => ({ ...prev, ...pd.consultation }));
-            if (pd.payout) setPayout((prev) => ({ ...prev, ...pd.payout }));
-            if (pd.declarations) setDeclarations((prev) => ({ ...prev, ...pd.declarations }));
+  useEffect(() => {
+    async function loadDraft() {
+      try {
+        const data = await api<DraftApiResponse>("/api/doctors/provider/draft");
+        if (data.user) {
+          setDoctorName(data.user.name || "");
+          setEmail(data.user.email || "");
+          setPhone(data.user.phone || "");
+        }
+        if (data.verification) {
+          setVerificationStatus(data.verification.status);
+          setReviewNote(data.verification.reviewNote || null);
+          if (data.verification.documents) {
+            setUploadedDocs(
+              data.verification.documents.map((d) => ({
+                id: d.file.id,
+                name: d.file.fileName,
+                kind: d.kind,
+              })),
+            );
           }
         }
+        if (data.profile) {
+          const prof = data.profile;
+          setSpecialization(prof.specialization || "Gynecology");
+          setRegistrationNumber(prof.registrationNumber || "");
+          setExperienceYears(String(prof.experienceYears ?? 0));
+          setClinicName(prof.clinicName || "");
+          setClinicAddress(prof.clinicAddress || "");
+          if (prof.city) setDistrict(prof.city);
+          setBio(prof.bio || "");
+          setFeeInPerson(String((prof.feeInPersonMinor || 0) / 100));
+          setFeeOnline(String((prof.feeOnlineMinor || 0) / 100));
 
-        if (data.verification?.documents) {
-          setDocuments((d) => ({
-            ...d,
-            uploadedFiles: data.verification?.documents?.map((doc) => ({
-              id: doc.file.id,
-              name: doc.file.fileName,
-              kind: doc.kind,
-            })) || [],
-          }));
+          const pd = prof.professionalData;
+          if (pd) {
+            if (pd.lastSavedAt) setLastSavedAt(pd.lastSavedAt);
+            if (pd.personal) {
+              if (pd.personal.avatarFileId) setAvatarFileId(pd.personal.avatarFileId);
+              if (pd.personal.doctorName) setDoctorName(pd.personal.doctorName);
+              if (
+                pd.personal.gender &&
+                ["FEMALE", "MALE", "OTHER", "PREFER_NOT_TO_SAY"].includes(pd.personal.gender)
+              ) {
+                setGender(pd.personal.gender as "FEMALE" | "MALE" | "OTHER" | "PREFER_NOT_TO_SAY");
+              }
+              if (Array.isArray(pd.personal.languages) && pd.personal.languages.length > 0) {
+                setLanguages(pd.personal.languages);
+              }
+            }
+            if (pd.education?.qualificationsList && pd.education.qualificationsList.length > 0) {
+              setQualifications(
+                pd.education.qualificationsList.map((q, idx) => ({
+                  id: q.id || `q-${idx}`,
+                  degreeName: q.degreeName || "MBBS",
+                  stream: q.stream || "",
+                  university: q.university || "",
+                  completionYear: q.completionYear || 2018,
+                })),
+              );
+            }
+            if (pd.specialization?.services && pd.specialization.services.length > 0) {
+              setServices(pd.specialization.services);
+            }
+            if (pd.clinic) {
+              if (pd.clinic.country) setCountry(pd.clinic.country);
+              if (pd.clinic.state) setStateName(pd.clinic.state);
+              if (pd.clinic.district || pd.clinic.city) setDistrict(pd.clinic.district || pd.clinic.city || "");
+              if (pd.clinic.pinCode) setPinCode(pd.clinic.pinCode);
+              if (typeof pd.clinic.latitude === "number" && typeof pd.clinic.longitude === "number") {
+                setMapLoc({
+                  latitude: pd.clinic.latitude,
+                  longitude: pd.clinic.longitude,
+                  mapAddress: pd.clinic.mapAddress || "",
+                  googleMapsUrl: pd.clinic.googleMapsUrl || "",
+                });
+              }
+            }
+            if (pd.consultation) {
+              if (Array.isArray(pd.consultation.selectedModes) && pd.consultation.selectedModes.length > 0) {
+                setSelectedModes(pd.consultation.selectedModes);
+              }
+              if (pd.consultation.feeChat !== undefined) setFeeChat(String(pd.consultation.feeChat));
+              if (pd.consultation.durationMinutes) setDurationMinutes(String(pd.consultation.durationMinutes));
+              if (pd.consultation.bufferMinutes !== undefined) setBufferMinutes(String(pd.consultation.bufferMinutes));
+              if (pd.consultation.breakStart !== undefined) setBreakStart(pd.consultation.breakStart);
+              if (pd.consultation.breakEnd !== undefined) setBreakEnd(pd.consultation.breakEnd);
+              if (typeof pd.consultation.autoConfirm === "boolean") setAutoConfirm(pd.consultation.autoConfirm);
+              if (typeof pd.consultation.emergencyAvailable === "boolean") {
+                setEmergencyAvailable(pd.consultation.emergencyAvailable);
+              }
+              if (Array.isArray(pd.consultation.schedule) && pd.consultation.schedule.length > 0) {
+                setSchedule(pd.consultation.schedule);
+              }
+              if (Array.isArray(pd.consultation.blockedDates)) {
+                setBlockedDates(pd.consultation.blockedDates);
+              }
+            }
+            if (pd.payout) {
+              if (pd.payout.upiId) setUpiId(pd.payout.upiId);
+              if (pd.payout.accountType) setAccountType(pd.payout.accountType);
+              if (pd.payout.accountHolderName) setAccountHolderName(pd.payout.accountHolderName);
+              if (pd.payout.bankName) setBankName(pd.payout.bankName);
+              if (pd.payout.branchName) setBranchName(pd.payout.branchName);
+              if (pd.payout.ifscCode) setIfscCode(pd.payout.ifscCode);
+              if (pd.payout.accountNumberMasked) setAccountNumberMasked(pd.payout.accountNumberMasked);
+            }
+          }
         }
       } catch {
-        // First time draft, default initialized
+        // Initial empty form
       } finally {
         setLoading(false);
       }
     }
-    void fetchDraft();
+    void loadDraft();
   }, []);
 
-  // Validation function per step
-  function validateStep(stepIdx: number): boolean {
-    const newErrors: Record<string, string> = {};
+  const filteredLanguages = useMemo(() => {
+    const q = languageSearch.trim().toLowerCase();
+    return LANGUAGE_OPTIONS.filter(
+      (lang) => !languages.includes(lang) && (!q || lang.toLowerCase().includes(q)),
+    );
+  }, [languageSearch, languages]);
+
+  const currentCountryMeta = useMemo(
+    () => countries.find((c) => c.name === country),
+    [countries, country],
+  );
+
+  function derivedModeEnum(): "ONLINE" | "IN_PERSON" | "BOTH" {
+    const hasOnline = selectedModes.includes("VIDEO") || selectedModes.includes("CHAT");
+    const hasInPerson = selectedModes.includes("IN_PERSON");
+    if (hasOnline && hasInPerson) return "BOTH";
+    if (hasOnline) return "ONLINE";
+    return "IN_PERSON";
+  }
+
+  function buildPayload(isDraft: boolean) {
+    const qualString = qualifications
+      .map((q) => q.degreeName.trim())
+      .filter(Boolean)
+      .join(", ");
+
+    return {
+      isDraft,
+      doctorName: doctorName.trim(),
+      phone: phone.trim().replace(/[\s()-]/g, ""),
+      specialization: specialization.trim(),
+      qualifications: qualString || "MBBS",
+      registrationNumber: registrationNumber.trim(),
+      experienceYears: Number(experienceYears || 0),
+      clinicName: clinicName.trim(),
+      clinicAddress: clinicAddress.trim(),
+      city: district.trim(),
+      bio: bio.trim(),
+      feeInPerson: feeInPerson.trim() || "0",
+      feeOnline: feeOnline.trim() || "0",
+      modes: derivedModeEnum(),
+      professionalData: {
+        schemaVersion: 2,
+        isDraft,
+        personal: {
+          doctorName: doctorName.trim(),
+          phone: phone.trim().replace(/[\s()-]/g, ""),
+          gender,
+          avatarFileId,
+          languages,
+        },
+        registration: {
+          registrationNumber: registrationNumber.trim(),
+        },
+        education: {
+          primaryDegree: qualifications[0]?.degreeName || "MBBS",
+          qualificationsList: qualifications,
+        },
+        specialization: {
+          primary: specialization.trim(),
+          services,
+          bio: bio.trim(),
+        },
+        experience: {
+          totalYears: Number(experienceYears || 0),
+        },
+        clinic: {
+          name: clinicName.trim(),
+          address: clinicAddress.trim(),
+          country,
+          state: stateName,
+          district,
+          city: district,
+          pinCode: pinCode.trim(),
+          latitude: mapLoc.latitude,
+          longitude: mapLoc.longitude,
+          mapAddress: mapLoc.mapAddress,
+          googleMapsUrl: mapLoc.googleMapsUrl,
+        },
+        consultation: {
+          modes: derivedModeEnum(),
+          selectedModes,
+          feeInPerson: feeInPerson.trim() || "0",
+          feeOnline: feeOnline.trim() || "0",
+          feeChat: feeChat.trim() || "0",
+          durationMinutes: Number(durationMinutes || 30),
+          bufferMinutes: Number(bufferMinutes || 0),
+          breakStart,
+          breakEnd,
+          autoConfirm,
+          emergencyAvailable,
+          schedule,
+          blockedDates,
+        },
+        documents: {
+          governmentIdFileId: uploadedDocs.find((d) => d.kind === "GOVERNMENT_ID")?.id || "",
+          registrationCertFileId:
+            uploadedDocs.find((d) => d.kind === "MEDICAL_REGISTRATION_CERTIFICATE")?.id || "",
+          medicalLicenseFileId: uploadedDocs.find((d) => d.kind === "MEDICAL_LICENSE")?.id || "",
+          uploadedDocumentIds: uploadedDocs.map((d) => d.id),
+        },
+        payout: {
+          upiId: upiId.trim(),
+          accountType,
+          accountHolderName: accountHolderName.trim(),
+          bankName: bankName.trim(),
+          branchName: branchName.trim(),
+          ifscCode: ifscCode.trim().toUpperCase(),
+          ...(accountNumber.trim()
+            ? {
+              accountNumber: accountNumber.replace(/\s+/g, ""),
+              confirmAccountNumber: confirmAccountNumber.replace(/\s+/g, ""),
+            }
+            : {}),
+        },
+        declarations,
+      },
+    };
+  }
+
+  function validateStep(stepIdx: number): Record<string, string> {
+    const e: Record<string, string> = {};
 
     if (stepIdx === 0) {
-      if (!personal.firstName.trim()) newErrors.firstName = "First name is required.";
-      if (!personal.lastName.trim()) newErrors.lastName = "Last name is required.";
-      if (!personal.displayName.trim()) newErrors.displayName = "Display name is required.";
-      if (!personal.city.trim()) newErrors.city = "City is required.";
-      if (!personal.state.trim()) newErrors.state = "State is required.";
-      if (!/^\d{6}$/.test(personal.pinCode)) newErrors.pinCode = "PIN code must be exactly 6 digits.";
+      if (!doctorName.trim()) e.doctorName = "Doctor Name is required.";
+      if (!/^\+?[0-9]{10,15}$/.test(phone.trim().replace(/[\s()-]/g, ""))) {
+        e.phone = "Enter a valid phone number (10 to 15 digits).";
+      }
     }
 
     if (stepIdx === 1) {
-      if (!registration.registrationNumber.trim() || registration.registrationNumber.trim().length < 3) {
-        newErrors.registrationNumber = "Valid medical registration number required (min 3 chars).";
+      if (!specialization.trim()) e.specialization = "Specialization is required.";
+      if (qualifications.length === 0 || qualifications.some((q) => !q.degreeName.trim())) {
+        e.qualifications = "At least one valid qualification is required.";
       }
-      if (!registration.authority.trim()) newErrors.authority = "Registration authority required.";
+      if (registrationNumber.trim().length < 3 || registrationNumber.trim().length > 60) {
+        e.registrationNumber = "Medical Registration Number must be between 3 and 60 characters.";
+      }
+      const expNum = Number(experienceYears);
+      if (!Number.isInteger(expNum) || expNum < 0 || expNum > 50) {
+        e.experienceYears = "Years of experience must be a whole number between 0 and 50.";
+      }
+      if (bio.trim().length < 50 || bio.trim().length > 2000) {
+        e.bio = "Professional Bio must be between 50 and 2,000 characters.";
+      }
+      if (languages.length === 0) e.languages = "Select at least one consultation language.";
+      if (services.length === 0) e.services = "Select at least one service offered.";
     }
 
     if (stepIdx === 2) {
-      if (qualifications.length === 0) {
-        newErrors.qualifications = "Please add at least one medical qualification.";
-      } else {
-        qualifications.forEach((q, i) => {
-          if (!q.degreeName.trim()) newErrors[`degree_${i}`] = "Degree name required.";
-          if (!q.university.trim()) newErrors[`univ_${i}`] = "University required.";
-        });
+      if (clinicName.trim().length < 2) e.clinicName = "Hospital / Clinic Name is required.";
+      if (clinicAddress.trim().length < 5) e.clinicAddress = "Clinic Address must be at least 5 characters.";
+      if (!country) e.country = "Country is required.";
+      if (!stateName) e.stateName = "State / UT is required.";
+      if (!district) e.district = "District / City is required.";
+      if (!pinCode.trim() || !validatePincodeForCountry(country, pinCode)) {
+        e.pinCode = currentCountryMeta?.pincodeHint
+          ? `Invalid pincode. Expected: ${currentCountryMeta.pincodeHint}`
+          : "Enter a valid pincode.";
       }
     }
 
     if (stepIdx === 3) {
-      if (!specialization.primary.trim()) newErrors.primary = "Primary specialization is required.";
-      if (!specialization.bio.trim() || specialization.bio.trim().length < 20) {
-        newErrors.bio = "Professional biography must be at least 20 characters.";
+      if (selectedModes.length === 0) e.modes = "Select at least one consultation mode.";
+      for (const [key, val, label] of [
+        ["feeInPerson", feeInPerson, "Consultation Fee"],
+        ["feeOnline", feeOnline, "Video Call Fee"],
+        ["feeChat", feeChat, "Chat Fee"],
+      ] as const) {
+        if (!val.trim() || !/^\d+(\.\d{1,2})?$/.test(val.trim()) || Number(val) < 0) {
+          e[key] = `${label} must be a valid non-negative amount.`;
+        }
       }
     }
 
     if (stepIdx === 4) {
-      if (experience.totalYears < 0 || experience.totalYears > 60) {
-        newErrors.totalYears = "Years of experience must be between 0 and 60.";
+      const enabledDays = schedule.filter((d) => d.enabled);
+      if (enabledDays.length === 0) {
+        e.availability = "Select at least one available day.";
+      } else {
+        const bStart = breakStart ? toMinutes(breakStart) : null;
+        const bEnd = breakEnd ? toMinutes(breakEnd) : null;
+        if (
+          (breakStart && !breakEnd) ||
+          (!breakStart && breakEnd) ||
+          (bStart !== null && bEnd !== null && bStart >= bEnd)
+        ) {
+          e.availability = "Break Start must be earlier than Break End.";
+        } else {
+          for (const day of enabledDays) {
+            if (day.slots.length === 0) {
+              e.availability = `Add at least one slot for ${day.day}.`;
+              break;
+            }
+            const mins: Array<{ s: number; en: number }> = [];
+            for (const sl of day.slots) {
+              const s = toMinutes(sl.startTime);
+              const en = toMinutes(sl.endTime);
+              if (s === null || en === null || s >= en) {
+                e.availability = `Start time must be earlier than end time on ${day.day}.`;
+                break;
+              }
+              if (bStart !== null && bEnd !== null && s < bEnd && en > bStart) {
+                e.availability = `Appointment slot on ${day.day} overlaps with break timings.`;
+                break;
+              }
+              if (mins.some((m) => s < m.en && en > m.s)) {
+                e.availability = `Overlapping appointment slots on ${day.day}.`;
+                break;
+              }
+              mins.push({ s, en });
+            }
+            if (e.availability) break;
+          }
+        }
       }
-      if (!experience.currentDesignation.trim()) newErrors.currentDesignation = "Current designation required.";
-      if (!experience.currentHospital.trim()) newErrors.currentHospital = "Current hospital/clinic required.";
     }
 
     if (stepIdx === 5) {
-      if (consultation.modes !== "ONLINE") {
-        if (!clinic.name.trim()) newErrors.clinicName = "Clinic/hospital name required.";
-        if (!clinic.address.trim() || clinic.address.trim().length < 5) {
-          newErrors.clinicAddress = "Detailed clinic address required (min 5 chars).";
+      if (!/^[\w.-]{2,256}@[a-zA-Z]{2,64}$/.test(upiId.trim())) {
+        e.upiId = "Enter a valid UPI ID (e.g. name@bank).";
+      }
+      if (!accountHolderName.trim()) e.accountHolderName = "Account Holder Name is required.";
+      const hasExistingAccount = Boolean(accountNumberMasked);
+      if (!hasExistingAccount && !accountNumber.trim()) {
+        e.accountNumber = "Account Number is required.";
+      }
+      if (accountNumber.trim()) {
+        if (!/^\d{6,20}$/.test(accountNumber.replace(/\s+/g, ""))) {
+          e.accountNumber = "Account Number must be 6 to 20 digits.";
         }
-        if (!clinic.city.trim()) newErrors.clinicCity = "Clinic city required.";
+        if (accountNumber.replace(/\s+/g, "") !== confirmAccountNumber.replace(/\s+/g, "")) {
+          e.confirmAccountNumber = "Account Number and Confirm Account Number do not match.";
+        }
+      }
+      if (ifscCode.trim() && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode.trim().toUpperCase())) {
+        e.ifscCode = "Enter a valid 11-character IFSC code (e.g. SBIN0001234).";
+      }
+      if ((accountNumber.trim() || ifscCode.trim()) && (!bankName.trim() || !branchName.trim())) {
+        e.bankName = "Bank Name and Branch Name are required when bank details are provided.";
       }
     }
 
     if (stepIdx === 6) {
-      if (!consultation.feeInPerson.trim() || isNaN(Number(consultation.feeInPerson)) || Number(consultation.feeInPerson) < 0) {
-        newErrors.feeInPerson = "Valid non-negative in-person fee required.";
+      for (const slot of DOC_SLOTS) {
+        if (!uploadedDocs.some((d) => d.kind === slot.kind)) {
+          e[`doc_${slot.kind}`] = `${slot.label} is required for verification.`;
+        }
       }
-      if (!consultation.feeOnline.trim() || isNaN(Number(consultation.feeOnline)) || Number(consultation.feeOnline) < 0) {
-        newErrors.feeOnline = "Valid non-negative online fee required.";
-      }
-    }
-
-    if (stepIdx === 7) {
-      const hasUploaded = documents.uploadedFiles.length > 0;
-      const hasNew = !!documents.registrationCertFile || !!documents.degreeCertFile;
-      if (!hasUploaded && !hasNew) {
-        newErrors.documents = "Please upload at least one verification credential document.";
+      if (
+        !declarations.accurateInfo ||
+        !declarations.agreeToPartnerTerms ||
+        !declarations.understandVerificationPolicy
+      ) {
+        e.declarations = "Please accept all required declarations.";
       }
     }
 
-    if (stepIdx === 9) {
-      if (!declarations.accurateInfo) newErrors.accurateInfo = "You must confirm accuracy of provided information.";
-      if (!declarations.agreeToPartnerTerms) newErrors.agreeToPartnerTerms = "You must agree to professional partner terms.";
-      if (!declarations.understandVerificationPolicy) newErrors.understandVerificationPolicy = "You must acknowledge verification policies.";
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+    return e;
   }
 
-  // Save Draft (Silent / On Click)
-  async function persistDraft(notify = true): Promise<boolean> {
-    setSaving(true);
-    try {
-      const payload = {
-        specialization: specialization.primary,
-        qualifications: qualifications.map((q) => q.degreeName).join(", ") || "MBBS",
-        registrationNumber: registration.registrationNumber || "REG-PENDING",
-        experienceYears: Number(experience.totalYears) || 0,
-        clinicName: clinic.name || "Consultation Clinic",
-        clinicAddress: clinic.address || "Medical Suites, City Center",
-        city: clinic.city || personal.city || "Mumbai",
-        bio: specialization.bio || "Dedicated healthcare practitioner providing compassionate medical care.",
-        feeInPerson: consultation.feeInPerson || "500",
-        feeOnline: consultation.feeOnline || "400",
-        modes: consultation.modes,
-        professionalData: {
-          personal,
-          registration,
-          education: {
-            primaryDegree: qualifications[0]?.degreeName || "MBBS",
-            qualificationsList: qualifications,
-          },
-          specialization,
-          experience,
-          clinic,
-          consultation,
-          payout,
-          declarations,
-        },
-      };
+  function validateAll(): Record<string, string> {
+    return {
+      ...validateStep(0),
+      ...validateStep(1),
+      ...validateStep(2),
+      ...validateStep(3),
+      ...validateStep(4),
+      ...validateStep(5),
+      ...validateStep(6),
+    };
+  }
 
+  async function handleAvatarUpload(file: File) {
+    if (!["image/jpeg", "image/png"].includes(file.type)) {
+      push("Profile photo must be JPG or PNG.", "err");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      push("Profile photo must be 5 MB or smaller.", "err");
+      return;
+    }
+    setAvatarUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("purpose", "avatar");
+      fd.append("visibility", "PUBLIC");
+      const uploaded = await api<{ id: string }>("/api/uploads", { method: "POST", body: fd });
+      setAvatarFileId(uploaded.id);
+      push("Profile photo uploaded.", "ok");
+    } catch (error) {
+      push(error instanceof Error ? error.message : "Could not upload photo.", "err");
+    } finally {
+      setAvatarUploading(false);
+    }
+  }
+
+  async function handleDocumentUpload(kind: string, file: File) {
+    if (!["image/jpeg", "image/png", "application/pdf"].includes(file.type)) {
+      push("Document must be JPG, PNG, or PDF.", "err");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      push("Document must be 5 MB or smaller.", "err");
+      return;
+    }
+    setUploadingKind(kind);
+    try {
+      const existing = uploadedDocs.find((d) => d.kind === kind);
+      if (existing) {
+        await api(`/api/doctors/provider/documents/${existing.id}`, { method: "DELETE" }).catch(() => { });
+      }
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("purpose", "verification");
+      fd.append("kind", kind);
+      const uploaded = await api<{ id: string; fileName: string }>("/api/uploads", { method: "POST", body: fd });
+      setUploadedDocs((prev) => [
+        ...prev.filter((d) => d.kind !== kind),
+        { id: uploaded.id, name: uploaded.fileName, kind },
+      ]);
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next[`doc_${kind}`];
+        return next;
+      });
+      push("Document uploaded.", "ok");
+    } catch (error) {
+      push(error instanceof Error ? error.message : "Could not upload document.", "err");
+    } finally {
+      setUploadingKind(null);
+    }
+  }
+
+  async function handleDeleteDocument(fileId: string) {
+    try {
+      await api(`/api/doctors/provider/documents/${fileId}`, { method: "DELETE" });
+      setUploadedDocs((prev) => prev.filter((d) => d.id !== fileId));
+      push("Document removed.", "ok");
+    } catch (error) {
+      push(error instanceof Error ? error.message : "Could not remove document.", "err");
+    }
+  }
+
+  async function handleSaveDraft() {
+    if (savingDraft) return;
+    setSavingDraft(true);
+    try {
       await api("/api/doctors/provider/profile", {
         method: "POST",
-        body: JSON.stringify(payload),
+        body: JSON.stringify(buildPayload(true)),
       });
-
-      // Handle any pending document uploads
-      if (documents.registrationCertFile) {
-        const upload = new FormData();
-        upload.set("file", documents.registrationCertFile);
-        upload.set("purpose", "verification");
-        upload.set("kind", "medical-registration");
-        const res = await api<{ file?: { id: string; fileName: string }; data?: { id: string; fileName: string }; id?: string; fileName?: string }>("/api/uploads", {
-          method: "POST",
-          body: upload,
-        });
-        const fileId = res.file?.id || res.data?.id || res.id || `file-${Date.now()}`;
-        const fileName = res.file?.fileName || res.data?.fileName || res.fileName || documents.registrationCertFile.name;
-        setDocuments((prev) => ({
-          ...prev,
-          registrationCertFile: null,
-          uploadedFiles: [...prev.uploadedFiles, { id: fileId, name: fileName, kind: "medical-registration" }],
-        }));
+      setLastSavedAt(new Date().toISOString());
+      if (accountNumber.trim()) {
+        const clean = accountNumber.replace(/\s+/g, "");
+        setAccountNumberMasked(`${"X".repeat(Math.max(0, clean.length - 4))}${clean.slice(-4)}`);
+        setAccountNumber("");
+        setConfirmAccountNumber("");
       }
-
-      if (documents.degreeCertFile) {
-        const upload = new FormData();
-        upload.set("file", documents.degreeCertFile);
-        upload.set("purpose", "verification");
-        upload.set("kind", "degree-certificate");
-        const res = await api<{ file?: { id: string; fileName: string }; data?: { id: string; fileName: string }; id?: string; fileName?: string }>("/api/uploads", {
-          method: "POST",
-          body: upload,
-        });
-        const fileId = res.file?.id || res.data?.id || res.id || `file-${Date.now()}`;
-        const fileName = res.file?.fileName || res.data?.fileName || res.fileName || documents.degreeCertFile.name;
-        setDocuments((prev) => ({
-          ...prev,
-          degreeCertFile: null,
-          uploadedFiles: [...prev.uploadedFiles, { id: fileId, name: fileName, kind: "degree-certificate" }],
-        }));
-      }
-
-      if (notify) push("Professional onboarding draft saved.");
-      return true;
-    } catch (err) {
-      if (notify) push(err instanceof Error ? err.message : "Failed to save draft.", "err");
-      return false;
+      push("Your profile has been saved as a draft.", "ok");
+    } catch (error) {
+      push(error instanceof Error ? error.message : "Could not save draft.", "err");
     } finally {
-      setSaving(false);
+      setSavingDraft(false);
     }
   }
 
-  // Next Step Handler
-  async function handleNext() {
-    if (!validateStep(currentStep)) {
-      push("Please resolve the highlighted fields to continue.", "err");
+  function handleNext() {
+    const stepErrors = validateStep(step);
+    if (Object.keys(stepErrors).length > 0) {
+      setErrors(stepErrors);
+      push("Please fix the highlighted fields before continuing.", "err");
       return;
     }
-    await persistDraft(false);
-    setCurrentStep((prev) => Math.min(prev + 1, ONBOARDING_STEPS.length - 1));
+    setErrors({});
+    setCompletedSteps((prev) => (prev.includes(step) ? prev : [...prev, step]));
+    setStep((s) => Math.min(WIZARD_STEPS.length - 1, s + 1));
   }
 
-  // Final Submit Handler
-  async function handleSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!validateStep(9)) {
-      push("Please accept all required professional declarations.", "err");
+  function handlePrevious() {
+    setErrors({});
+    setStep((s) => Math.max(0, s - 1));
+  }
+
+  async function handleSubmitForVerification() {
+    if (submitting) return;
+    const allErrors = validateAll();
+    if (Object.keys(allErrors).length > 0) {
+      setErrors(allErrors);
+      push("Please complete all required fields and documents before submitting.", "err");
       return;
     }
+    setErrors({});
     setSubmitting(true);
     try {
-      const saved = await persistDraft(false);
-      if (!saved) throw new Error("Could not save application data before submission.");
+      await api("/api/doctors/provider/profile", {
+        method: "POST",
+        body: JSON.stringify(buildPayload(false)),
+      });
       await api("/api/doctors/provider/submit", { method: "POST" });
-      push("Application submitted for administrative verification.");
-      router.push("/doctors/verification-status");
-      router.refresh();
-    } catch (err) {
-      push(err instanceof Error ? err.message : "Submission failed.", "err");
+      setVerificationStatus("PENDING_REVIEW");
+      setSubmittedModalOpen(true);
+    } catch (error) {
+      push(error instanceof Error ? error.message : "Could not submit profile.", "err");
     } finally {
       setSubmitting(false);
     }
@@ -544,856 +780,1234 @@ export function DoctorOnboardingForm() {
 
   if (loading) {
     return (
-      <div className="flex h-72 items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-[var(--primary-button)]" />
+      <div className="flex items-center justify-center py-14 text-sm text-muted">
+        <Loader2 className="mr-2 h-5 w-5 animate-spin text-[var(--primary-button)]" />
+        Loading your doctor profile…
       </div>
     );
   }
 
+  const progressPct = Math.round(((step + 1) / WIZARD_STEPS.length) * 100);
+  const allValidationErrors = validateAll();
+
   return (
-    <div className="mx-auto max-w-6xl">
-      {/* ONBOARDING TOP BAR */}
-      <div className="flex flex-col gap-4 border-b border-line pb-6 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--primary-button)] uppercase tracking-wider">
-            <ShieldCheck className="h-4 w-4" /> Professional Practitioner Credentialing
-          </span>
-          <h2 className="mt-1 text-2xl font-black text-[var(--navy)] sm:text-3xl">
-            {ONBOARDING_STEPS[currentStep].title}
-          </h2>
-          <p className="mt-1 text-xs text-muted">
-            Step {currentStep + 1} of {ONBOARDING_STEPS.length} · Medical Council Verification Protocol
-          </p>
+    <div className="space-y-5">
+      {/* Compact Status + Progress Indicator */}
+      <div className="space-y-3 border-b border-line pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-[var(--rose-soft)] px-2.5 py-0.5 font-bold text-[var(--primary-button)]">
+              {verificationStatus.replaceAll("_", " ")}
+            </span>
+            {reviewNote ? (
+              <span className="text-amber-800">
+                <strong>Admin Feedback:</strong> {reviewNote}
+              </span>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-3 text-muted">
+            {lastSavedAt ? <span>Last saved: {new Date(lastSavedAt).toLocaleString("en-IN")}</span> : null}
+            <span className="font-bold text-[var(--navy)]">{progressPct}% complete</span>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void persistDraft(true)}
-            className="inline-flex items-center gap-2 rounded-xl border border-line bg-white px-4 py-2.5 text-xs font-bold text-[var(--navy)] hover:bg-slate-50 transition-colors"
-          >
-            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5 text-muted" />}
-            <span>Save Draft</span>
-          </button>
+        {/* Mobile Progress Bar */}
+        <div className="md:hidden space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-semibold text-[var(--navy)]">
+            <span>
+              Step {step + 1} of {WIZARD_STEPS.length}: {WIZARD_STEPS[step].short}
+            </span>
+            <span>{progressPct}%</span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+            <div
+              className="h-full rounded-full bg-[var(--primary-button)] transition-all"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
         </div>
-      </div>
 
-      {/* WORKSPACE GRID: LEFT STEP NAVIGATION (DESKTOP) + RIGHT FORM CONTAINER */}
-      <div className="mt-8 grid gap-8 lg:grid-cols-12">
-        {/* LEFT STEP NAV (4 Cols) */}
-        <aside className="lg:col-span-4">
-          <nav className="surface p-4 space-y-1 rounded-2xl border border-line">
-            {ONBOARDING_STEPS.map((stepItem, idx) => {
-              const isCurrent = idx === currentStep;
-              const isDone = idx < currentStep;
-              return (
+        {/* Desktop Compact Horizontal Stepper */}
+        <ol className="hidden md:grid md:grid-cols-7 gap-1.5" aria-label="Profile completion steps">
+          {WIZARD_STEPS.map((item, idx) => {
+            const isCurrent = idx === step;
+            const isDone = completedSteps.includes(idx) && idx !== step;
+            const canClick = idx <= step || completedSteps.includes(idx);
+            return (
+              <li key={item.id}>
                 <button
-                  key={stepItem.id}
                   type="button"
+                  disabled={!canClick}
                   onClick={() => {
-                    if (idx < currentStep || validateStep(currentStep)) {
-                      void persistDraft(false);
-                      setCurrentStep(idx);
+                    if (canClick) {
+                      setErrors({});
+                      setStep(idx);
                     }
                   }}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left transition-all ${
-                    isCurrent
-                      ? "bg-rose-50 border border-[var(--rose-border)] text-[var(--primary-button)] font-bold shadow-xs"
-                      : isDone
-                      ? "text-[var(--navy)] hover:bg-slate-50 font-semibold"
-                      : "text-muted hover:bg-slate-50 font-medium"
-                  }`}
+                  className={`flex w-full items-center gap-1.5 rounded-xl border px-2.5 py-2 text-left text-[11px] font-semibold transition ${isCurrent
+                    ? "border-[var(--primary-button)] bg-[var(--rose-soft)] text-[var(--primary-button)]"
+                    : isDone
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-line bg-white text-muted opacity-75"
+                    }`}
                 >
                   <span
-                    className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg text-xs font-bold ${
-                      isCurrent
-                        ? "bg-[var(--primary-button)] text-white"
-                        : isDone
-                        ? "bg-emerald-100 text-emerald-700"
-                        : "bg-slate-100 text-slate-500"
-                    }`}
+                    className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-bold ${isCurrent
+                      ? "bg-[var(--primary-button)] text-white"
+                      : isDone
+                        ? "bg-emerald-600 text-white"
+                        : "bg-slate-200 text-slate-700"
+                      }`}
                   >
-                    {isDone ? <CheckCircle2 className="h-4 w-4" /> : idx + 1}
+                    {isDone ? <Check className="h-3 w-3" /> : idx + 1}
                   </span>
-                  <span className="text-xs">{stepItem.title}</span>
-                  {isCurrent && <ChevronRight className="ml-auto h-4 w-4 text-[var(--primary-button)]" />}
+                  <span className="truncate">{item.short}</span>
                 </button>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+
+      {/* STEP 1 – Personal Information */}
+      {step === 0 ? (
+        <section className="space-y-4">
+          <h2 className="text-base font-bold text-[var(--navy)]">Step 1: Personal Information</h2>
+          <div className="flex flex-wrap items-center gap-4">
+            {avatarFileId ? (
+              <img
+                src={`/api/files/${avatarFileId}`}
+                alt="Doctor profile photo"
+                className="h-20 w-20 rounded-2xl border border-line object-cover"
+              />
+            ) : (
+              <div className="grid h-20 w-20 place-items-center rounded-2xl border border-dashed border-line bg-[#f8fafc] text-xs text-muted">
+                No photo
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="btn-secondary cursor-pointer inline-flex items-center gap-2 text-xs font-semibold">
+                <Upload className="h-3.5 w-3.5" />
+                <span>{avatarUploading ? "Uploading…" : avatarFileId ? "Replace Photo" : "Upload Photo"}</span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png"
+                  className="sr-only"
+                  disabled={avatarUploading}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleAvatarUpload(f);
+                  }}
+                />
+              </label>
+              {avatarFileId ? (
+                <button
+                  type="button"
+                  onClick={() => setAvatarFileId("")}
+                  className="rounded-xl border border-red-200 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50"
+                >
+                  Remove Photo
+                </button>
+              ) : null}
+            </div>
+          </div>
+          <p className="text-xs text-muted">Accepted formats: JPG, PNG. Maximum file size: 5 MB.</p>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Doctor Name <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <input
+                type="text"
+                value={doctorName}
+                onChange={(e) => setDoctorName(e.target.value)}
+                placeholder="Dr. Priya Sharma"
+                className="mt-1.5 w-full text-sm"
+              />
+              {errors.doctorName ? <p className="mt-1 text-xs text-red-600">{errors.doctorName}</p> : null}
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Registered Email (Read-only)
+              </label>
+              <input
+                type="email"
+                value={email}
+                readOnly
+                disabled
+                className="mt-1.5 w-full bg-[#f1f5f9] text-sm text-muted cursor-not-allowed"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Phone Number <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+91 98765 43210"
+                className="mt-1.5 w-full text-sm"
+              />
+              {errors.phone ? <p className="mt-1 text-xs text-red-600">{errors.phone}</p> : null}
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Gender
+              </label>
+              <select
+                value={gender}
+                onChange={(e) =>
+                  setGender(e.target.value as "FEMALE" | "MALE" | "OTHER" | "PREFER_NOT_TO_SAY")
+                }
+                className="mt-1.5 w-full text-sm"
+              >
+                <option value="FEMALE">Female</option>
+                <option value="MALE">Male</option>
+                <option value="OTHER">Other</option>
+                <option value="PREFER_NOT_TO_SAY">Prefer not to say</option>
+              </select>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {/* STEP 2 – Professional Information */}
+      {step === 1 ? (
+        <section className="space-y-4">
+          <h2 className="text-base font-bold text-[var(--navy)]">Step 2: Professional Information</h2>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Specialization <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <select
+                value={specialization}
+                onChange={(e) => setSpecialization(e.target.value)}
+                className="mt-1.5 w-full text-sm"
+              >
+                {SPECIALIZATION_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+              {errors.specialization ? <p className="mt-1 text-xs text-red-600">{errors.specialization}</p> : null}
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Medical Registration Number <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <input
+                type="text"
+                value={registrationNumber}
+                onChange={(e) => setRegistrationNumber(e.target.value)}
+                placeholder="NMC-2020-12345"
+                className="mt-1.5 w-full text-sm"
+              />
+              {errors.registrationNumber ? (
+                <p className="mt-1 text-xs text-red-600">{errors.registrationNumber}</p>
+              ) : null}
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Years of Experience <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={50}
+                value={experienceYears}
+                onChange={(e) => setExperienceYears(e.target.value)}
+                className="mt-1.5 w-full text-sm"
+              />
+              {errors.experienceYears ? (
+                <p className="mt-1 text-xs text-red-600">{errors.experienceYears}</p>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Qualifications <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <button
+                type="button"
+                onClick={() =>
+                  setQualifications((prev) => [
+                    ...prev,
+                    { id: `q-${Date.now()}`, degreeName: "MD", stream: "", university: "", completionYear: 2020 },
+                  ])
+                }
+                className="btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Another Degree</span>
+              </button>
+            </div>
+            {qualifications.map((q, idx) => (
+              <div key={q.id} className="grid gap-2 rounded-xl border border-line bg-[#f8fafc] p-3 sm:grid-cols-4">
+                <select
+                  value={q.degreeName}
+                  onChange={(e) =>
+                    setQualifications((prev) =>
+                      prev.map((item, i) => (i === idx ? { ...item, degreeName: e.target.value } : item)),
+                    )
+                  }
+                  className="text-sm"
+                >
+                  {QUALIFICATION_OPTIONS.map((deg) => (
+                    <option key={deg} value={deg}>
+                      {deg}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={q.stream}
+                  onChange={(e) =>
+                    setQualifications((prev) =>
+                      prev.map((item, i) => (i === idx ? { ...item, stream: e.target.value } : item)),
+                    )
+                  }
+                  placeholder="Stream / Specialty"
+                  className="text-sm"
+                />
+                <input
+                  type="text"
+                  value={q.university}
+                  onChange={(e) =>
+                    setQualifications((prev) =>
+                      prev.map((item, i) => (i === idx ? { ...item, university: e.target.value } : item)),
+                    )
+                  }
+                  placeholder="University / Institution"
+                  className="text-sm"
+                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={1950}
+                    max={new Date().getFullYear()}
+                    value={q.completionYear}
+                    onChange={(e) =>
+                      setQualifications((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, completionYear: Number(e.target.value || 2020) } : item,
+                        ),
+                      )
+                    }
+                    className="w-full text-sm"
+                  />
+                  {qualifications.length > 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => setQualifications((prev) => prev.filter((_, i) => i !== idx))}
+                      aria-label="Remove degree"
+                      className="rounded-lg p-2 text-red-600 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+            {errors.qualifications ? <p className="text-xs text-red-600">{errors.qualifications}</p> : null}
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Professional Bio <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <span className="text-xs text-muted">{bio.trim().length} / 2000 characters (min 50)</span>
+            </div>
+            <textarea
+              rows={4}
+              maxLength={2000}
+              value={bio}
+              onChange={(e) => setBio(e.target.value)}
+              placeholder="Describe your clinical experience, specialization, services, and approach to patient care (at least 50 characters)..."
+              className="w-full text-sm"
+            />
+            {errors.bio ? <p className="text-xs text-red-600">{errors.bio}</p> : null}
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+              Consultation Languages <span className="text-[var(--primary-button)]">*</span>
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {languages.map((lang) => (
+                <span
+                  key={lang}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[var(--rose-soft)] px-3 py-1 text-xs font-semibold text-[var(--primary-button)]"
+                >
+                  <span>{lang}</span>
+                  <button
+                    type="button"
+                    onClick={() => setLanguages((prev) => prev.filter((l) => l !== lang))}
+                    aria-label={`Remove ${lang}`}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="text"
+                value={languageSearch}
+                onChange={(e) => setLanguageSearch(e.target.value)}
+                placeholder="Search language to add..."
+                className="w-full sm:w-64 text-sm"
+              />
+              <select
+                value=""
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val && !languages.includes(val)) setLanguages((prev) => [...prev, val]);
+                }}
+                className="text-sm"
+              >
+                <option value="">Select language…</option>
+                {filteredLanguages.map((lang) => (
+                  <option key={lang} value={lang}>
+                    {lang}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {errors.languages ? <p className="text-xs text-red-600">{errors.languages}</p> : null}
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+              Services Offered <span className="text-[var(--primary-button)]">*</span>
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {DOCTOR_SERVICES_MASTER.map((svc) => {
+                const selected = services.includes(svc);
+                return (
+                  <button
+                    key={svc}
+                    type="button"
+                    onClick={() =>
+                      setServices((prev) =>
+                        prev.includes(svc) ? prev.filter((s) => s !== svc) : [...prev, svc],
+                      )
+                    }
+                    className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${selected
+                      ? "border-[var(--primary-button)] bg-[var(--primary-button)] text-white"
+                      : "border-line bg-white text-[var(--navy)] hover:border-[var(--rose-border)]"
+                      }`}
+                  >
+                    {svc}
+                  </button>
+                );
+              })}
+            </div>
+            {errors.services ? <p className="text-xs text-red-600">{errors.services}</p> : null}
+          </div>
+        </section>
+      ) : null}
+
+      {/* STEP 3 – Clinic & Location */}
+      {step === 2 ? (
+        <section className="space-y-4">
+          <h2 className="text-base font-bold text-[var(--navy)]">Step 3: Clinic & Location</h2>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Hospital / Clinic Name <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <input
+                type="text"
+                value={clinicName}
+                onChange={(e) => setClinicName(e.target.value)}
+                placeholder="City Women Health Clinic"
+                className="mt-1.5 w-full text-sm"
+              />
+              {errors.clinicName ? <p className="mt-1 text-xs text-red-600">{errors.clinicName}</p> : null}
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Clinic Address <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <input
+                type="text"
+                value={clinicAddress}
+                onChange={(e) => setClinicAddress(e.target.value)}
+                placeholder="Suite 401, Healthcare Towers, 14th Road"
+                className="mt-1.5 w-full text-sm"
+              />
+              {errors.clinicAddress ? <p className="mt-1 text-xs text-red-600">{errors.clinicAddress}</p> : null}
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Country <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <select value={country} onChange={(e) => setCountry(e.target.value)} className="mt-1.5 w-full text-sm">
+                {countries.map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                State / UT <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <select
+                value={stateName}
+                onChange={(e) => setStateName(e.target.value)}
+                className="mt-1.5 w-full text-sm"
+              >
+                {states.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                District / City <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <select
+                value={district}
+                onChange={(e) => setDistrict(e.target.value)}
+                className="mt-1.5 w-full text-sm"
+              >
+                {districts.map((dist) => (
+                  <option key={dist} value={dist}>
+                    {dist}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Pincode <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <input
+                type="text"
+                value={pinCode}
+                onChange={(e) => setPinCode(e.target.value)}
+                placeholder={currentCountryMeta?.pincodeHint || "400001"}
+                className="mt-1.5 w-full text-sm"
+              />
+              {errors.pinCode ? <p className="mt-1 text-xs text-red-600">{errors.pinCode}</p> : null}
+            </div>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+              Google Maps Clinic Location
+            </label>
+            <ClinicMapPicker
+              latitude={mapLoc.latitude}
+              longitude={mapLoc.longitude}
+              mapAddress={mapLoc.mapAddress}
+              googleMapsUrl={mapLoc.googleMapsUrl}
+              onSelect={setMapLoc}
+            />
+          </div>
+        </section>
+      ) : null}
+
+      {/* STEP 4 – Consultation & Fees */}
+      {step === 3 ? (
+        <section className="space-y-4">
+          <h2 className="text-base font-bold text-[var(--navy)]">Step 4: Consultation Modes & Fees</h2>
+          <div className="flex flex-wrap gap-3">
+            {[
+              { id: "VIDEO", label: "Online Video Consultation" },
+              { id: "CHAT", label: "Chat Consultation" },
+              { id: "IN_PERSON", label: "In-Person Clinic Visit" },
+            ].map((mode) => {
+              const active = selectedModes.includes(mode.id);
+              return (
+                <label
+                  key={mode.id}
+                  className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold ${active
+                    ? "border-[var(--primary-button)] bg-[var(--rose-soft)] text-[var(--primary-button)]"
+                    : "border-line bg-white text-[var(--navy)]"
+                    }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={active}
+                    onChange={() =>
+                      setSelectedModes((prev) =>
+                        prev.includes(mode.id) ? prev.filter((m) => m !== mode.id) : [...prev, mode.id],
+                      )
+                    }
+                  />
+                  <span>{mode.label}</span>
+                </label>
               );
             })}
-          </nav>
-        </aside>
+          </div>
+          {errors.modes ? <p className="text-xs text-red-600">{errors.modes}</p> : null}
 
-        {/* RIGHT MAIN FORM WORKSPACE (8 Cols) */}
-        <main className="surface p-6 sm:p-8 rounded-2xl border border-line lg:col-span-8 shadow-sm">
-          {/* SECTION 1: PERSONAL & CONTACT */}
-          {currentStep === 0 && (
-            <div className="space-y-6">
-              <div className="border-b border-line pb-4">
-                <h3 className="text-base font-bold text-[var(--navy)]">Personal Identification & Contact</h3>
-                <p className="mt-1 text-xs text-muted">Prefilled from your registered account. Update clinic correspondence address below.</p>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">First Name *</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    value={personal.firstName}
-                    onChange={(e) => setPersonal({ ...personal, firstName: e.target.value })}
-                  />
-                  {errors.firstName && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.firstName}</p>}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Last Name *</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    value={personal.lastName}
-                    onChange={(e) => setPersonal({ ...personal, lastName: e.target.value })}
-                  />
-                  {errors.lastName && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.lastName}</p>}
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Professional Display Name *</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    value={personal.displayName}
-                    placeholder="Dr. Priya Sharma, MD"
-                    onChange={(e) => setPersonal({ ...personal, displayName: e.target.value })}
-                  />
-                  {errors.displayName && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.displayName}</p>}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Email (Account)</label>
-                  <input className="mt-1.5 w-full text-sm bg-slate-50 text-slate-500" disabled value={personal.email} />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Mobile Number</label>
-                  <input className="mt-1.5 w-full text-sm bg-slate-50 text-slate-500" disabled value={personal.phone || "Verified"} />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">State *</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    value={personal.state}
-                    onChange={(e) => setPersonal({ ...personal, state: e.target.value })}
-                  />
-                  {errors.state && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.state}</p>}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">City *</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    value={personal.city}
-                    onChange={(e) => setPersonal({ ...personal, city: e.target.value })}
-                  />
-                  {errors.city && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.city}</p>}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">PIN Code *</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    maxLength={6}
-                    value={personal.pinCode}
-                    onChange={(e) => setPersonal({ ...personal, pinCode: e.target.value.replace(/\D/g, "") })}
-                  />
-                  {errors.pinCode && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.pinCode}</p>}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Gender Verification</label>
-                  <input className="mt-1.5 w-full text-sm bg-slate-50 text-slate-500" disabled value="Female (Women Healthcare Network)" />
-                </div>
-              </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                In-Person Consultation Fee (₹) <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="1"
+                value={feeInPerson}
+                onChange={(e) => setFeeInPerson(e.target.value)}
+                className="mt-1.5 w-full text-sm"
+              />
+              {errors.feeInPerson ? <p className="mt-1 text-xs text-red-600">{errors.feeInPerson}</p> : null}
             </div>
-          )}
-
-          {/* SECTION 2: MEDICAL REGISTRATION & LICENSURE */}
-          {currentStep === 1 && (
-            <div className="space-y-6">
-              <div className="border-b border-line pb-4">
-                <h3 className="text-base font-bold text-[var(--navy)]">Medical Council Licensure & Registration</h3>
-                <p className="mt-1 text-xs text-muted">Authoritative credentials required by regulatory standards.</p>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Registration Authority / Council *</label>
-                  <select
-                    className="mt-1.5 w-full text-sm"
-                    value={registration.authority}
-                    onChange={(e) => setRegistration({ ...registration, authority: e.target.value })}
-                  >
-                    {MEDICAL_COUNCILS.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Medical Registration Number *</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    placeholder="MCI-2018-987654"
-                    value={registration.registrationNumber}
-                    onChange={(e) => setRegistration({ ...registration, registrationNumber: e.target.value })}
-                  />
-                  {errors.registrationNumber && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.registrationNumber}</p>}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Registration Year</label>
-                  <input
-                    type="number"
-                    min={1960}
-                    max={new Date().getFullYear()}
-                    className="mt-1.5 w-full text-sm"
-                    value={registration.registrationYear}
-                    onChange={(e) => setRegistration({ ...registration, registrationYear: Number(e.target.value) })}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Council State</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    value={registration.councilState}
-                    onChange={(e) => setRegistration({ ...registration, councilState: e.target.value })}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Registration Type</label>
-                  <select
-                    className="mt-1.5 w-full text-sm"
-                    value={registration.registrationType}
-                    onChange={(e) => setRegistration({ ...registration, registrationType: e.target.value })}
-                  >
-                    <option value="PERMANENT">Permanent Medical Registration</option>
-                    <option value="RENEWED">Renewed State Council Registration</option>
-                    <option value="PROVISIONAL">Provisional Council Registration</option>
-                  </select>
-                </div>
-              </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Video Consultation Fee (₹) <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="1"
+                value={feeOnline}
+                onChange={(e) => setFeeOnline(e.target.value)}
+                className="mt-1.5 w-full text-sm"
+              />
+              {errors.feeOnline ? <p className="mt-1 text-xs text-red-600">{errors.feeOnline}</p> : null}
             </div>
-          )}
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Chat Consultation Fee (₹) <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="1"
+                value={feeChat}
+                onChange={(e) => setFeeChat(e.target.value)}
+                className="mt-1.5 w-full text-sm"
+              />
+              {errors.feeChat ? <p className="mt-1 text-xs text-red-600">{errors.feeChat}</p> : null}
+            </div>
+          </div>
 
-          {/* SECTION 3: EDUCATION & QUALIFICATIONS */}
-          {currentStep === 2 && (
-            <div className="space-y-6">
-              <div className="flex items-center justify-between border-b border-line pb-4">
-                <div>
-                  <h3 className="text-base font-bold text-[var(--navy)]">Education & Degrees</h3>
-                  <p className="mt-1 text-xs text-muted">Add your primary qualification and postgraduate degrees.</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setQualifications([
-                      ...qualifications,
-                      {
-                        id: `q-${Date.now()}`,
-                        degreeName: "MD",
-                        stream: "Obstetrics & Gynecology",
-                        university: "AIIMS New Delhi",
-                        college: "All India Institute of Medical Sciences",
-                        country: "India",
-                        completionYear: new Date().getFullYear() - 2,
-                      },
-                    ])
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-rose-50 px-3 py-1.5 text-xs font-bold text-[var(--primary-button)] hover:bg-rose-100 transition-colors"
-                >
-                  <Plus className="h-3.5 w-3.5" /> Add Degree
-                </button>
-              </div>
+          <label className="flex items-center gap-2 pt-2 text-xs font-semibold text-[var(--navy)] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={emergencyAvailable}
+              onChange={(e) => setEmergencyAvailable(e.target.checked)}
+            />
+            <span>Emergency / Instant Consultation Available</span>
+          </label>
+        </section>
+      ) : null}
 
-              {errors.qualifications && <p className="text-xs font-semibold text-rose-600">{errors.qualifications}</p>}
+      {/* STEP 5 – Availability */}
+      {step === 4 ? (
+        <section className="space-y-4">
+          <h2 className="text-base font-bold text-[var(--navy)]">Step 5: Availability & Schedule</h2>
+          <div className="grid gap-4 sm:grid-cols-4">
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)]">Appointment Duration (min)</label>
+              <input
+                type="number"
+                min={10}
+                max={120}
+                value={durationMinutes}
+                onChange={(e) => setDurationMinutes(e.target.value)}
+                className="mt-1 w-full text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)]">Buffer Time (min)</label>
+              <input
+                type="number"
+                min={0}
+                max={60}
+                value={bufferMinutes}
+                onChange={(e) => setBufferMinutes(e.target.value)}
+                className="mt-1 w-full text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)]">Break Start</label>
+              <input
+                type="time"
+                value={breakStart}
+                onChange={(e) => setBreakStart(e.target.value)}
+                className="mt-1 w-full text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)]">Break End</label>
+              <input
+                type="time"
+                value={breakEnd}
+                onChange={(e) => setBreakEnd(e.target.value)}
+                className="mt-1 w-full text-sm"
+              />
+            </div>
+          </div>
 
-              <div className="space-y-4">
-                {qualifications.map((q, idx) => (
-                  <div key={q.id} className="relative rounded-xl border border-line p-4 bg-slate-50/50 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                        Qualification #{idx + 1}
-                      </span>
-                      {qualifications.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => setQualifications(qualifications.filter((item) => item.id !== q.id))}
-                          className="text-muted hover:text-rose-600"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div>
-                        <label className="block text-[11px] font-bold text-muted uppercase">Degree Name *</label>
-                        <input
-                          className="mt-1 w-full text-sm bg-white"
-                          placeholder="MBBS, MD, MS, DNB"
-                          value={q.degreeName}
-                          onChange={(e) => {
-                            const updated = [...qualifications];
-                            updated[idx].degreeName = e.target.value;
-                            setQualifications(updated);
-                          }}
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-muted uppercase">Specialization Stream</label>
-                        <input
-                          className="mt-1 w-full text-sm bg-white"
-                          placeholder="Obstetrics & Gynecology"
-                          value={q.stream}
-                          onChange={(e) => {
-                            const updated = [...qualifications];
-                            updated[idx].stream = e.target.value;
-                            setQualifications(updated);
-                          }}
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-bold text-muted uppercase">University / Institution *</label>
-                        <input
-                          className="mt-1 w-full text-sm bg-white"
-                          value={q.university}
-                          onChange={(e) => {
-                            const updated = [...qualifications];
-                            updated[idx].university = e.target.value;
-                            setQualifications(updated);
-                          }}
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-muted uppercase">Completion Year</label>
-                        <input
-                          type="number"
-                          className="mt-1 w-full text-sm bg-white"
-                          value={q.completionYear}
-                          onChange={(e) => {
-                            const updated = [...qualifications];
-                            updated[idx].completionYear = Number(e.target.value);
-                            setQualifications(updated);
-                          }}
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-muted uppercase">Country</label>
-                        <input
-                          className="mt-1 w-full text-sm bg-white"
-                          value={q.country}
-                          onChange={(e) => {
-                            const updated = [...qualifications];
-                            updated[idx].country = e.target.value;
-                            setQualifications(updated);
-                          }}
-                        />
-                      </div>
-                    </div>
+          <div className="space-y-2">
+            {schedule.map((dayItem, dayIdx) => {
+              const label = WEEKDAYS.find((w) => w.key === dayItem.day)?.label || dayItem.day;
+              return (
+                <div key={dayItem.day} className="rounded-xl border border-line bg-[#f8fafc] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-sm font-semibold text-[var(--navy)]">
+                      <input
+                        type="checkbox"
+                        checked={dayItem.enabled}
+                        onChange={(e) =>
+                          setSchedule((prev) =>
+                            prev.map((d, i) => (i === dayIdx ? { ...d, enabled: e.target.checked } : d)),
+                          )
+                        }
+                      />
+                      <span>{label}</span>
+                    </label>
+                    {dayItem.enabled ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSchedule((prev) =>
+                            prev.map((d, i) =>
+                              i === dayIdx
+                                ? { ...d, slots: [...d.slots, { startTime: "15:00", endTime: "18:00" }] }
+                                : d,
+                            ),
+                          )
+                        }
+                        className="btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold"
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>Add Slot</span>
+                      </button>
+                    ) : null}
                   </div>
+                  {dayItem.enabled ? (
+                    <div className="mt-2 space-y-2">
+                      {dayItem.slots.map((slot, slotIdx) => (
+                        <div key={slotIdx} className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="time"
+                            value={slot.startTime}
+                            onChange={(e) =>
+                              setSchedule((prev) =>
+                                prev.map((d, i) =>
+                                  i === dayIdx
+                                    ? {
+                                      ...d,
+                                      slots: d.slots.map((s, si) =>
+                                        si === slotIdx ? { ...s, startTime: e.target.value } : s,
+                                      ),
+                                    }
+                                    : d,
+                                ),
+                              )
+                            }
+                            className="text-xs"
+                          />
+                          <span className="text-xs text-muted">to</span>
+                          <input
+                            type="time"
+                            value={slot.endTime}
+                            onChange={(e) =>
+                              setSchedule((prev) =>
+                                prev.map((d, i) =>
+                                  i === dayIdx
+                                    ? {
+                                      ...d,
+                                      slots: d.slots.map((s, si) =>
+                                        si === slotIdx ? { ...s, endTime: e.target.value } : s,
+                                      ),
+                                    }
+                                    : d,
+                                ),
+                              )
+                            }
+                            className="text-xs"
+                          />
+                          {dayItem.slots.length > 1 ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSchedule((prev) =>
+                                  prev.map((d, i) =>
+                                    i === dayIdx
+                                      ? { ...d, slots: d.slots.filter((_, si) => si !== slotIdx) }
+                                      : d,
+                                  ),
+                                )
+                              }
+                              aria-label="Remove slot"
+                              className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+            {errors.availability ? <p className="text-xs text-red-600">{errors.availability}</p> : null}
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+              Blocked Dates
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                value={newBlockedDate}
+                onChange={(e) => setNewBlockedDate(e.target.value)}
+                className="text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!newBlockedDate) return;
+                  if (!blockedDates.includes(newBlockedDate)) {
+                    setBlockedDates((prev) => [...prev, newBlockedDate].sort());
+                  }
+                  setNewBlockedDate("");
+                }}
+                className="btn-secondary text-xs font-semibold"
+              >
+                Add Blocked Date
+              </button>
+            </div>
+            {blockedDates.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {blockedDates.map((d) => (
+                  <span
+                    key={d}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1 text-xs font-medium"
+                  >
+                    <span>{d}</span>
+                    <button
+                      type="button"
+                      onClick={() => setBlockedDates((prev) => prev.filter((item) => item !== d))}
+                      aria-label={`Remove blocked date ${d}`}
+                    >
+                      <X className="h-3 w-3 text-muted hover:text-red-600" />
+                    </button>
+                  </span>
                 ))}
               </div>
+            ) : null}
+          </div>
+
+          <label className="flex items-center gap-2 pt-1 text-xs font-semibold text-[var(--navy)] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoConfirm}
+              onChange={(e) => setAutoConfirm(e.target.checked)}
+            />
+            <span>Auto-confirm appointments after payment</span>
+          </label>
+        </section>
+      ) : null}
+
+      {/* STEP 6 – Payout Information */}
+      {step === 5 ? (
+        <section className="space-y-4">
+          <div className="flex items-center gap-2">
+            <CreditCard className="h-4 w-4 text-[var(--primary-button)]" />
+            <h2 className="text-base font-bold text-[var(--navy)]">Step 6: Payout Information</h2>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                UPI ID <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <input
+                type="text"
+                value={upiId}
+                onChange={(e) => setUpiId(e.target.value)}
+                placeholder="doctor@upi"
+                className="mt-1.5 w-full text-sm"
+              />
+              {errors.upiId ? <p className="mt-1 text-xs text-red-600">{errors.upiId}</p> : null}
             </div>
-          )}
-
-          {/* SECTION 4: SPECIALIZATION & SCOPE */}
-          {currentStep === 3 && (
-            <div className="space-y-6">
-              <div className="border-b border-line pb-4">
-                <h3 className="text-base font-bold text-[var(--navy)]">Clinical Specialization & Biography</h3>
-                <p className="mt-1 text-xs text-muted">Defines how your clinical profile is presented to members seeking care.</p>
-              </div>
-
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Primary Clinical Specialization *</label>
-                  <select
-                    className="mt-1.5 w-full text-sm"
-                    value={specialization.primary}
-                    onChange={(e) => setSpecialization({ ...specialization, primary: e.target.value })}
-                  >
-                    {SPECIALIZATION_OPTIONS.map((opt) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Professional Biography *</label>
-                  <textarea
-                    rows={4}
-                    className="mt-1.5 w-full text-sm"
-                    placeholder="Provide a detailed clinical overview of your healthcare background (at least 20 characters)..."
-                    value={specialization.bio}
-                    onChange={(e) => setSpecialization({ ...specialization, bio: e.target.value })}
-                  />
-                  <div className="mt-1 flex justify-between text-[11px] text-muted">
-                    <span>{specialization.bio.length} characters</span>
-                    <span>Min 20 characters required</span>
-                  </div>
-                  {errors.bio && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.bio}</p>}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Services & Clinical Focus</label>
-                  <textarea
-                    rows={2}
-                    className="mt-1.5 w-full text-sm"
-                    value={specialization.servicesOffered}
-                    onChange={(e) => setSpecialization({ ...specialization, servicesOffered: e.target.value })}
-                  />
-                </div>
-              </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Account Type
+              </label>
+              <select
+                value={accountType}
+                onChange={(e) => setAccountType(e.target.value as "SAVINGS" | "CURRENT")}
+                className="mt-1.5 w-full text-sm"
+              >
+                <option value="SAVINGS">Savings</option>
+                <option value="CURRENT">Current</option>
+              </select>
             </div>
-          )}
-
-          {/* SECTION 5: CLINICAL EXPERIENCE */}
-          {currentStep === 4 && (
-            <div className="space-y-6">
-              <div className="border-b border-line pb-4">
-                <h3 className="text-base font-bold text-[var(--navy)]">Professional Clinical Experience</h3>
-                <p className="mt-1 text-xs text-muted">Document cumulative practice duration and hospital associations.</p>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Total Experience (Years) *</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={60}
-                    className="mt-1.5 w-full text-sm"
-                    value={experience.totalYears}
-                    onChange={(e) => setExperience({ ...experience, totalYears: Number(e.target.value) })}
-                  />
-                  {errors.totalYears && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.totalYears}</p>}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Current Designation *</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    placeholder="Senior Consultant / Specialist"
-                    value={experience.currentDesignation}
-                    onChange={(e) => setExperience({ ...experience, currentDesignation: e.target.value })}
-                  />
-                  {errors.currentDesignation && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.currentDesignation}</p>}
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Current Hospital / Clinic Organization *</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    value={experience.currentHospital}
-                    onChange={(e) => setExperience({ ...experience, currentHospital: e.target.value })}
-                  />
-                  {errors.currentHospital && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.currentHospital}</p>}
-                </div>
-              </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Account Holder Name <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <input
+                type="text"
+                value={accountHolderName}
+                onChange={(e) => setAccountHolderName(e.target.value)}
+                placeholder="Dr. Priya Sharma"
+                className="mt-1.5 w-full text-sm"
+              />
+              {errors.accountHolderName ? (
+                <p className="mt-1 text-xs text-red-600">{errors.accountHolderName}</p>
+              ) : null}
             </div>
-          )}
-
-          {/* SECTION 6: CLINIC & HOSPITAL DETAILS */}
-          {currentStep === 5 && (
-            <div className="space-y-6">
-              <div className="border-b border-line pb-4">
-                <h3 className="text-base font-bold text-[var(--navy)]">Practice Location & Clinic Details</h3>
-                <p className="mt-1 text-xs text-muted">Configures the physical clinic address where patients receive in-person care.</p>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Clinic / Hospital Name *</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    value={clinic.name}
-                    onChange={(e) => setClinic({ ...clinic, name: e.target.value })}
-                  />
-                  {errors.clinicName && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.clinicName}</p>}
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Full Clinic Address *</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    placeholder="Suite 401, Healthcare Towers, 14th Road"
-                    value={clinic.address}
-                    onChange={(e) => setClinic({ ...clinic, address: e.target.value })}
-                  />
-                  {errors.clinicAddress && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.clinicAddress}</p>}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">City *</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    value={clinic.city}
-                    onChange={(e) => setClinic({ ...clinic, city: e.target.value })}
-                  />
-                  {errors.clinicCity && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.clinicCity}</p>}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Locality / Landmark</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    value={clinic.locality}
-                    onChange={(e) => setClinic({ ...clinic, locality: e.target.value })}
-                  />
-                </div>
-              </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Bank Name
+              </label>
+              <input
+                type="text"
+                value={bankName}
+                onChange={(e) => setBankName(e.target.value)}
+                placeholder="State Bank of India"
+                className="mt-1.5 w-full text-sm"
+              />
+              {errors.bankName ? <p className="mt-1 text-xs text-red-600">{errors.bankName}</p> : null}
             </div>
-          )}
-
-          {/* SECTION 7: CONSULTATION MODES & FEES */}
-          {currentStep === 6 && (
-            <div className="space-y-6">
-              <div className="border-b border-line pb-4">
-                <h3 className="text-base font-bold text-[var(--navy)]">Consultation Modes & Clinical Tariffs</h3>
-                <p className="mt-1 text-xs text-muted">Configure fees in Indian Rupees (₹). No hidden currency conversion.</p>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Supported Consultation Modes *</label>
-                  <select
-                    className="mt-1.5 w-full text-sm"
-                    value={consultation.modes}
-                    onChange={(e) => setConsultation({ ...consultation, modes: e.target.value as "ONLINE" | "IN_PERSON" | "BOTH" })}
-                  >
-                    <option value="BOTH">Both Online & In-Person Clinic Visits</option>
-                    <option value="ONLINE">Online Video Consultation Only</option>
-                    <option value="IN_PERSON">In-Person Clinic Visit Only</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">In-Person Consultation Fee (₹) *</label>
-                  <div className="relative mt-1.5 flex items-center">
-                    <span className="pointer-events-none absolute left-3 text-sm font-bold text-muted">₹</span>
-                    <input
-                      type="number"
-                      className="pl-9 w-full text-sm"
-                      placeholder="1000"
-                      value={consultation.feeInPerson}
-                      onChange={(e) => setConsultation({ ...consultation, feeInPerson: e.target.value })}
-                    />
-                  </div>
-                  {errors.feeInPerson && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.feeInPerson}</p>}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Online Video Consultation Fee (₹) *</label>
-                  <div className="relative mt-1.5 flex items-center">
-                    <span className="pointer-events-none absolute left-3 text-sm font-bold text-muted">₹</span>
-                    <input
-                      type="number"
-                      className="pl-9 w-full text-sm"
-                      placeholder="600"
-                      value={consultation.feeOnline}
-                      onChange={(e) => setConsultation({ ...consultation, feeOnline: e.target.value })}
-                    />
-                  </div>
-                  {errors.feeOnline && <p className="mt-1 text-xs font-semibold text-rose-600">{errors.feeOnline}</p>}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Slot Duration (Minutes)</label>
-                  <select
-                    className="mt-1.5 w-full text-sm"
-                    value={consultation.durationMinutes}
-                    onChange={(e) => setConsultation({ ...consultation, durationMinutes: Number(e.target.value) })}
-                  >
-                    <option value={15}>15 Minutes</option>
-                    <option value={30}>30 Minutes (Recommended)</option>
-                    <option value={45}>45 Minutes</option>
-                    <option value={60}>60 Minutes</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Buffer Between Slots</label>
-                  <select
-                    className="mt-1.5 w-full text-sm"
-                    value={consultation.bufferMinutes}
-                    onChange={(e) => setConsultation({ ...consultation, bufferMinutes: Number(e.target.value) })}
-                  >
-                    <option value={0}>0 Minutes</option>
-                    <option value={5}>5 Minutes</option>
-                    <option value={10}>10 Minutes (Standard)</option>
-                    <option value={15}>15 Minutes</option>
-                  </select>
-                </div>
-              </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Account Number {accountNumberMasked ? `(Saved: ${accountNumberMasked})` : "*"}
+              </label>
+              <input
+                type="password"
+                value={accountNumber}
+                onChange={(e) => setAccountNumber(e.target.value)}
+                placeholder={accountNumberMasked ? "Enter new number to replace" : "Enter account number"}
+                className="mt-1.5 w-full text-sm"
+              />
+              {errors.accountNumber ? <p className="mt-1 text-xs text-red-600">{errors.accountNumber}</p> : null}
             </div>
-          )}
-
-          {/* SECTION 8: CREDENTIAL DOCUMENTS */}
-          {currentStep === 7 && (
-            <div className="space-y-6">
-              <div className="border-b border-line pb-4">
-                <h3 className="text-base font-bold text-[var(--navy)]">Verification Document Uploads</h3>
-                <p className="mt-1 text-xs text-muted">Documents are stored privately and inspected solely by authorized medical reviewers.</p>
-              </div>
-
-              {errors.documents && <p className="text-xs font-semibold text-rose-600">{errors.documents}</p>}
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                {/* Registration Certificate */}
-                <div className="rounded-xl border border-line p-4 space-y-3 bg-slate-50/50">
-                  <div className="flex items-center gap-2 font-bold text-xs text-[var(--navy)] uppercase">
-                    <Award className="h-4 w-4 text-[var(--primary-button)]" />
-                    <span>Medical Registration Certificate *</span>
-                  </div>
-                  <p className="text-[11px] text-muted">State council or NMC registration certificate (PDF, PNG, JPG).</p>
-                  <input
-                    type="file"
-                    accept=".pdf,.png,.jpg,.jpeg,.webp"
-                    className="text-xs"
-                    onChange={(e) => {
-                      if (e.target.files?.[0]) {
-                        setDocuments({ ...documents, registrationCertFile: e.target.files[0] });
-                      }
-                    }}
-                  />
-                  {documents.registrationCertFile && (
-                    <p className="text-xs font-bold text-emerald-600 flex items-center gap-1">
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Selected: {documents.registrationCertFile.name}
-                    </p>
-                  )}
-                </div>
-
-                {/* Degree Certificate */}
-                <div className="rounded-xl border border-line p-4 space-y-3 bg-slate-50/50">
-                  <div className="flex items-center gap-2 font-bold text-xs text-[var(--navy)] uppercase">
-                    <GraduationCap className="h-4 w-4 text-[var(--primary-button)]" />
-                    <span>Degree / Qualification Proof</span>
-                  </div>
-                  <p className="text-[11px] text-muted">MBBS, MD or applicable qualification parchment.</p>
-                  <input
-                    type="file"
-                    accept=".pdf,.png,.jpg,.jpeg,.webp"
-                    className="text-xs"
-                    onChange={(e) => {
-                      if (e.target.files?.[0]) {
-                        setDocuments({ ...documents, degreeCertFile: e.target.files[0] });
-                      }
-                    }}
-                  />
-                  {documents.degreeCertFile && (
-                    <p className="text-xs font-bold text-emerald-600 flex items-center gap-1">
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Selected: {documents.degreeCertFile.name}
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {/* Already Uploaded Files List */}
-              {documents.uploadedFiles.length > 0 && (
-                <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
-                  <h4 className="text-xs font-bold text-emerald-900 uppercase tracking-wider flex items-center gap-1.5">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                    Verified Stored Documents ({documents.uploadedFiles.length})
-                  </h4>
-                  <ul className="mt-2 space-y-1.5">
-                    {documents.uploadedFiles.map((doc) => (
-                      <li key={doc.id} className="text-xs text-emerald-800 flex items-center justify-between">
-                        <span>{doc.kind}: {doc.name}</span>
-                        <span className="text-[11px] font-semibold text-emerald-700">Encrypted</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Confirm Account Number
+              </label>
+              <input
+                type="password"
+                value={confirmAccountNumber}
+                onChange={(e) => setConfirmAccountNumber(e.target.value)}
+                placeholder="Re-enter account number"
+                className="mt-1.5 w-full text-sm"
+              />
+              {errors.confirmAccountNumber ? (
+                <p className="mt-1 text-xs text-red-600">{errors.confirmAccountNumber}</p>
+              ) : null}
             </div>
-          )}
-
-          {/* SECTION 9: SETTLEMENT & BANKING */}
-          {currentStep === 8 && (
-            <div className="space-y-6">
-              <div className="border-b border-line pb-4">
-                <h3 className="text-base font-bold text-[var(--navy)]">Settlement & Payout Configuration</h3>
-                <p className="mt-1 text-xs text-muted">Optional during staging. Direct bank transfers for completed consultations.</p>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Account Holder Name</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    placeholder="Dr. Priya Sharma"
-                    value={payout.accountHolderName}
-                    onChange={(e) => setPayout({ ...payout, accountHolderName: e.target.value })}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Bank Name</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    value={payout.bankName}
-                    onChange={(e) => setPayout({ ...payout, bankName: e.target.value })}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">Account Number</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    placeholder="••••••••4589"
-                    value={payout.accountNumber}
-                    onChange={(e) => setPayout({ ...payout, accountNumber: e.target.value })}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">IFSC Code</label>
-                  <input
-                    className="mt-1.5 w-full text-sm"
-                    value={payout.ifscCode}
-                    onChange={(e) => setPayout({ ...payout, ifscCode: e.target.value.toUpperCase() })}
-                  />
-                </div>
-              </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                IFSC Code
+              </label>
+              <input
+                type="text"
+                value={ifscCode}
+                onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
+                placeholder="SBIN0001234"
+                className="mt-1.5 w-full text-sm uppercase"
+              />
+              {errors.ifscCode ? <p className="mt-1 text-xs text-red-600">{errors.ifscCode}</p> : null}
             </div>
-          )}
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
+                Branch Name
+              </label>
+              <input
+                type="text"
+                value={branchName}
+                onChange={(e) => setBranchName(e.target.value)}
+                placeholder="Main Branch"
+                className="mt-1.5 w-full text-sm"
+              />
+            </div>
+          </div>
+        </section>
+      ) : null}
 
-          {/* SECTION 10: DECLARATIONS & SUBMIT */}
-          {currentStep === 9 && (
-            <form onSubmit={handleSubmit} className="space-y-6">
-              <div className="border-b border-line pb-4">
-                <h3 className="text-base font-bold text-[var(--navy)]">Professional Declarations & Final Submission</h3>
-                <p className="mt-1 text-xs text-muted">Please review and acknowledge legal declarations before administrative review.</p>
-              </div>
+      {/* STEP 7 – Verification Documents & Final Review */}
+      {step === 6 ? (
+        <section className="space-y-6">
+          <div>
+            <div className="flex items-center gap-2">
+              <FileCheck2 className="h-4 w-4 text-[var(--primary-button)]" />
+              <h2 className="text-base font-bold text-[var(--navy)]">
+                Step 7: Verification Documents & Final Review
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-muted">Upload JPG, PNG, or PDF files (max 5 MB each).</p>
+          </div>
 
-              {/* Application Summary Box */}
-              <div className="rounded-xl border border-line bg-slate-50 p-4 text-xs space-y-2">
-                <div className="font-bold text-[var(--navy)] text-sm">Application Summary:</div>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <div><strong>Practitioner:</strong> {personal.displayName || personal.firstName + " " + personal.lastName}</div>
-                  <div><strong>Specialization:</strong> {specialization.primary}</div>
-                  <div><strong>Registration:</strong> {registration.registrationNumber} ({registration.authority})</div>
-                  <div><strong>Experience:</strong> {experience.totalYears} Years</div>
-                  <div><strong>Practice Clinic:</strong> {clinic.name}, {clinic.city}</div>
-                  <div><strong>Tariffs:</strong> ₹{consultation.feeInPerson} (Clinic) / ₹{consultation.feeOnline} (Online)</div>
-                </div>
-              </div>
-
-              {/* Declarations Checkboxes */}
-              <div className="space-y-3 pt-2">
-                <label className="flex items-start gap-3 text-xs text-[var(--navy)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 rounded text-[var(--primary-button)] focus:ring-[var(--primary-button)]"
-                    checked={declarations.accurateInfo}
-                    onChange={(e) => setDeclarations({ ...declarations, accurateInfo: e.target.checked })}
-                  />
-                  <span>I confirm that all professional registration, qualification, and clinical practice information provided is true, accurate, and up-to-date.</span>
-                </label>
-                {errors.accurateInfo && <p className="text-xs font-semibold text-rose-600 pl-6">{errors.accurateInfo}</p>}
-
-                <label className="flex items-start gap-3 text-xs text-[var(--navy)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 rounded text-[var(--primary-button)] focus:ring-[var(--primary-button)]"
-                    checked={declarations.ownershipOfCredentials}
-                    onChange={(e) => setDeclarations({ ...declarations, ownershipOfCredentials: e.target.checked })}
-                  />
-                  <span>I confirm that all uploaded medical registration documents and degrees belong to me and are in good standing with the relevant regulatory council.</span>
-                </label>
-
-                <label className="flex items-start gap-3 text-xs text-[var(--navy)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 rounded text-[var(--primary-button)] focus:ring-[var(--primary-button)]"
-                    checked={declarations.agreeToPartnerTerms}
-                    onChange={(e) => setDeclarations({ ...declarations, agreeToPartnerTerms: e.target.checked })}
-                  />
-                  <span>I agree to the Fight D Fear Clinical Healthcare Partner Terms, Patient Confidentiality Charter, and Telehealth Ethics Guidelines.</span>
-                </label>
-                {errors.agreeToPartnerTerms && <p className="text-xs font-semibold text-rose-600 pl-6">{errors.agreeToPartnerTerms}</p>}
-
-                <label className="flex items-start gap-3 text-xs text-[var(--navy)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 rounded text-[var(--primary-button)] focus:ring-[var(--primary-button)]"
-                    checked={declarations.understandVerificationPolicy}
-                    onChange={(e) => setDeclarations({ ...declarations, understandVerificationPolicy: e.target.checked })}
-                  />
-                  <span>I understand that submission does not guarantee public listing. My application must be reviewed and approved by an authorized platform administrator.</span>
-                </label>
-                {errors.understandVerificationPolicy && <p className="text-xs font-semibold text-rose-600 pl-6">{errors.understandVerificationPolicy}</p>}
-              </div>
-
-              {/* Submit Button */}
-              <div className="pt-4 border-t border-line flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() => setCurrentStep((prev) => prev - 1)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-line px-4 py-2.5 text-xs font-bold text-[var(--navy)] hover:bg-slate-50 transition-colors"
-                >
-                  <ChevronLeft className="h-4 w-4" /> Previous
-                </button>
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="inline-flex items-center gap-2 rounded-xl bg-[var(--primary-button)] px-6 py-2.5 text-xs font-bold text-white shadow-md hover:bg-[var(--primary-button-hover)] transition-all"
-                >
-                  {submitting ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" /> Submitting Application...
-                    </>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {DOC_SLOTS.map((slot) => {
+              const doc = uploadedDocs.find((d) => d.kind === slot.kind);
+              return (
+                <div key={slot.kind} className="rounded-xl border border-line bg-[#f8fafc] p-3.5 space-y-2">
+                  <p className="text-xs font-bold text-[var(--navy)]">
+                    {slot.label} <span className="text-[var(--primary-button)]">*</span>
+                  </p>
+                  {doc ? (
+                    <div className="space-y-2">
+                      <p className="truncate text-xs text-emerald-700 font-medium">{doc.name}</p>
+                      <div className="flex flex-wrap gap-2">
+                        <a
+                          href={`/api/files/${doc.id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--primary-button)] hover:underline"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>Preview</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteDocument(doc.id)}
+                          className="text-xs font-semibold text-red-600 hover:underline"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
                   ) : (
-                    <>
-                      <Send className="h-4 w-4" /> Submit for Verification
-                    </>
+                    <p className="text-xs text-muted">No file uploaded yet.</p>
                   )}
-                </button>
+                  <label className="btn-secondary inline-flex w-full cursor-pointer items-center justify-center gap-1.5 text-xs font-semibold">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>
+                      {uploadingKind === slot.kind ? "Uploading…" : doc ? "Replace File" : "Upload File"}
+                    </span>
+                    <input
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png"
+                      className="sr-only"
+                      disabled={uploadingKind === slot.kind}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handleDocumentUpload(slot.kind, f);
+                      }}
+                    />
+                  </label>
+                  {errors[`doc_${slot.kind}`] ? (
+                    <p className="text-xs text-red-600">{errors[`doc_${slot.kind}`]}</p>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-line bg-[#f8fafc] p-4 text-xs text-[var(--navy)]">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={declarations.accurateInfo}
+                onChange={(e) => setDeclarations((d) => ({ ...d, accurateInfo: e.target.checked }))}
+              />
+              <span>I confirm that all information and documents submitted are accurate.</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={declarations.agreeToPartnerTerms}
+                onChange={(e) => setDeclarations((d) => ({ ...d, agreeToPartnerTerms: e.target.checked }))}
+              />
+              <span>I agree to the Fight D Fear partner terms and clinical guidelines.</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={declarations.understandVerificationPolicy}
+                onChange={(e) =>
+                  setDeclarations((d) => ({ ...d, understandVerificationPolicy: e.target.checked }))
+                }
+              />
+              <span>I understand my profile requires administrator approval before public listing.</span>
+            </label>
+            {errors.declarations ? <p className="text-red-600">{errors.declarations}</p> : null}
+          </div>
+
+          {/* Readable Profile Summary with Edit buttons */}
+          <div className="space-y-3">
+            <h3 className="text-sm font-bold text-[var(--navy)]">Profile Summary</h3>
+            {Object.keys(allValidationErrors).length > 0 ? (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+                <p className="font-bold">Missing or invalid information:</p>
+                <ul className="mt-1 list-disc pl-4">
+                  {Object.values(allValidationErrors).map((msg, i) => (
+                    <li key={i}>{msg}</li>
+                  ))}
+                </ul>
               </div>
-            </form>
+            ) : null}
+
+            <div className="grid gap-3 sm:grid-cols-2 text-xs">
+              <div className="rounded-xl border border-line p-3 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-[var(--navy)]">Personal Information</span>
+                  <button type="button" onClick={() => setStep(0)} className="inline-flex items-center gap-1 text-[var(--primary-button)] font-semibold hover:underline">
+                    <Edit3 className="h-3 w-3" /> Edit
+                  </button>
+                </div>
+                <p>{doctorName} · {email}</p>
+                <p>{phone} · {gender}</p>
+              </div>
+
+              <div className="rounded-xl border border-line p-3 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-[var(--navy)]">Professional Details</span>
+                  <button type="button" onClick={() => setStep(1)} className="inline-flex items-center gap-1 text-[var(--primary-button)] font-semibold hover:underline">
+                    <Edit3 className="h-3 w-3" /> Edit
+                  </button>
+                </div>
+                <p>{specialization} · Reg: {registrationNumber} · {experienceYears} yrs</p>
+                <p>Degrees: {qualifications.map((q) => q.degreeName).join(", ")}</p>
+                <p>Languages: {languages.join(", ")}</p>
+              </div>
+
+              <div className="rounded-xl border border-line p-3 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-[var(--navy)]">Clinic & Location</span>
+                  <button type="button" onClick={() => setStep(2)} className="inline-flex items-center gap-1 text-[var(--primary-button)] font-semibold hover:underline">
+                    <Edit3 className="h-3 w-3" /> Edit
+                  </button>
+                </div>
+                <p>{clinicName}</p>
+                <p>{clinicAddress}, {district}, {stateName}, {country} ({pinCode})</p>
+              </div>
+
+              <div className="rounded-xl border border-line p-3 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-[var(--navy)]">Consultation & Fees</span>
+                  <button type="button" onClick={() => setStep(3)} className="inline-flex items-center gap-1 text-[var(--primary-button)] font-semibold hover:underline">
+                    <Edit3 className="h-3 w-3" /> Edit
+                  </button>
+                </div>
+                <p>Modes: {selectedModes.join(", ")}</p>
+                <p>In-Person ₹{feeInPerson} · Video ₹{feeOnline} · Chat ₹{feeChat}</p>
+              </div>
+
+              <div className="rounded-xl border border-line p-3 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-[var(--navy)]">Availability</span>
+                  <button type="button" onClick={() => setStep(4)} className="inline-flex items-center gap-1 text-[var(--primary-button)] font-semibold hover:underline">
+                    <Edit3 className="h-3 w-3" /> Edit
+                  </button>
+                </div>
+                <p>Duration: {durationMinutes}m · Buffer: {bufferMinutes}m · Auto-confirm: {autoConfirm ? "Yes" : "No"}</p>
+                <p>Blocked Dates: {blockedDates.length > 0 ? blockedDates.join(", ") : "None"}</p>
+              </div>
+
+              <div className="rounded-xl border border-line p-3 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-[var(--navy)]">Payout (Masked)</span>
+                  <button type="button" onClick={() => setStep(5)} className="inline-flex items-center gap-1 text-[var(--primary-button)] font-semibold hover:underline">
+                    <Edit3 className="h-3 w-3" /> Edit
+                  </button>
+                </div>
+                <p>UPI: {upiId || "—"} · Holder: {accountHolderName || "—"}</p>
+                <p>Account: {accountNumberMasked || (accountNumber ? "Provided" : "—")} · IFSC: {ifscCode || "—"}</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Consistent Wizard Footer */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {step > 0 ? (
+            <button
+              type="button"
+              onClick={handlePrevious}
+              className="btn-secondary inline-flex items-center gap-1.5 text-xs font-bold"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              <span>Previous</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            disabled={savingDraft}
+            onClick={() => void handleSaveDraft()}
+            className="btn-secondary inline-flex items-center gap-1.5 text-xs font-bold"
+          >
+            <Save className="h-4 w-4" />
+            <span>{savingDraft ? "Saving Draft…" : "Save Draft"}</span>
+          </button>
+        </div>
+
+        <div>
+          {step < WIZARD_STEPS.length - 1 ? (
+            <button
+              type="button"
+              onClick={handleNext}
+              className="bg-brand inline-flex items-center gap-1.5 text-xs font-bold"
+            >
+              <span>Next</span>
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void handleSubmitForVerification()}
+              className="bg-brand inline-flex items-center gap-1.5 text-xs font-bold"
+            >
+              <Send className="h-4 w-4" />
+              <span>{submitting ? "Submitting…" : "Save & Submit for Verification"}</span>
+            </button>
           )}
+        </div>
+      </div>
 
-          {/* PREVIOUS / NEXT BOTTOM CONTROLS FOR STEPS 0 - 8 */}
-          {currentStep < 9 && (
-            <div className="mt-8 flex items-center justify-between border-t border-line pt-6">
+      {/* Submission Success Popup */}
+      {submittedModalOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="profile-submitted-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f172a]/55 p-4 backdrop-blur-xs"
+        >
+          <div className="surface w-full max-w-md rounded-2xl border border-[var(--rose-border)] bg-white p-6 shadow-2xl">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+              <CheckCircle2 className="h-7 w-7" />
+            </div>
+            <h2 id="profile-submitted-title" className="mt-4 text-center text-xl font-bold text-[var(--navy)]">
+              Profile Submitted Successfully!
+            </h2>
+            <p className="mt-2 text-center text-sm leading-6 text-[var(--text-gray)]">
+              Your professional profile has been submitted successfully for verification and is awaiting administrator approval. You will receive an update once the verification process is completed.
+            </p>
+            <div className="mt-6">
               <button
                 type="button"
-                disabled={currentStep === 0}
-                onClick={() => setCurrentStep((prev) => Math.max(prev - 1, 0))}
-                className={`inline-flex items-center gap-1.5 rounded-xl border border-line px-4 py-2.5 text-xs font-bold transition-colors ${
-                  currentStep === 0 ? "opacity-40 cursor-not-allowed text-muted" : "text-[var(--navy)] hover:bg-slate-50"
-                }`}
+                onClick={() => {
+                  setSubmittedModalOpen(false);
+                  router.push("/doctors/verification-status");
+                  router.refresh();
+                }}
+                className="bg-brand w-full justify-center min-h-[44px] text-sm font-bold"
               >
-                <ChevronLeft className="h-4 w-4" /> Previous Step
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleNext()}
-                className="inline-flex items-center gap-2 rounded-xl bg-[var(--primary-button)] px-6 py-2.5 text-xs font-bold text-white shadow-md hover:bg-[var(--primary-button-hover)] transition-all"
-              >
-                <span>Save & Continue</span>
-                <ChevronRight className="h-4 w-4" />
+                View Verification Status
               </button>
             </div>
-          )}
-        </main>
-      </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -2,12 +2,46 @@ import { redirect } from "next/navigation";
 import type { UserRole } from "@prisma/client";
 import { getCurrentUser } from "@/server/auth/session";
 import { isAdmin } from "@/lib/rbac";
+import { prisma } from "@/server/database/prisma";
+import { isDoctorProfileComplete } from "@/lib/doctor-profile";
+import { isLawyerProfileComplete } from "@/lib/lawyer-profile";
 
 export async function requirePageUser(roles?: UserRole[]) {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   if (roles && !roles.includes(user.role) && !(isAdmin(user.role) && roles.some((role) => isAdmin(role)))) {
     redirect("/");
+  }
+  return user;
+}
+
+export async function requireCompletedDoctorProfile() {
+  const user = await requirePageUser(["DOCTOR"]);
+  const [profile, verification] = await Promise.all([
+    prisma.doctorProfile.findUnique({ where: { userId: user.id } }),
+    prisma.verificationRequest.findUnique({ where: { userId_module: { userId: user.id, module: "DOCTORS" } } }),
+  ]);
+  if (!isDoctorProfileComplete(profile)) {
+    redirect("/doctors/profile-completion");
+  }
+  if (verification?.status !== "APPROVED") {
+    redirect("/doctors/verification-status");
+  }
+  return user;
+}
+
+export async function requireCompletedLawyerProfile() {
+  const user = await requirePageUser(["LAWYER"]);
+  const [profile, verification] = await Promise.all([
+    prisma.lawyerProfile.findUnique({ where: { userId: user.id } }),
+    prisma.verificationRequest.findUnique({ where: { userId_module: { userId: user.id, module: "LAWYERS" } } }),
+  ]);
+  const check = isLawyerProfileComplete(profile as Parameters<typeof isLawyerProfileComplete>[0]);
+  if (!check.complete) {
+    redirect("/lawyer/profile-completion");
+  }
+  if (verification?.status !== "APPROVED") {
+    redirect("/lawyer/verification-status");
   }
   return user;
 }

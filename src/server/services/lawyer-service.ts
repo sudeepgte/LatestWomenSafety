@@ -1,9 +1,15 @@
 import type { Prisma } from "@prisma/client";
 import { AppError } from "@/lib/errors";
+import { isLawyerProfileComplete } from "@/lib/lawyer-profile";
+import { WEEKDAYS } from "@/lib/locations";
+import { encryptSensitive, maskAccountNumber } from "@/lib/secrets";
 import { pageMeta, pageParams } from "@/lib/pagination";
+import { localDateParts } from "@/lib/time";
 import { prisma } from "@/server/database/prisma";
+import { changeBookingStatus } from "@/server/services/booking-service";
 import { bookFixedSlot, feeFromMode, openSlots, parseFee, replaceAvailability } from "@/server/services/schedule-service";
 import { ensureDraft } from "@/server/services/verification-service";
+import { notifyAdmins } from "@/server/services/notification-service";
 import type { lawyerProfileSchema } from "@/validations/profiles";
 import type { z } from "zod";
 
@@ -51,6 +57,33 @@ function sanitizeProfessionalDataForPublic(data: unknown): unknown {
   return copy;
 }
 
+function slotDateKey(date: Date) {
+  const parts = localDateParts(date);
+  return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+}
+
+function extractLawyerSlotConfig(professionalData: unknown) {
+  const pd = (professionalData && typeof professionalData === "object" ? professionalData : {}) as {
+    consultation?: {
+      durationMinutes?: number;
+      bufferMinutes?: number;
+      breakStart?: string;
+      breakEnd?: string;
+      blockedDates?: string[];
+    };
+  };
+  const c = pd.consultation || {};
+  const rawDuration = Number(c.durationMinutes || 45);
+  const durationMinutes = Number.isInteger(rawDuration) && rawDuration >= 15 && rawDuration <= 180 ? rawDuration : 45;
+  const rawBuffer = Number(c.bufferMinutes || 0);
+  const bufferMinutes = Number.isInteger(rawBuffer) && rawBuffer >= 0 && rawBuffer <= 120 ? rawBuffer : 0;
+  const bStart = typeof c.breakStart === "string" && c.breakStart ? toMinutes(c.breakStart) : null;
+  const bEnd = typeof c.breakEnd === "string" && c.breakEnd ? toMinutes(c.breakEnd) : null;
+  const breakRange = bStart !== null && bEnd !== null && bEnd > bStart ? { startMinute: bStart, endMinute: bEnd } : null;
+  const blockedDates = new Set(Array.isArray(c.blockedDates) ? c.blockedDates.filter((d): d is string => typeof d === "string") : []);
+  return { durationMinutes, bufferMinutes, breakRange, blockedDates };
+}
+
 export async function listLawyers(search: URLSearchParams) {
   const { page, pageSize, skip, take } = pageParams(search.get("page"));
   const q = search.get("q")?.trim();
@@ -61,6 +94,7 @@ export async function listLawyers(search: URLSearchParams) {
   const practiceArea = search.get("practiceArea") || search.get("category");
   const city = search.get("city");
   const mode = search.get("mode");
+  const availableDate = search.get("availableDate")?.trim();
 
   const orderBy: Prisma.LawyerProfileOrderByWithRelationInput =
     sort === "experience"
@@ -88,21 +122,55 @@ export async function listLawyers(search: URLSearchParams) {
       : {}),
   });
 
-  const [total, rawItems] = await prisma.$transaction([
-    prisma.lawyerProfile.count({ where }),
-    prisma.lawyerProfile.findMany({
-      where,
-      select: publicLawyerSelect,
-      orderBy,
-      skip,
-      take,
-    }),
-  ]);
+  const allRawItems = await prisma.lawyerProfile.findMany({
+    where,
+    select: publicLawyerSelect,
+    orderBy,
+  });
 
-  const items = rawItems.map((lawyer) => ({
-    ...lawyer,
-    professionalData: sanitizeProfessionalDataForPublic(lawyer.professionalData),
-  }));
+  const userIds = allRawItems.map((l) => l.userId);
+  const reviewStats = userIds.length
+    ? await prisma.review.groupBy({
+        by: ["subjectUserId"],
+        where: { subjectUserId: { in: userIds }, module: "LAWYERS" },
+        _avg: { rating: true },
+        _count: { id: true },
+      })
+    : [];
+  const statsMap = new Map(
+    reviewStats.map((s) => [s.subjectUserId, { averageRating: Number(s._avg.rating || 0), reviewCount: s._count.id }]),
+  );
+
+  const enrichedAll = await Promise.all(
+    allRawItems.map(async (lawyer) => {
+      const cfg = extractLawyerSlotConfig(lawyer.professionalData);
+      const rawSlots = await openSlots(lawyer.userId, lawyer.id, cfg.durationMinutes, {
+        bufferMinutes: cfg.bufferMinutes,
+        breakRange: cfg.breakRange,
+        limit: 80,
+      });
+      const validSlots = rawSlots.filter((slot) => !cfg.blockedDates.has(slotDateKey(slot.start)));
+      const hasDateMatch = availableDate ? validSlots.some((s) => slotDateKey(s.start) === availableDate) : true;
+      const stats = statsMap.get(lawyer.userId) || { averageRating: 0, reviewCount: 0 };
+      return {
+        ...lawyer,
+        professionalData: sanitizeProfessionalDataForPublic(lawyer.professionalData),
+        averageRating: stats.averageRating,
+        reviewCount: stats.reviewCount,
+        nextAvailableSlot: validSlots[0]?.start.toISOString() || null,
+        availabilityStatus: validSlots.length > 0 ? "Available" : "No Open Slots",
+        hasDateMatch,
+      };
+    }),
+  );
+
+  let filtered = availableDate ? enrichedAll.filter((l) => l.hasDateMatch) : enrichedAll;
+  if (sort === "rating") {
+    filtered = [...filtered].sort((a, b) => b.averageRating - a.averageRating || b.reviewCount - a.reviewCount);
+  }
+
+  const total = filtered.length;
+  const items = filtered.slice(skip, skip + take);
 
   return { items, ...pageMeta(total, page, pageSize) };
 }
@@ -113,16 +181,51 @@ export async function getPublicLawyer(userId: string) {
     select: publicLawyerSelect,
   });
   if (!lawyer) throw new AppError("Lawyer profile not found or not currently active.", 404, "NOT_FOUND");
+  const [reviews, slots] = await Promise.all([
+    prisma.review.findMany({
+      where: { subjectUserId: userId, module: "LAWYERS" },
+      include: {
+        author: { select: { id: true, name: true } },
+        booking: { select: { id: true, startsAt: true, mode: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    lawyerSlotsForProfile(lawyer.userId, lawyer.id, lawyer.professionalData),
+  ]);
+  const reviewCount = reviews.length;
+  const averageRating = reviewCount > 0 ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviewCount : 0;
+  const ratingDistribution = [5, 4, 3, 2, 1].map((star) => ({
+    rating: star,
+    count: reviews.filter((r) => r.rating === star).length,
+  }));
+
   return {
     ...lawyer,
     professionalData: sanitizeProfessionalDataForPublic(lawyer.professionalData),
+    reviews,
+    reviewCount,
+    averageRating,
+    ratingDistribution,
+    nextAvailableSlot: slots[0]?.start.toISOString() || null,
   };
 }
 
+async function lawyerSlotsForProfile(userId: string, profileId: string, professionalData: unknown) {
+  const cfg = extractLawyerSlotConfig(professionalData);
+  const slots = await openSlots(userId, profileId, cfg.durationMinutes, {
+    bufferMinutes: cfg.bufferMinutes,
+    breakRange: cfg.breakRange,
+  });
+  return slots.filter((slot) => !cfg.blockedDates.has(slotDateKey(slot.start)));
+}
+
 export async function lawyerSlots(userId: string) {
-  await getPublicLawyer(userId);
-  const profile = await prisma.lawyerProfile.findUniqueOrThrow({ where: { userId } });
-  return openSlots(userId, profile.id);
+  const profile = await prisma.lawyerProfile.findFirst({
+    where: approvedWhere({ userId }),
+    select: { id: true, userId: true, professionalData: true },
+  });
+  if (!profile) throw new AppError("Lawyer profile not found or not currently active.", 404, "NOT_FOUND");
+  return lawyerSlotsForProfile(profile.userId, profile.id, profile.professionalData);
 }
 
 export async function bookLawyer(input: {
@@ -132,13 +235,20 @@ export async function bookLawyer(input: {
   mode: "ONLINE" | "IN_PERSON";
   legalCategory?: string;
   matterDescription?: string;
+  clientNotes?: string;
   opposingParty?: string;
+  documentFileIds?: string[];
   idempotencyKey?: string;
 }) {
   const lawyer = await getPublicLawyer(input.lawyerUserId);
   const feeOnline = lawyer.feeOnlineMinor > 0 ? lawyer.feeOnlineMinor : lawyer.feeMinor;
   const feeInPerson = lawyer.feeInPersonMinor > 0 ? lawyer.feeInPersonMinor : lawyer.feeMinor;
   const amountMinor = feeFromMode(lawyer.modes, input.mode, feeInPerson, feeOnline);
+  const cfg = extractLawyerSlotConfig(lawyer.professionalData);
+  const startDate = new Date(input.startsAt);
+  if (Number.isNaN(startDate.getTime()) || cfg.blockedDates.has(slotDateKey(startDate))) {
+    throw new AppError("Selected date is blocked or invalid.", 409, "SLOT_UNAVAILABLE");
+  }
 
   const booking = await bookFixedSlot({
     module: "LAWYERS",
@@ -149,10 +259,23 @@ export async function bookLawyer(input: {
     startsAt: input.startsAt,
     amountMinor,
     mode: input.mode,
-    durationMinutes: 45,
+    durationMinutes: cfg.durationMinutes,
+    slotOptions: {
+      bufferMinutes: cfg.bufferMinutes,
+      breakRange: cfg.breakRange,
+    },
     idempotencyKey: input.idempotencyKey,
     meetingLink: input.mode === "ONLINE" ? `/messages?with=${lawyer.userId}` : undefined,
   });
+
+  if (input.clientNotes?.trim() || input.matterDescription?.trim()) {
+    await prisma.booking.update({
+      where: { id: booking.id },
+      data: {
+        notes: [input.matterDescription?.trim(), input.clientNotes?.trim()].filter(Boolean).join(" — "),
+      },
+    });
+  }
 
   // Intelligent scoped conflict-of-interest check within this lawyer's practice records
   const opposingName = input.opposingParty?.trim();
@@ -196,7 +319,7 @@ export async function bookLawyer(input: {
 
   // Create associated Confidential Legal Matter record
   const matterNumber = `LM-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
-  await prisma.legalMatter.create({
+  const matter = await prisma.legalMatter.create({
     data: {
       matterNumber,
       title: input.legalCategory ? `${input.legalCategory} Consultation` : "Initial Legal Consultation",
@@ -214,15 +337,118 @@ export async function bookLawyer(input: {
     },
   });
 
+  if (Array.isArray(input.documentFileIds) && input.documentFileIds.length > 0) {
+    const ownedFiles = await prisma.uploadedFile.findMany({
+      where: { id: { in: input.documentFileIds }, ownerId: input.member.id },
+      select: { id: true },
+    });
+    if (ownedFiles.length > 0) {
+      await prisma.legalMatterDocument.createMany({
+        data: ownedFiles.map((f) => ({
+          matterId: matter.id,
+          fileId: f.id,
+          category: "CLIENT_UPLOAD",
+          description: "Supporting document uploaded during booking",
+          uploadedBy: input.member.id,
+        })),
+      });
+    }
+  }
+
   return booking;
 }
 
 export { isLawyerProfileComplete } from "@/lib/lawyer-profile";
 
-export async function saveLawyerProfile(userId: string, input: z.infer<typeof lawyerProfileSchema>, professionalData?: unknown) {
+function toMinutes(hhmm: string): number | null {
+  const match = /^(\d{2}):(\d{2})$/.exec(hhmm.trim());
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h * 60 + m;
+}
+
+function sanitizeLawyerProfessionalData(
+  incoming: Record<string, unknown> | undefined,
+  existing: Record<string, unknown> | null,
+  isDraft: boolean,
+): Record<string, unknown> | undefined {
+  if (!incoming) return existing ?? undefined;
+  const next = { ...incoming } as Record<string, unknown> & { payout?: Record<string, unknown> };
+  next.schemaVersion = 2;
+  next.isDraft = isDraft;
+  next.lastSavedAt = new Date().toISOString();
+
+  if (next.payout && typeof next.payout === "object") {
+    const existingPayout = (existing?.payout as Record<string, unknown> | undefined) || {};
+    const rawAccountNumber =
+      typeof next.payout.accountNumber === "string" ? next.payout.accountNumber.replace(/\s+/g, "") : "";
+    const rawConfirm =
+      typeof next.payout.confirmAccountNumber === "string"
+        ? next.payout.confirmAccountNumber.replace(/\s+/g, "")
+        : "";
+    if (rawAccountNumber && rawConfirm && rawAccountNumber !== rawConfirm) {
+      throw new AppError("Account Number and Re-enter Account Number do not match.", 400, "VALIDATION_ERROR");
+    }
+    next.payout = {
+      upiId: typeof next.payout.upiId === "string" ? next.payout.upiId.trim() : existingPayout.upiId || "",
+      accountType: next.payout.accountType === "CURRENT" ? "CURRENT" : existingPayout.accountType || "SAVINGS",
+      accountHolderName:
+        typeof next.payout.accountHolderName === "string"
+          ? next.payout.accountHolderName.trim()
+          : existingPayout.accountHolderName || "",
+      bankName:
+        typeof next.payout.bankName === "string" ? next.payout.bankName.trim() : existingPayout.bankName || "",
+      branchName:
+        typeof next.payout.branchName === "string" ? next.payout.branchName.trim() : existingPayout.branchName || "",
+      ifscCode:
+        typeof next.payout.ifscCode === "string"
+          ? next.payout.ifscCode.trim().toUpperCase()
+          : existingPayout.ifscCode || "",
+      accountNumberEncrypted: rawAccountNumber
+        ? encryptSensitive(rawAccountNumber)
+        : existingPayout.accountNumberEncrypted || "",
+      accountNumberMasked: rawAccountNumber
+        ? maskAccountNumber(rawAccountNumber)
+        : existingPayout.accountNumberMasked || "",
+    };
+  }
+  return next;
+}
+
+export async function saveLawyerProfile(
+  userId: string,
+  input: z.infer<typeof lawyerProfileSchema>,
+  professionalData?: Record<string, unknown>,
+  options?: { isDraft?: boolean; lawyerName?: string; phone?: string },
+) {
+  const isDraft = Boolean(options?.isDraft);
+  const existingProfile = await prisma.lawyerProfile.findUnique({ where: { userId } });
+  const existingPd = (existingProfile?.professionalData as Record<string, unknown> | null) || null;
+  const existingVerification = await prisma.verificationRequest.findUnique({
+    where: { userId_module: { userId, module: "LAWYERS" } },
+  });
+
   const feeOnlineMinor = input.feeOnline ? parseFee(input.feeOnline) : input.fee ? parseFee(input.fee) : 0;
   const feeInPersonMinor = input.feeInPerson ? parseFee(input.feeInPerson) : input.fee ? parseFee(input.fee) : 0;
   const feeMinor = feeOnlineMinor > 0 ? feeOnlineMinor : feeInPersonMinor;
+  const cleanedPd = sanitizeLawyerProfessionalData(professionalData, existingPd, isDraft);
+
+  if (options?.lawyerName || options?.phone) {
+    const cleanPhone = options.phone ? options.phone.trim().replace(/[\s()-]/g, "") : undefined;
+    if (cleanPhone) {
+      const clash = await prisma.user.findFirst({ where: { phone: cleanPhone, NOT: { id: userId } } });
+      if (clash) throw new AppError("An account with this phone number already exists.", 409, "PHONE_IN_USE");
+    }
+    await prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(options.lawyerName?.trim() ? { name: options.lawyerName.trim() } : {}),
+        ...(cleanPhone ? { phone: cleanPhone } : {}),
+      },
+    });
+  }
 
   const data = {
     practiceAreas: input.practiceAreas,
@@ -243,15 +469,86 @@ export async function saveLawyerProfile(userId: string, input: z.infer<typeof la
     create: {
       userId,
       ...data,
-      professionalData: professionalData as Prisma.InputJsonValue,
+      professionalData: cleanedPd as Prisma.InputJsonValue,
     },
     update: {
       ...data,
-      ...(professionalData !== undefined ? { professionalData: professionalData as Prisma.InputJsonValue } : {}),
+      ...(cleanedPd !== undefined ? { professionalData: cleanedPd as Prisma.InputJsonValue } : {}),
     },
   });
 
-  await ensureDraft(userId, "LAWYERS");
+  // Sync AvailabilityRule from consultation.schedule if present
+  const consultation = (cleanedPd?.consultation as Record<string, unknown> | undefined) || {};
+  const schedule = consultation.schedule as Array<{ day: string; enabled: boolean; slots: Array<{ startTime: string; endTime: string }> }> | undefined;
+  if (Array.isArray(schedule)) {
+    const duration = Number(consultation.durationMinutes || 60);
+    const slotMinutes = Number.isInteger(duration) && duration >= 15 && duration <= 180 ? duration : 60;
+    const bStart = typeof consultation.breakStart === "string" && consultation.breakStart ? toMinutes(consultation.breakStart) : null;
+    const bEnd = typeof consultation.breakEnd === "string" && consultation.breakEnd ? toMinutes(consultation.breakEnd) : null;
+    const rulesToSave: Array<{ dayOfWeek: number; startMinute: number; endMinute: number; slotMinutes: number }> = [];
+
+    for (const dayEntry of schedule) {
+      if (!dayEntry.enabled || !Array.isArray(dayEntry.slots)) continue;
+      const dayMeta = WEEKDAYS.find((w) => w.key === dayEntry.day);
+      if (!dayMeta) continue;
+      const daySlots: Array<{ startMinute: number; endMinute: number }> = [];
+      for (const slot of dayEntry.slots) {
+        const s = toMinutes(slot.startTime);
+        const e = toMinutes(slot.endTime);
+        if (s === null || e === null || s >= e) {
+          if (!isDraft) throw new AppError(`Invalid slot timing on ${dayMeta.label}.`, 400, "INVALID_SLOT");
+          continue;
+        }
+        if (bStart !== null && bEnd !== null && bStart < bEnd && s < bEnd && e > bStart) {
+          if (!isDraft) throw new AppError(`Slot on ${dayMeta.label} overlaps with break time.`, 400, "SLOT_BREAK_OVERLAP");
+          continue;
+        }
+        if (daySlots.some((p) => s < p.endMinute && e > p.startMinute)) {
+          if (!isDraft) throw new AppError(`Overlapping slots detected on ${dayMeta.label}.`, 400, "SLOT_OVERLAP");
+          continue;
+        }
+        daySlots.push({ startMinute: s, endMinute: e });
+        rulesToSave.push({ dayOfWeek: dayMeta.dayOfWeek, startMinute: s, endMinute: e, slotMinutes });
+      }
+    }
+    if (rulesToSave.length > 0) {
+      await replaceAvailability(userId, profile.id, rulesToSave);
+    }
+  }
+
+  if (!isDraft && existingVerification?.status === "APPROVED" && existingProfile) {
+    const sensitiveChanged =
+      existingProfile.barCouncilId !== profile.barCouncilId ||
+      existingProfile.practiceAreas !== profile.practiceAreas ||
+      existingProfile.officeAddress !== profile.officeAddress ||
+      existingProfile.city !== profile.city;
+
+    if (sensitiveChanged) {
+      await prisma.$transaction(async (tx) => {
+        await tx.verificationRequest.update({
+          where: { id: existingVerification.id },
+          data: { status: "PENDING_REVIEW", submittedAt: new Date(), reviewNote: "Verification-sensitive profile details updated; re-review required." },
+        });
+        await tx.verificationHistory.create({
+          data: {
+            requestId: existingVerification.id,
+            actorId: userId,
+            fromStatus: "APPROVED",
+            toStatus: "PENDING_REVIEW",
+            note: "Verification-sensitive profile details updated.",
+          },
+        });
+      });
+      await notifyAdmins({
+        type: "PROFILE_SUBMITTED",
+        title: "Lawyer profile update requires re-review",
+        body: "An approved lawyer updated verification-sensitive profile details.",
+        href: "/admin/lawyer-verification",
+      });
+    }
+  } else {
+    await ensureDraft(userId, "LAWYERS");
+  }
   return profile;
 }
 
@@ -260,11 +557,49 @@ export async function getLawyerOnboardingDraft(userId: string) {
     prisma.lawyerProfile.findUnique({ where: { userId } }),
     prisma.verificationRequest.findUnique({
       where: { userId_module: { userId, module: "LAWYERS" } },
-      include: { documents: { include: { file: true } } },
+      include: { documents: { include: { file: true } }, history: { orderBy: { createdAt: "desc" } } },
     }),
     prisma.user.findUnique({ where: { id: userId }, select: { name: true, email: true, phone: true } }),
   ]);
+  if (profile?.professionalData && typeof profile.professionalData === "object") {
+    const pd = { ...(profile.professionalData as Record<string, unknown>) };
+    if (pd.payout && typeof pd.payout === "object") {
+      const { accountNumberEncrypted: _omitted, ...safePayout } = pd.payout as Record<string, unknown>;
+      void _omitted;
+      pd.payout = safePayout;
+    }
+    return { profile: { ...profile, professionalData: pd }, verification, user };
+  }
   return { profile, verification, user };
+}
+
+export async function acknowledgeLawyerPopup(userId: string) {
+  const profile = await prisma.lawyerProfile.findUnique({ where: { userId } });
+  if (!profile) return { ok: true };
+  const pd = (profile.professionalData && typeof profile.professionalData === "object"
+    ? { ...(profile.professionalData as Record<string, unknown>) }
+    : {}) as Record<string, unknown>;
+  pd.approvalPopupSeen = true;
+  await prisma.lawyerProfile.update({
+    where: { userId },
+    data: { professionalData: pd as Prisma.InputJsonValue },
+  });
+  return { ok: true };
+}
+
+export async function assertLawyerProfileComplete(userId: string) {
+  const [profile, verification] = await Promise.all([
+    prisma.lawyerProfile.findUnique({ where: { userId } }),
+    lawyerVerification(userId),
+  ]);
+  const check = isLawyerProfileComplete(profile as Parameters<typeof isLawyerProfileComplete>[0]);
+  if (!check.complete) {
+    throw new AppError("Please complete your lawyer profile before accessing this feature.", 403, "PROFILE_INCOMPLETE");
+  }
+  if (verification?.status !== "APPROVED") {
+    throw new AppError("Your lawyer profile must be approved by an administrator before accessing this feature.", 403, "NOT_APPROVED");
+  }
+  return profile;
 }
 
 export async function lawyerVerification(userId: string) {
@@ -294,13 +629,32 @@ export async function myConsultations(memberId: string) {
         select: {
           id: true,
           name: true,
-          lawyerProfile: { select: { practiceAreas: true, city: true, officeAddress: true } },
+          lawyerProfile: { select: { practiceAreas: true, city: true, officeAddress: true, professionalData: true } },
         },
       },
       legalMatter: {
-        select: { id: true, matterNumber: true, title: true, status: true, conflictStatus: true },
+        select: { id: true, matterNumber: true, title: true, category: true, status: true, conflictStatus: true },
       },
-      paymentOrder: { select: { id: true, status: true, amountMinor: true } },
+      paymentOrder: {
+        select: {
+          id: true,
+          status: true,
+          amountMinor: true,
+          provider: true,
+          refunds: { select: { id: true, status: true, amountMinor: true } },
+        },
+      },
+      review: {
+        select: {
+          id: true,
+          rating: true,
+          title: true,
+          comment: true,
+          doctorReply: true,
+          doctorRepliedAt: true,
+          createdAt: true,
+        },
+      },
     },
     orderBy: { startsAt: "desc" },
   });
@@ -311,15 +665,46 @@ export async function providerConsultations(providerId: string) {
     where: { providerId, module: "LAWYERS" },
     include: {
       member: { select: { id: true, name: true, phone: true, email: true } },
-      legalMatter: { select: { id: true, matterNumber: true, title: true, category: true, status: true, conflictStatus: true, opposingParty: true } },
-      paymentOrder: { select: { id: true, status: true, amountMinor: true } },
+      legalMatter: {
+        select: {
+          id: true,
+          matterNumber: true,
+          title: true,
+          category: true,
+          description: true,
+          status: true,
+          conflictStatus: true,
+          opposingParty: true,
+          documents: { include: { file: true } },
+        },
+      },
+      paymentOrder: {
+        select: {
+          id: true,
+          status: true,
+          amountMinor: true,
+          provider: true,
+          refunds: { select: { id: true, status: true, amountMinor: true } },
+        },
+      },
+      review: {
+        select: {
+          id: true,
+          rating: true,
+          title: true,
+          comment: true,
+          doctorReply: true,
+          doctorRepliedAt: true,
+          createdAt: true,
+        },
+      },
     },
-    orderBy: { startsAt: "asc" },
+    orderBy: { startsAt: "desc" },
   });
 }
 
 export async function lawyerPracticeSummary(providerId: string) {
-  const [consultations, matters, commissions] = await Promise.all([
+  const [consultations, matters, orders, payouts, reviews] = await Promise.all([
     providerConsultations(providerId),
     prisma.legalMatter.findMany({
       where: { lawyerUserId: providerId },
@@ -329,9 +714,33 @@ export async function lawyerPracticeSummary(providerId: string) {
       },
       orderBy: { updatedAt: "desc" },
     }),
-    prisma.commission.findMany({
-      where: { providerId, module: "LAWYERS" },
-      include: { order: true },
+    prisma.paymentOrder.findMany({
+      where: {
+        module: "LAWYERS",
+        booking: { providerId, module: "LAWYERS" },
+      },
+      include: {
+        booking: {
+          include: {
+            member: { select: { id: true, name: true, email: true } },
+            legalMatter: { select: { id: true, matterNumber: true, category: true } },
+          },
+        },
+        commission: true,
+        refunds: true,
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.payout.findMany({
+      where: { providerId },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.review.findMany({
+      where: { subjectUserId: providerId, module: "LAWYERS" },
+      include: {
+        author: { select: { id: true, name: true } },
+        booking: { select: { id: true, startsAt: true, mode: true } },
+      },
       orderBy: { createdAt: "desc" },
     }),
   ]);
@@ -339,25 +748,114 @@ export async function lawyerPracticeSummary(providerId: string) {
   const today = new Date();
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const end = new Date(start.getTime() + 86_400_000);
-  const gross = commissions.reduce((sum, row) => sum + row.order.amountMinor, 0);
-  const commission = commissions.reduce((sum, row) => sum + row.amountMinor, 0);
-  const clients = new Map(consultations.map((item) => [item.member.id, item.member]));
+
+  const paidOrders = orders.filter((o) => o.status === "PAID" && o.amountMinor > 0);
+  const completedPaidOrders = paidOrders.filter((o) => o.booking?.status === "COMPLETED");
+  const grossPaidMinor = paidOrders.reduce((sum, o) => sum + o.amountMinor, 0);
+  const completedRevenueMinor = completedPaidOrders.reduce((sum, o) => sum + o.amountMinor, 0);
+  const commissionMinor = paidOrders.reduce((sum, o) => sum + (o.commission?.amountMinor || 0), 0);
+  const completedCommissionMinor = completedPaidOrders.reduce((sum, o) => sum + (o.commission?.amountMinor || 0), 0);
+  const netMinor = grossPaidMinor - commissionMinor;
+  const completedNetMinor = completedRevenueMinor - completedCommissionMinor;
+  const creditedPayoutMinor = payouts.filter((p) => p.status === "PAID").reduce((sum, p) => sum + p.amountMinor, 0);
+  const pendingPayoutMinor = payouts
+    .filter((p) => p.status === "CREATED" || p.status === "AUTHORIZED")
+    .reduce((sum, p) => sum + p.amountMinor, 0);
+  const withdrawableBalanceMinor = Math.max(0, completedNetMinor - creditedPayoutMinor - pendingPayoutMinor);
+
+  // Deduplicated client summary retaining consultation history
+  const clientMap = new Map<
+    string,
+    {
+      id: string;
+      name: string;
+      email: string;
+      phone: string | null;
+      latestBookingId: string;
+      latestCaseType: string;
+      latestRequestDate: Date;
+      latestStatus: string;
+      totalConsultations: number;
+      consultations: typeof consultations;
+    }
+  >();
+
+  for (const c of consultations) {
+    const existing = clientMap.get(c.member.id);
+    const caseType = c.legalMatter?.category || c.legalMatter?.title || "Legal Consultation";
+    if (!existing) {
+      clientMap.set(c.member.id, {
+        id: c.member.id,
+        name: c.member.name,
+        email: c.member.email,
+        phone: c.member.phone,
+        latestBookingId: c.id,
+        latestCaseType: caseType,
+        latestRequestDate: c.createdAt,
+        latestStatus: c.status,
+        totalConsultations: 1,
+        consultations: [c],
+      });
+    } else {
+      existing.totalConsultations += 1;
+      existing.consultations.push(c);
+      if (c.createdAt > existing.latestRequestDate) {
+        existing.latestBookingId = c.id;
+        existing.latestCaseType = caseType;
+        existing.latestRequestDate = c.createdAt;
+        existing.latestStatus = c.status;
+      }
+    }
+  }
+
+  const averageRating =
+    reviews.length > 0 ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length : 0;
 
   return {
     consultations,
     matters,
-    clients: [...clients.values()],
-    commissions,
+    clients: [...clientMap.values()],
+    orders,
+    payouts,
+    reviews,
+    averageRating,
+    reviewCount: reviews.length,
     today: consultations.filter((item) => item.startsAt >= start && item.startsAt < end),
     pending: consultations.filter((item) => item.status === "PENDING_PAYMENT" || item.status === "PENDING"),
+    confirmed: consultations.filter((item) => item.status === "CONFIRMED" || item.status === "IN_PROGRESS"),
     upcoming: consultations.filter(
-      (item) => ["CONFIRMED", "IN_PROGRESS", "PENDING_PAYMENT"].includes(item.status) && item.startsAt >= start
+      (item) => ["CONFIRMED", "IN_PROGRESS", "PENDING_PAYMENT"].includes(item.status) && item.startsAt >= start,
     ),
     completed: consultations.filter((item) => item.status === "COMPLETED"),
-    grossMinor: gross,
-    commissionMinor: commission,
-    netMinor: gross - commission,
+    cancelled: consultations.filter((item) => ["CANCELLED", "REJECTED", "REFUNDED", "NO_SHOW"].includes(item.status)),
+    grossMinor: grossPaidMinor,
+    completedRevenueMinor,
+    commissionMinor,
+    netMinor,
+    withdrawableBalanceMinor,
+    pendingPayoutMinor,
+    creditedPayoutMinor,
   };
+}
+
+export async function lawyerAppointmentAction(
+  lawyerUserId: string,
+  bookingId: string,
+  status: "CONFIRMED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED" | "REJECTED",
+  reason?: string,
+) {
+  await assertLawyerApproved(lawyerUserId);
+  const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
+  if (!booking || booking.providerId !== lawyerUserId || booking.module !== "LAWYERS") {
+    throw new AppError("Appointment not found.", 404, "NOT_FOUND");
+  }
+  return changeBookingStatus({
+    bookingId,
+    actorId: lawyerUserId,
+    actorIsProvider: true,
+    next: status,
+    reason,
+  });
 }
 
 export async function getLawyerLegalMatters(lawyerUserId: string) {

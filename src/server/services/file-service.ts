@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/server/database/prisma";
 
-const MAX_BYTES = 8 * 1024 * 1024;
+const MAX_BYTES = 5 * 1024 * 1024;
 const ALLOWED = new Map<string, string[]>([
   ["application/pdf", ["%PDF"]],
   ["image/png", ["\u0089PNG"]],
@@ -16,12 +16,15 @@ function rootDir() {
   return path.join(process.cwd(), "storage", "private");
 }
 
-export function assertUpload(bytes: Buffer, mimeType: string, fileName: string) {
+export function assertUpload(bytes: Buffer, mimeType: string, fileName: string, purpose?: string) {
   if (bytes.length === 0 || bytes.length > MAX_BYTES) {
-    throw new AppError("Files must be between 1 byte and 8 MB.", 400, "INVALID_FILE");
+    throw new AppError("Files must be between 1 byte and 5 MB.", 400, "INVALID_FILE");
+  }
+  if (purpose === "avatar" && mimeType !== "image/jpeg" && mimeType !== "image/png") {
+    throw new AppError("Profile photo must be a JPG or PNG image.", 400, "INVALID_FILE");
   }
   const signatures = ALLOWED.get(mimeType);
-  if (!signatures) throw new AppError("Upload a PDF, JPEG, PNG, or WebP file.", 400, "INVALID_FILE");
+  if (!signatures) throw new AppError("Upload a PDF, JPEG, or PNG file.", 400, "INVALID_FILE");
   const header = bytes.subarray(0, 16).toString("latin1");
   if (!signatures.some((signature) => header.startsWith(signature))) {
     throw new AppError("The file contents do not match its type.", 400, "INVALID_FILE");
@@ -42,7 +45,7 @@ export async function savePrivateFile(input: {
   purpose: string;
   visibility?: "PUBLIC" | "PRIVATE";
 }) {
-  assertUpload(input.bytes, input.mimeType, input.fileName);
+  assertUpload(input.bytes, input.mimeType, input.fileName, input.purpose);
   const storageKey = `${input.ownerId}/${randomUUID()}`;
   const fullPath = path.join(rootDir(), storageKey);
   await mkdir(path.dirname(fullPath), { recursive: true });
@@ -107,4 +110,16 @@ export async function getOwnedFile(fileId: string, userId: string, allowAdmin: b
   }
 
   throw new AppError("You do not have access to this file.", 403, "FORBIDDEN");
+}
+
+export async function deleteVerificationDocument(userId: string, fileId: string) {
+  const file = await prisma.uploadedFile.findUnique({ where: { id: fileId } });
+  if (!file || file.ownerId !== userId) {
+    throw new AppError("Document not found.", 404, "NOT_FOUND");
+  }
+  await prisma.verificationDocument.deleteMany({
+    where: { fileId, request: { userId } },
+  });
+  await prisma.uploadedFile.delete({ where: { id: fileId } }).catch(() => {});
+  return { deleted: true };
 }

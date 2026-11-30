@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requirePageUser } from "@/server/auth/page-guard";
+import { requireCompletedLawyerProfile } from "@/server/auth/page-guard";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import { ROLE_LABELS } from "@/config/status";
 import { lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
@@ -14,7 +14,7 @@ export const metadata = {
 };
 
 export default async function LawyerDocumentsPage() {
-  const user = await requirePageUser(["LAWYER"]);
+  const user = await requireCompletedLawyerProfile();
   const docs = await prisma.legalMatterDocument.findMany({
     where: { matter: { lawyerUserId: user.id } },
     include: {

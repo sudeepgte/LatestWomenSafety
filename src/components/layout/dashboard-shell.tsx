@@ -11,6 +11,7 @@ import {
   Clock3,
   LayoutDashboard,
   LifeBuoy,
+  Lock,
   Menu,
   MessageSquare,
   PanelLeft,
@@ -59,17 +60,24 @@ export function DashboardShell({
   homeHref,
   name,
   roleLabel,
+  brandSubtitle,
+  avatarUrl,
   links,
   groups,
+  lockedHrefs,
   children,
 }: {
   homeHref: string;
   name: string;
   roleLabel: string;
+  brandSubtitle?: string;
+  avatarUrl?: string | null;
   links: NavItem[];
   groups?: NavGroup[];
+  lockedHrefs?: string[];
   children: React.ReactNode;
 }) {
+  const lockedSet = new Set(lockedHrefs || []);
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -86,29 +94,51 @@ export function DashboardShell({
     <div className="min-h-screen bg-[var(--bg-page)] lg:flex">
       {open ? <button className="fixed inset-0 z-30 bg-[#0f172a]/40 lg:hidden" type="button" aria-label="Close menu" onClick={() => setOpen(false)} /> : null}
       <aside
-        className={`${open ? "translate-x-0" : "-translate-x-full"} fixed inset-y-0 left-0 z-40 flex w-[260px] flex-col border-r border-line bg-white transition-transform duration-200 lg:static lg:translate-x-0 ${collapsed ? "lg:w-[80px]" : "lg:w-[260px]"}`}
+        className={`${open ? "translate-x-0" : "-translate-x-full"} fixed inset-y-0 left-0 z-40 flex w-[232px] flex-col border-r border-line bg-white transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:shrink-0 lg:translate-x-0 ${collapsed ? "lg:w-[72px]" : "lg:w-[232px]"}`}
       >
-        <div className="flex h-16 items-center justify-between gap-2 border-b border-line px-4">
-          <BrandLogo variant={collapsed ? "icon" : "sidebar"} iconSize={26} href={homeHref} />
-          <button className="hidden h-9 w-9 place-items-center rounded-lg text-[var(--text-gray)] hover:bg-[var(--bg-page)] lg:grid" type="button" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={() => setCollapsed((value) => !value)}>
+        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
+          <BrandLogo
+            variant={collapsed ? "icon" : "sidebar"}
+            iconSize={24}
+            href={homeHref}
+            subtitle={brandSubtitle || (homeHref === "/doctors/dashboard" ? "Doctor Portal" : undefined)}
+          />
+          <button className="hidden h-8 w-8 place-items-center rounded-lg text-[var(--text-gray)] hover:bg-[var(--bg-page)] lg:grid" type="button" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={() => setCollapsed((value) => !value)}>
             <PanelLeft className="h-4 w-4" />
           </button>
         </div>
-        <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Workspace">
+        <nav className="flex-1 overflow-y-auto px-2.5 py-2" aria-label="Workspace">
           {sections.map((section) => (
-            <div key={section.label || "menu"} className="mb-4">
-              {section.label && !collapsed ? <p className="px-3 pb-2 text-[11px] font-bold tracking-[0.14em] text-[var(--text-muted)] uppercase">{section.label}</p> : null}
-              <div className="grid gap-1">
+            <div key={section.label || "menu"} className="mb-2">
+              {section.label && !collapsed ? <p className="px-2.5 pb-0.5 text-[10px] font-bold tracking-[0.14em] text-[var(--text-muted)] uppercase">{section.label}</p> : null}
+              <div className="grid gap-0.5">
                 {section.items.map((item) => {
                   const Icon = item.icon ? ICONS[item.icon] : null;
                   const active = isActive(pathname, item.href);
+                  const isLocked = lockedSet.has(item.href);
+                  if (isLocked) {
+                    return (
+                      <span
+                        key={item.href + item.label}
+                        aria-disabled="true"
+                        title="Available after administrator approval"
+                        className="flex min-h-9 cursor-not-allowed items-center justify-between gap-2 rounded-xl px-3 text-sm font-medium text-[var(--text-muted)] opacity-55 select-none"
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          {Icon ? <Icon className="h-4 w-4 shrink-0" aria-hidden="true" /> : null}
+                          <span className={collapsed ? "lg:sr-only" : "truncate"}>{item.label}</span>
+                        </span>
+                        {!collapsed ? <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : null}
+                      </span>
+                    );
+                  }
                   return (
                     <Link
                       key={item.href + item.label}
                       href={item.href}
                       aria-current={active ? "page" : undefined}
                       title={item.label}
-                      className={`flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium ${active ? "bg-[var(--rose-soft)] text-[var(--primary-button)]" : "text-[var(--text-dark)] hover:bg-[var(--bg-page)]"}`}
+                      className={`flex min-h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium ${active ? "bg-[var(--rose-soft)] text-[var(--primary-button)]" : "text-[var(--text-dark)] hover:bg-[var(--bg-page)]"}`}
                       onClick={() => setOpen(false)}
                     >
                       {Icon ? <Icon className="h-4 w-4 shrink-0" aria-hidden="true" /> : null}
@@ -120,15 +150,26 @@ export function DashboardShell({
             </div>
           ))}
         </nav>
-        <div className="border-t border-line p-3">
-          <div className={`mb-3 flex items-center gap-3 rounded-xl px-2 py-2 ${collapsed ? "lg:justify-center" : ""}`}>
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--navy)] text-xs font-bold text-white">{mark || "F"}</span>
+        <div className="shrink-0 border-t border-line p-2.5">
+          <div className={`mb-2.5 flex items-center gap-3 rounded-xl px-2 py-1.5 ${collapsed ? "lg:justify-center" : ""}`}>
+            {avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt={name}
+                className="h-9 w-9 shrink-0 rounded-full border border-line object-cover"
+              />
+            ) : (
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--navy)] text-xs font-bold text-white">{mark || "F"}</span>
+            )}
             <span className={collapsed ? "min-w-0 lg:sr-only" : "min-w-0"}>
               <span className="block truncate text-sm font-semibold text-[var(--navy)]">{name}</span>
               <span className="block truncate text-xs text-muted">{roleLabel}</span>
             </span>
           </div>
-          <LogoutButton className="w-full" />
+          <LogoutButton
+            className="w-full"
+            redirectTo={homeHref === "/doctors/dashboard" ? "/doctors/login?signedOut=1" : "/"}
+          />
         </div>
       </aside>
       <div className="min-w-0 flex-1">
