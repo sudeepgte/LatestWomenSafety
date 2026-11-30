@@ -58,6 +58,8 @@ function OtpForm() {
                 ? "/doctors/profile-completion"
                 : result.user.role === "LAWYER"
                 ? "/lawyer/profile-completion"
+                : result.user.role === "FITNESS_TRAINER"
+                ? "/fitness/trainer/profile-completion"
                 : result.user.role === "EVENT_HOST"
                 ? "/women-events/organizer/profile-completion"
                 : "/partner"

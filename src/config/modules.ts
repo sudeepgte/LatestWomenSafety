@@ -45,10 +45,10 @@ export const MODULES: ModuleDefinition[] = [
   },
   {
     key: "FITNESS",
-    title: "Fitness",
-    short: "Fitness",
+    title: "Fitness & Wellness",
+    short: "Fitness & Wellness",
     href: "/fitness",
-    description: "Book trainers, classes, and packages, then track attendance and progress.",
+    description: "Offer professional training, fitness coaching and wellness services.",
     partnerRole: "FITNESS_TRAINER",
     registerHref: "/fitness/trainer/register",
     loginHref: "/fitness/trainer/login",

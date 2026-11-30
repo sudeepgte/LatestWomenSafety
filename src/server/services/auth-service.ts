@@ -60,15 +60,19 @@ export async function registerAccount(input: {
   } catch (error) {
     throw new AppError(error instanceof Error ? error.message : "Password is too weak.", 400, "WEAK_PASSWORD");
   }
-  const email = input.email.toLowerCase();
+  const email = input.email.toLowerCase().trim();
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) throw new AppError("An account with this email already exists.", 409, "EMAIL_IN_USE");
+  if (input.phone) {
+    const existingPhone = await prisma.user.findFirst({ where: { phone: input.phone.trim() } });
+    if (existingPhone) throw new AppError("An account with this mobile number already exists.", 409, "PHONE_IN_USE");
+  }
   const passwordHash = await hashPassword(input.password);
   const user = await prisma.user.create({
     data: {
-      name: input.name,
+      name: input.name.trim(),
       email,
-      phone: input.phone || null,
+      phone: input.phone ? input.phone.trim() : null,
       passwordHash,
       role: input.role,
       status: "PENDING_VERIFICATION",
@@ -128,9 +132,17 @@ export async function verifyOtp(email: string, code: string, purpose: string) {
   return { user: toPublicUser(updated) };
 }
 
-export async function loginAccount(email: string, password: string, ip: string) {
-  await rateLimit(`login:${email.toLowerCase()}:${ip}`, 10, 15 * 60 * 1000);
-  const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
+export async function loginAccount(identifier: string, password: string, ip: string) {
+  const cleanId = identifier.trim();
+  await rateLimit(`login:${cleanId.toLowerCase()}:${ip}`, 10, 15 * 60 * 1000);
+  const user = await prisma.user.findFirst({
+    where: {
+      OR: [
+        { email: cleanId.toLowerCase() },
+        { phone: cleanId },
+      ],
+    },
+  });
   const valid = user ? await verifyPassword(password, user.passwordHash) : false;
   if (!user || !valid) throw new AppError("Email or password is incorrect.", 401, "INVALID_CREDENTIALS");
   if (user.status === "SUSPENDED" || user.status === "DEACTIVATED") {

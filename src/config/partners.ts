@@ -19,7 +19,7 @@ export const PARTNER_COPY: Record<string, PartnerCopy> = {
   },
   FITNESS: {
     description: "Offer professional training, fitness coaching and wellness services.",
-    registerLabel: "Register as Trainer",
+    registerLabel: "Register as Fitness Trainer",
     loginLabel: "Trainer Login",
   },
   GLOW_SPACE: {
