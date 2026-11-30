@@ -32,7 +32,11 @@ export async function processJob(type: string, payload: JobPayload) {
     const to = String(payload.to || "");
     const subject = String(payload.subject || "Fight D Fear");
     const body = String(payload.body || "");
-    if (to) await sendEmail(to, subject, body);
+    const html = typeof payload.html === "string" ? payload.html : undefined;
+    const attachments = Array.isArray(payload.attachments)
+      ? (payload.attachments as import("@/server/services/email-service").SendEmailOptions["attachments"])
+      : undefined;
+    if (to) await sendEmail({ to, subject, body, html, attachments });
     return;
   }
   if (type === "EXPIRE_BOOKING") {

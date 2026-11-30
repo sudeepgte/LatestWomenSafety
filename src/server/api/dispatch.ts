@@ -5,9 +5,9 @@ import { sandboxProof } from "@/server/services/payment-service";
 import { requireAdmin, requireUser, toPublicUser } from "@/server/auth/session";
 import { clearSession } from "@/server/auth/session";
 import { readJson } from "@/server/validate";
-import { doctorOtpRequestSchema, doctorOtpVerifySchema, forgotSchema, lawyerOtpRequestSchema, lawyerOtpVerifySchema, lawyerRegisterSchema, loginSchema, otpRequestSchema, otpVerifySchema, profileSettingsSchema, registerSchema, resetSchema, userOtpRequestSchema, userOtpVerifySchema, userRegisterSchema } from "@/validations/auth";
+import { doctorOtpRequestSchema, doctorOtpVerifySchema, forgotSchema, lawyerOtpRequestSchema, lawyerOtpVerifySchema, lawyerRegisterSchema, loginSchema, otpRequestSchema, otpVerifySchema, profileSettingsSchema, registerSchema, resetSchema, trainerOtpRequestSchema, trainerOtpVerifySchema, trainerRegisterSchema, userOtpRequestSchema, userOtpVerifySchema, userRegisterSchema } from "@/validations/auth";
 import { availabilitySchema, centreProfileSchema, doctorAvailabilitySchema, doctorDraftProfileSchema, doctorProfileSchema, entrepreneurProfileSchema, hostProfileSchema, investorProfileSchema, lawyerDraftProfileSchema, lawyerProfileSchema, salonProfileSchema, trainerProfileSchema } from "@/validations/profiles";
-import { forgotPassword, loginAccount, registerAccount, registerLawyerAccount, registerUserAccount, requestDoctorRegistrationOtp, requestLawyerRegistrationOtp, requestOtp, requestUserRegistrationOtp, resetPassword, verifyDoctorRegistrationOtp, verifyLawyerRegistrationOtp, verifyOtp, verifyUserRegistrationOtp } from "@/server/services/auth-service";
+import { forgotPassword, loginAccount, registerAccount, registerLawyerAccount, registerTrainerAccount, registerUserAccount, requestDoctorRegistrationOtp, requestLawyerRegistrationOtp, requestOtp, requestTrainerRegistrationOtp, requestUserRegistrationOtp, resetPassword, verifyDoctorRegistrationOtp, verifyLawyerRegistrationOtp, verifyOtp, verifyTrainerRegistrationOtp, verifyUserRegistrationOtp } from "@/server/services/auth-service";
 import { listDoctors, getPublicDoctor, doctorSlots, bookDoctor, saveDoctorProfile, getDoctorOnboardingDraft, saveDoctorAvailability, memberAppointments, providerAppointments, addPrescription, updatePrescription, readPrescription, doctorPracticeSummary, assertDoctorApproved, assertDoctorProfileComplete, acknowledgeDoctorApprovalPopup } from "@/server/services/doctor-service";
 import { acknowledgeLawyerPopup, assertLawyerProfileComplete, getLawyerOnboardingDraft, lawyerAppointmentAction, listLawyers, getPublicLawyer, lawyerSlots, bookLawyer, saveLawyerProfile, saveLawyerAvailability, myConsultations } from "@/server/services/lawyer-service";
 import { listTrainers, getTrainer, trainerSlots, bookTrainerSession, listClasses, bookClass, purchasePackage, saveTrainerProfile, saveTrainerAvailability, myFitness, addProgress, upsertClass, upsertPackage, deactivatePackage } from "@/server/services/fitness-service";
@@ -206,6 +206,18 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (key === "POST auth/lawyer/register") {
     const body = await readJson(request, lawyerRegisterSchema);
     return registerLawyerAccount({ ...body, clientIp: clientIp(request) });
+  }
+  if (key === "POST auth/trainer-otp/request") {
+    const body = await readJson(request, trainerOtpRequestSchema);
+    return requestTrainerRegistrationOtp(body.email, clientIp(request));
+  }
+  if (key === "POST auth/trainer-otp/verify") {
+    const body = await readJson(request, trainerOtpVerifySchema);
+    return verifyTrainerRegistrationOtp(body.email, body.code);
+  }
+  if (key === "POST auth/trainer/register") {
+    const body = await readJson(request, trainerRegisterSchema);
+    return registerTrainerAccount({ ...body, clientIp: clientIp(request) });
   }
   if (key === "POST auth/doctor-otp/request") {
     const body = await readJson(request, doctorOtpRequestSchema);

@@ -146,8 +146,52 @@ export const userOtpRequestSchema = doctorOtpRequestSchema;
 export const userOtpVerifySchema = doctorOtpVerifySchema;
 export const lawyerOtpRequestSchema = doctorOtpRequestSchema;
 export const lawyerOtpVerifySchema = doctorOtpVerifySchema;
+export const trainerOtpRequestSchema = doctorOtpRequestSchema;
+export const trainerOtpVerifySchema = doctorOtpVerifySchema;
 
 export const BAR_COUNCIL_ID_REGEX = /^[A-Z]{1,6}\/\d{1,6}\/\d{4}$/i;
+
+export const trainerRegisterSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Trainer Name is required.")
+      .min(2, "Trainer Name must be at least 2 characters.")
+      .max(80, "Trainer Name must be 80 characters or fewer.")
+      .regex(/^[\p{L}\s.'-]+$/u, "Please enter a valid name."),
+    email: z
+      .string()
+      .trim()
+      .min(1, "Email Address is required.")
+      .email("Enter a valid email address.")
+      .max(160),
+    phone: z
+      .string()
+      .trim()
+      .transform((val) => val.replace(/[\s()-]/g, ""))
+      .refine((val) => /^\d{10}$/.test(val), "Enter a valid 10-digit mobile number."),
+    password: z
+      .string()
+      .min(6, "At least 6 characters, including a number and a special character (!@#$%^&*)")
+      .max(72, "Password must be 72 characters or fewer.")
+      .refine(
+        (val) => /\d/.test(val) && /[!@#$%^&*]/.test(val),
+        "At least 6 characters, including a number and a special character (!@#$%^&*)",
+      ),
+    confirmPassword: z.string().min(1, "Confirm Password is required."),
+    emailVerificationToken: z.string().min(1, "Please verify your email address with OTP before creating your account."),
+    acceptTerms: z.literal(true, { errorMap: () => ({ message: "You must agree to the Terms & Conditions and Privacy Policy." }) }),
+  })
+  .superRefine((data, ctx) => {
+    if (data.confirmPassword !== data.password) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["confirmPassword"],
+        message: "Password and Confirm Password do not match.",
+      });
+    }
+  });
 
 export const lawyerRegisterSchema = z
   .object({
