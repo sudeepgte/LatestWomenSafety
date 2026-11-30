@@ -6,6 +6,9 @@ import { hmacSha256, razorpayPaymentSignature, signaturesMatch } from "@/lib/sig
 import { prisma } from "@/server/database/prisma";
 import { audit } from "@/server/services/audit-service";
 import { notify } from "@/server/services/notification-service";
+import { enqueue } from "@/server/services/job-service";
+import { invalidateModuleRecord } from "@/server/redis/invalidate";
+import { publishUserEvent } from "@/server/redis/pubsub";
 
 type Tx = Prisma.TransactionClient;
 
@@ -55,7 +58,7 @@ export async function createPaymentOrder(
       module: input.module,
       referenceType: input.referenceType,
       amountMinor: input.amountMinor,
-      provider: activePaymentProvider(),
+      provider: input.module === "FITNESS" ? "SANDBOX" : activePaymentProvider(),
       status: input.amountMinor === 0 ? "PAID" : "CREATED",
       paidAt: input.amountMinor === 0 ? new Date() : null,
       bookingId: input.bookingId,
@@ -94,21 +97,35 @@ export async function attachProviderOrder(order: PaymentOrder) {
 async function applyPaidEffects(tx: Tx, order: PaymentOrder) {
   const rate = Number((await tx.platformSetting.findUnique({ where: { key: "commission_bps" } }))?.value ?? "1000");
   const rateBps = Number.isInteger(rate) ? rate : 1000;
+
+  let providerId: string | null = null;
+  let conversationToEnsure: { bookingId: string; module: ModuleKey; memberId: string; providerId: string } | null = null;
+
   if (order.bookingId) {
     const booking = await tx.booking.findUnique({ where: { id: order.bookingId } });
-    if (booking && (booking.status === "PENDING_PAYMENT" || booking.status === "PENDING")) {
-      let nextStatus: "CONFIRMED" | "PENDING" = "CONFIRMED";
-      if (booking.module === "DOCTORS") {
-        const docProfile = await tx.doctorProfile.findUnique({ where: { userId: booking.providerId } });
-        const pd = docProfile?.professionalData as { consultation?: { autoConfirm?: boolean } } | null;
-        if (pd?.consultation?.autoConfirm === false) {
+    if (booking) {
+      providerId = booking.providerId;
+      if (booking.status === "PENDING_PAYMENT" || booking.status === "PENDING") {
+        let nextStatus: "CONFIRMED" | "PENDING" = "CONFIRMED";
+        if (booking.module === "DOCTORS") {
+          const docProfile = await tx.doctorProfile.findUnique({ where: { userId: booking.providerId } });
+          const pd = docProfile?.professionalData as { consultation?: { autoConfirm?: boolean } } | null;
+          if (pd?.consultation?.autoConfirm === false) {
+            nextStatus = "PENDING";
+          }
+        }
+        if (booking.module === "FITNESS" && (booking.resourceType === "TRAINER_SESSION" || booking.resourceType === "COACHING_SESSION")) {
           nextStatus = "PENDING";
         }
-      }
-      await tx.booking.update({ where: { id: booking.id }, data: { status: nextStatus } });
-      if (nextStatus === "CONFIRMED") {
-        const { ensureConversation } = await import("@/server/services/booking-service");
-        await ensureConversation(booking.id, booking.module, booking.memberId, booking.providerId);
+        await tx.booking.update({ where: { id: booking.id }, data: { status: nextStatus } });
+        if (nextStatus === "CONFIRMED") {
+          conversationToEnsure = {
+            bookingId: booking.id,
+            module: booking.module,
+            memberId: booking.memberId,
+            providerId: booking.providerId,
+          };
+        }
       }
     }
   }
@@ -117,18 +134,50 @@ async function applyPaidEffects(tx: Tx, order: PaymentOrder) {
       where: { id: order.enrollmentId, status: "PENDING_PAYMENT" },
       data: { status: "CONFIRMED" },
     });
+    if (!providerId) {
+      const enrollment = await tx.enrollment.findUnique({
+        where: { id: order.enrollmentId },
+        include: { batch: { include: { program: { include: { centre: true } } } } },
+      });
+      providerId = enrollment?.batch.program.centre.ownerId ?? null;
+    }
   }
   if (order.registrationId) {
     await tx.eventRegistration.updateMany({
       where: { id: order.registrationId, status: "PENDING_PAYMENT" },
       data: { status: "CONFIRMED" },
     });
+    if (!providerId) {
+      const registration = await tx.eventRegistration.findUnique({
+        where: { id: order.registrationId },
+        include: { event: { include: { host: true } } },
+      });
+      providerId = registration?.event.host.userId ?? null;
+    }
   }
   if (order.packagePurchaseId) {
-    await tx.packagePurchase.updateMany({
-      where: { id: order.packagePurchaseId, status: "PENDING_PAYMENT" },
-      data: { status: "CONFIRMED" },
+    const purchase = await tx.packagePurchase.findUnique({
+      where: { id: order.packagePurchaseId },
+      include: { package: { include: { trainer: true } } },
     });
+    if (purchase) {
+      providerId = purchase.package.trainer.userId ?? purchase.trainerUserId ?? null;
+      if (purchase.status === "PENDING_PAYMENT") {
+        // Mark as paid awaiting trainer acceptance, rather than activating immediately
+        await tx.packagePurchase.update({
+          where: { id: purchase.id },
+          data: {
+            status: "PAID_PENDING_ACCEPTANCE",
+            trainerUserId: purchase.trainerUserId || purchase.package.trainer.userId,
+          },
+        });
+        // Also update linked booking if any
+        await tx.booking.updateMany({
+          where: { resourceType: "FITNESS_PACKAGE", resourceId: purchase.packageId, memberId: order.userId, status: "PENDING_PAYMENT" },
+          data: { status: "PENDING" },
+        });
+      }
+    }
   }
   if (order.proposalId) {
     await tx.proposalUnlock.upsert({
@@ -138,7 +187,9 @@ async function applyPaidEffects(tx: Tx, order: PaymentOrder) {
     });
   }
   if (order.amountMinor > 0) {
-    const providerId = await providerForOrder(tx, order);
+    if (!providerId) {
+      providerId = await providerForOrder(tx, order);
+    }
     if (providerId) {
       await tx.commission.upsert({
         where: { orderId: order.id },
@@ -153,6 +204,8 @@ async function applyPaidEffects(tx: Tx, order: PaymentOrder) {
       });
     }
   }
+
+  return { conversationToEnsure };
 }
 
 async function providerForOrder(tx: Tx, order: PaymentOrder) {
@@ -188,26 +241,46 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
   const existingEvent = await prisma.paymentEvent.findUnique({ where: { providerEventId } });
   if (existingEvent) return prisma.paymentOrder.findUniqueOrThrow({ where: { id: existingEvent.orderId } });
 
-  const { order, newlyPaid } = await prisma.$transaction(async (tx) => {
-    const current = await tx.paymentOrder.findUnique({ where: { id: orderId } });
-    if (!current) throw new AppError("Payment order not found.", 404, "NOT_FOUND");
-    await tx.paymentEvent.create({ data: { orderId, providerEventId, payload } });
-    if (current.status === "PAID" || current.status === "REFUNDED") return { order: current, newlyPaid: false };
-    const paid = await tx.paymentOrder.update({
-      where: { id: orderId },
-      data: { status: "PAID", paidAt: new Date(), ...(providerPaymentId ? { providerPaymentId } : {}) },
-    });
-    await applyPaidEffects(tx, paid);
-    return { order: paid, newlyPaid: true };
-  });
+  const { order, newlyPaid, conversationToEnsure } = await prisma.$transaction(
+    async (tx) => {
+      const current = await tx.paymentOrder.findUnique({ where: { id: orderId } });
+      if (!current) throw new AppError("Payment order not found.", 404, "NOT_FOUND");
+      await tx.paymentEvent.create({ data: { orderId, providerEventId, payload } });
+      if (current.status === "PAID" || current.status === "REFUNDED") {
+        return { order: current, newlyPaid: false, conversationToEnsure: null };
+      }
+      const paid = await tx.paymentOrder.update({
+        where: { id: orderId },
+        data: { status: "PAID", paidAt: new Date(), ...(providerPaymentId ? { providerPaymentId } : {}) },
+      });
+      const effectsResult = await applyPaidEffects(tx, paid);
+      return { order: paid, newlyPaid: true, conversationToEnsure: effectsResult?.conversationToEnsure ?? null };
+    },
+    { timeout: 15000, maxWait: 10000 },
+  );
 
   if (newlyPaid) {
+    if (conversationToEnsure) {
+      try {
+        const { ensureConversation } = await import("@/server/services/booking-service");
+        await ensureConversation(
+          conversationToEnsure.bookingId,
+          conversationToEnsure.module,
+          conversationToEnsure.memberId,
+          conversationToEnsure.providerId,
+        );
+      } catch (err) {
+        console.error("Failed to ensure conversation after payment:", err);
+      }
+    }
     const memberHref =
       order.module === "DOCTORS"
         ? "/doctors/myAppointments"
         : order.module === "LAWYERS"
           ? "/lawyers/consultations"
-          : "/payments";
+          : order.module === "FITNESS"
+            ? "/fitness/my-bookings"
+            : "/payments";
     await notify({
       userId: order.userId,
       type: "PAYMENT_SUCCESS",
@@ -232,7 +305,9 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
             ? "/doctors/dashboard/appointments"
             : booking.module === "LAWYERS"
               ? "/lawyer/dashboard/appointments"
-              : "/partner";
+              : booking.module === "FITNESS"
+                ? "/fitness/trainer/bookings"
+                : "/partner";
         await notify({
           userId: booking.providerId,
           type: "BOOKING_CONFIRMED",
@@ -240,6 +315,21 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
           body: `${booking.member.name} booked ${booking.mode || "IN_PERSON"} for ${whenStr} · Ref ${booking.id.slice(0, 10)} · Payment PAID`,
           href: providerHref,
         });
+        await publishUserEvent(booking.memberId, { kind: "booking", module: booking.module, id: booking.id, status: booking.status });
+        await publishUserEvent(booking.providerId, { kind: "booking", module: booking.module, id: booking.id, status: booking.status });
+        await invalidateModuleRecord(booking.module, booking.providerId);
+      }
+    }
+    if (order.packagePurchaseId) {
+      const purchase = await prisma.packagePurchase.findUnique({ where: { id: order.packagePurchaseId } });
+      if (purchase?.expiresAt && purchase.status === "ACTIVE") {
+        await enqueue(
+          "REMINDER",
+          { kind: "membership", purchaseId: purchase.id },
+          new Date(purchase.expiresAt.getTime() - 3 * 24 * 60 * 60 * 1000),
+          { jobId: `reminder-membership-${purchase.id}` },
+        ).catch((error) => console.error(`Membership reminder was not queued: ${error instanceof Error ? error.message : "unknown error"}`));
+        await publishUserEvent(purchase.memberId, { kind: "membership", module: "FITNESS", id: purchase.id, status: purchase.status });
       }
     }
   }

@@ -6,6 +6,8 @@ import { encryptSensitive, maskAccountNumber } from "@/lib/secrets";
 import { pageMeta, pageParams } from "@/lib/pagination";
 import { localDateParts } from "@/lib/time";
 import { prisma } from "@/server/database/prisma";
+import { CACHE_PREFIX, cacheTtl, stableQuery, withCache } from "@/server/redis/cache";
+import { invalidateMarketplace } from "@/server/redis/invalidate";
 import { changeBookingStatus } from "@/server/services/booking-service";
 import { bookFixedSlot, feeFromMode, openSlots, parseFee, replaceAvailability } from "@/server/services/schedule-service";
 import { ensureDraft } from "@/server/services/verification-service";
@@ -85,6 +87,10 @@ function extractLawyerSlotConfig(professionalData: unknown) {
 }
 
 export async function listLawyers(search: URLSearchParams) {
+  return withCache(`${CACHE_PREFIX}:lawyers:list:${stableQuery(search)}`, cacheTtl.list, () => loadLawyers(search));
+}
+
+async function loadLawyers(search: URLSearchParams) {
   const { page, pageSize, skip, take } = pageParams(search.get("page"));
   const q = search.get("q")?.trim();
   const feeMax = search.get("feeMax");
@@ -176,6 +182,10 @@ export async function listLawyers(search: URLSearchParams) {
 }
 
 export async function getPublicLawyer(userId: string) {
+  return withCache(`${CACHE_PREFIX}:lawyers:profile:${userId}`, cacheTtl.profile, () => loadPublicLawyer(userId));
+}
+
+async function loadPublicLawyer(userId: string) {
   const lawyer = await prisma.lawyerProfile.findFirst({
     where: approvedWhere({ userId }),
     select: publicLawyerSelect,
@@ -549,6 +559,7 @@ export async function saveLawyerProfile(
   } else {
     await ensureDraft(userId, "LAWYERS");
   }
+  await invalidateMarketplace("lawyers", userId);
   return profile;
 }
 
@@ -618,6 +629,7 @@ export async function saveLawyerAvailability(userId: string, rules: Parameters<t
   const profile = await prisma.lawyerProfile.findUnique({ where: { userId } });
   if (!profile) throw new AppError("Complete your professional profile first.", 400, "INCOMPLETE");
   await replaceAvailability(userId, profile.id, rules);
+  await invalidateMarketplace("lawyers", userId);
   return { saved: true };
 }
 

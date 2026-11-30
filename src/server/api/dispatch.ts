@@ -15,6 +15,7 @@ import { listSalons, listStylists, getSalon, salonSlots, bookSalon, saveSalonPro
 import { listCentres, getCentre, enroll, myEnrollments, saveCentre, addProgram, addBatch, addInstructor, awardBelt } from "@/server/services/martial-service";
 import { listEvents, getEvent, registerForEvent, myRegistrations, cancelRegistration, saveHost, saveEvent, reviewEvent } from "@/server/services/event-service";
 import * as venture from "@/server/services/venture-service";
+import { handleFitnessApi } from "@/server/api/fitness-routes";
 import { issueCheckInCode, redeemCheckIn } from "@/server/services/checkin-service";
 import { getConversation, listConversations, sendMessage, setBlocked } from "@/server/services/chat-service";
 import { createReview, doctorReviewsQuery, lawyerReviewsQuery, myReviews, replyToReview } from "@/server/services/review-service";
@@ -55,9 +56,22 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   const method = request.method;
   const [a, b, c, d] = path;
   const key = `${method} ${path.join("/")}`;
+  const fitnessResult = await handleFitnessApi(request, path, method);
+  if (fitnessResult !== undefined) return fitnessResult;
 
   if (key === "GET health") {
     return { status: "ok", service: "fight-d-fear" };
+  }
+  if (a === "media" && b && method === "GET") {
+    const file = await prisma.uploadedFile.findFirst({ where: { id: b, visibility: "PUBLIC" } });
+    if (!file || !file.mimeType.startsWith("image/")) throw new AppError("Image not found.", 404, "NOT_FOUND");
+    const bytes = await readStoredFile(file.storageKey);
+    return new NextResponse(new Uint8Array(bytes), {
+      headers: {
+        "Content-Type": file.mimeType,
+        "Cache-Control": "public, max-age=3600",
+      },
+    });
   }
   if (key === "GET ready") {
     await prisma.$queryRaw`SELECT 1`;
@@ -597,6 +611,16 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       ...resolvedOrder,
       sandboxProof: resolvedOrder.provider === "SANDBOX" ? sandboxProof(resolvedOrder.id) : null,
       razorpayKeyId: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || process.env.RAZORPAY_KEY_ID || null,
+      fitnessSummary: order.module === "FITNESS"
+        ? {
+            referenceType: order.referenceType,
+            acceptanceRequired: order.booking?.resourceType === "TRAINER_SESSION" || order.booking?.resourceType === "COACHING_SESSION",
+            providerName: order.booking?.provider.name || null,
+            service: order.booking?.resourceType || order.referenceType,
+            startsAt: order.booking?.startsAt || null,
+            mode: order.booking?.mode || null,
+          }
+        : null,
     };
   }
   if (key === "POST payments/sandbox/confirm") {

@@ -180,6 +180,7 @@ export async function requestDoctorRegistrationOtp(rawEmail: string, clientIp = 
 
 export async function verifyDoctorRegistrationOtp(rawEmail: string, code: string) {
   const email = rawEmail.toLowerCase().trim();
+  await rateLimit(`otp-verify:${email}`, 10, 15 * 60 * 1000);
   const otp = await prisma.otpCode.findFirst({
     where: { target: email, purpose: DOCTOR_OTP_PURPOSE },
     orderBy: { createdAt: "desc" },
@@ -294,6 +295,7 @@ export async function requestUserRegistrationOtp(rawEmail: string, clientIp = "u
 
 export async function verifyUserRegistrationOtp(rawEmail: string, code: string) {
   const email = rawEmail.toLowerCase().trim();
+  await rateLimit(`otp-verify:${email}`, 10, 15 * 60 * 1000);
   const otp = await prisma.otpCode.findFirst({
     where: { target: email, purpose: USER_OTP_PURPOSE },
     orderBy: { createdAt: "desc" },
@@ -490,6 +492,7 @@ export async function requestLawyerRegistrationOtp(rawEmail: string, clientIp = 
 
 export async function verifyLawyerRegistrationOtp(rawEmail: string, code: string) {
   const email = rawEmail.toLowerCase().trim();
+  await rateLimit(`otp-verify:${email}`, 10, 15 * 60 * 1000);
   const otp = await prisma.otpCode.findFirst({
     where: { target: email, purpose: LAWYER_OTP_PURPOSE },
     orderBy: { createdAt: "desc" },
@@ -721,6 +724,7 @@ export async function requestTrainerRegistrationOtp(rawEmail: string, clientIp =
 
 export async function verifyTrainerRegistrationOtp(rawEmail: string, code: string) {
   const email = rawEmail.toLowerCase().trim();
+  await rateLimit(`otp-verify:${email}`, 10, 15 * 60 * 1000);
   const otp = await prisma.otpCode.findFirst({
     where: { target: email, purpose: TRAINER_OTP_PURPOSE },
     orderBy: { createdAt: "desc" },
@@ -1006,6 +1010,7 @@ export async function requestOtp(email: string, purpose: string) {
 }
 
 export async function verifyOtp(email: string, code: string, purpose: string) {
+  await rateLimit(`otp-verify:${email.toLowerCase()}`, 10, 15 * 60 * 1000);
   const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
   if (!user) throw new AppError("The code is invalid or expired.", 400, "INVALID_OTP");
   const otp = await prisma.otpCode.findFirst({
@@ -1058,6 +1063,7 @@ export async function loginAccount(identifier: string, password: string, ip: str
 }
 
 export async function forgotPassword(email: string) {
+  await rateLimit(`forgot:${email.toLowerCase()}`, 5, 15 * 60 * 1000);
   const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
   if (!user) return { sent: true };
   const token = randomToken();
@@ -1078,6 +1084,7 @@ export async function forgotPassword(email: string) {
 }
 
 export async function resetPassword(token: string, password: string) {
+  await rateLimit(`reset:${hashSecret(token).slice(0, 24)}`, 8, 15 * 60 * 1000);
   try {
     assertPasswordStrength(password);
   } catch (error) {

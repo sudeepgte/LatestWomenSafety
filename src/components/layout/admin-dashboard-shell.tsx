@@ -285,8 +285,17 @@ export function AdminDashboardShell({
               <p className="text-sm font-black text-[var(--navy)]">Fight D Fear Platform Console</p>
             </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-4">
             <NotificationBell />
+            <div className="hidden sm:flex items-center gap-3 pl-3 border-l border-slate-200">
+              <span className="grid h-8 w-8 place-items-center rounded-full bg-[var(--rose-soft)] text-xs font-black text-[var(--primary-button)] border border-[var(--rose-border)]">
+                {mark || "A"}
+              </span>
+              <div className="text-left">
+                <span className="block text-xs font-bold text-slate-900 leading-tight">{name}</span>
+                <span className="block text-[10px] text-slate-500 font-semibold">{roleLabel}</span>
+              </div>
+            </div>
           </div>
         </header>
 

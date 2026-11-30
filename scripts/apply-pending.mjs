@@ -106,16 +106,14 @@ async function applyWithPg() {
 }
 
 async function main() {
-  const isPglite = !process.env.DATABASE_URL || process.env.DATABASE_URL.includes("5433");
-  if (isPglite) {
-    try {
-      await applyWithPGlite();
-      return;
-    } catch (e) {
-      console.log("Direct PGlite apply fallback to network pg:", e.message);
-    }
+  // The dev database is a PGlite process already listening on 5433.
+  // Opening .data/pglite a second time while that process is running
+  // corrupts catalog indexes, so apply through the live connection.
+  if (process.env.DATABASE_URL) {
+    await applyWithPg();
+    return;
   }
-  await applyWithPg();
+  await applyWithPGlite();
 }
 
 main().catch((err) => {

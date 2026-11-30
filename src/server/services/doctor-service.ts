@@ -5,6 +5,8 @@ import { WEEKDAYS } from "@/lib/locations";
 import { encryptSensitive, maskAccountNumber } from "@/lib/secrets";
 import { pageMeta, pageParams } from "@/lib/pagination";
 import { prisma } from "@/server/database/prisma";
+import { CACHE_PREFIX, cacheTtl, stableQuery, withCache } from "@/server/redis/cache";
+import { invalidateMarketplace } from "@/server/redis/invalidate";
 import { bookFixedSlot, feeFromMode, openSlots, parseFee, replaceAvailability } from "@/server/services/schedule-service";
 import { ensureDraft } from "@/server/services/verification-service";
 import { notifyAdmins } from "@/server/services/notification-service";
@@ -25,7 +27,18 @@ function approvedWhere(extra: Prisma.DoctorProfileWhereInput = {}): Prisma.Docto
   };
 }
 
+function withoutPayout<T extends { professionalData?: unknown }>(row: T): T {
+  if (!row.professionalData || typeof row.professionalData !== "object" || Array.isArray(row.professionalData)) return row;
+  const copy = { ...(row.professionalData as Record<string, unknown>) };
+  delete copy.payout;
+  return { ...row, professionalData: copy };
+}
+
 export async function listDoctors(search: URLSearchParams) {
+  return withCache(`${CACHE_PREFIX}:doctors:list:${stableQuery(search)}`, cacheTtl.list, () => loadDoctors(search));
+}
+
+async function loadDoctors(search: URLSearchParams) {
   const { page, pageSize, skip, take } = pageParams(search.get("page"));
   const q = search.get("q")?.trim();
   const feeMax = search.get("feeMax");
@@ -57,7 +70,7 @@ export async function listDoctors(search: URLSearchParams) {
     const all = await prisma.doctorProfile.findMany({ where, include: ratingInclude });
     const average = (rows: { rating: number }[]) => (rows.length ? rows.reduce((sum, row) => sum + row.rating, 0) / rows.length : 0);
     const ranked = [...all].sort((left, right) => average(right.user.reviewsReceived) - average(left.user.reviewsReceived) || left.user.name.localeCompare(right.user.name));
-    return { items: ranked.slice(skip, skip + take), ...pageMeta(all.length, page, pageSize) };
+    return { items: ranked.slice(skip, skip + take).map(withoutPayout), ...pageMeta(all.length, page, pageSize) };
   }
   const [total, items] = await prisma.$transaction([
     prisma.doctorProfile.count({ where }),
@@ -69,10 +82,14 @@ export async function listDoctors(search: URLSearchParams) {
       take,
     }),
   ]);
-  return { items, ...pageMeta(total, page, pageSize) };
+  return { items: items.map(withoutPayout), ...pageMeta(total, page, pageSize) };
 }
 
 export async function getPublicDoctor(userId: string) {
+  return withCache(`${CACHE_PREFIX}:doctors:profile:${userId}`, cacheTtl.profile, () => loadPublicDoctor(userId));
+}
+
+async function loadPublicDoctor(userId: string) {
   const doctor = await prisma.doctorProfile.findFirst({
     where: approvedWhere({ userId }),
     include: {
@@ -93,7 +110,7 @@ export async function getPublicDoctor(userId: string) {
     },
   });
   if (!doctor) throw new AppError("Doctor not found.", 404, "NOT_FOUND");
-  return doctor;
+  return withoutPayout(doctor);
 }
 
 function istDateKey(date: Date): string {
@@ -395,6 +412,7 @@ export async function saveDoctorProfile(
     await ensureDraft(userId, "DOCTORS");
   }
 
+  await invalidateMarketplace("doctors", userId);
   return profile;
 }
 
@@ -597,6 +615,7 @@ export async function saveDoctorAvailability(
     data: { professionalData: nextPd as Prisma.InputJsonValue },
   });
 
+  await invalidateMarketplace("doctors", userId);
   return { saved: true };
 }
 

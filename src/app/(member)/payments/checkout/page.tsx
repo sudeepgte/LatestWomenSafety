@@ -27,6 +27,14 @@ type Order = {
       lawyerProfile?: { practiceAreas: string; officeAddress: string; city: string } | null;
     };
   } | null;
+  fitnessSummary?: {
+    referenceType: string;
+    acceptanceRequired: boolean;
+    providerName: string | null;
+    service: string;
+    startsAt: string | null;
+    mode: string | null;
+  } | null;
 };
 
 declare global {
@@ -155,7 +163,7 @@ function CheckoutForm() {
       });
       push("Payment confirmed.", "ok");
       setOrder({ ...order, status: "PAID" });
-      setMessage("Booking confirmed!");
+      setMessage(order.module === "FITNESS" ? "Payment recorded. Open your fitness workspace for the booking status." : "Booking confirmed!");
       setSuccessModalOpen(true);
     } catch (error) {
       push(error instanceof Error ? error.message : "Payment failed.", "err");
@@ -164,12 +172,23 @@ function CheckoutForm() {
     }
   }
 
-  const isLawyerOrder = order?.module === "LAWYERS" || Boolean(order?.booking?.provider.lawyerProfile);
-  const providerTitle = isLawyerOrder ? "Advocate" : "Doctor";
-  const specialtyLabel = isLawyerOrder
+  const isFitnessOrder = order?.module === "FITNESS" || Boolean(order?.fitnessSummary);
+  const isLawyerOrder = !isFitnessOrder && (order?.module === "LAWYERS" || Boolean(order?.booking?.provider.lawyerProfile));
+  const providerTitle = isFitnessOrder ? "Coach" : isLawyerOrder ? "Advocate" : "Doctor";
+  const specialtyLabel = isFitnessOrder ? order?.fitnessSummary?.service : isLawyerOrder
     ? order?.booking?.provider.lawyerProfile?.practiceAreas
     : order?.booking?.provider.doctorProfile?.specialization;
-  const appointmentsHref = isLawyerOrder ? "/lawyers/consultations" : "/doctors/myAppointments";
+  const appointmentsHref = isFitnessOrder ? "/fitness/my-bookings" : isLawyerOrder ? "/lawyers/consultations" : "/doctors/myAppointments";
+  const successTitle = isFitnessOrder
+    ? order?.fitnessSummary?.acceptanceRequired
+      ? "Payment recorded"
+      : "Fitness purchase recorded"
+    : "Appointment Booked Successfully!";
+  const successBody = isFitnessOrder
+    ? order?.fitnessSummary?.acceptanceRequired
+      ? "Payment is confirmed. This session stays pending until the coach accepts it."
+      : "Payment is confirmed and your fitness purchase was updated."
+    : `Your appointment has been successfully booked and payment has been received. Your ${providerTitle.toLowerCase()} has been notified about your appointment.`;
 
   return (
     <>
@@ -259,10 +278,10 @@ function CheckoutForm() {
               <CheckCircle2 className="h-7 w-7" />
             </div>
             <h2 id="appointment-booked-title" className="mt-4 text-center text-xl font-bold text-[var(--navy)]">
-              Appointment Booked Successfully!
+              {successTitle}
             </h2>
             <p className="mt-2 text-center text-sm leading-6 text-[var(--text-gray)]">
-              Your appointment has been successfully booked and payment has been received. Your {providerTitle.toLowerCase()} has been notified about your appointment.
+              {successBody}
             </p>
             <dl className="mt-4 space-y-1.5 rounded-xl border border-line bg-[#f8fafc] p-3.5 text-xs">
               {order.booking ? (
@@ -301,7 +320,7 @@ function CheckoutForm() {
                 href={appointmentsHref}
                 className="bg-brand inline-flex w-full min-h-[44px] items-center justify-center text-sm font-bold"
               >
-                View My Appointments
+                {isFitnessOrder ? "View fitness bookings" : "View My Appointments"}
               </Link>
             </div>
           </div>

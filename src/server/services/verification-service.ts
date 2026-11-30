@@ -1,11 +1,14 @@
 import type { ModuleKey, Prisma, UserRole, VerificationStatus } from "@prisma/client";
 import { isDoctorProfileComplete } from "@/lib/doctor-profile";
+import { assessTrainerProfile, mergeTrainerProfile } from "@/lib/fitness-profile";
 import { isLawyerProfileComplete } from "@/lib/lawyer-profile";
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/server/database/prisma";
 import { audit } from "@/server/services/audit-service";
 import { sendEmail } from "@/server/services/email-service";
+import { sendFitnessEmail } from "@/server/email/fitness-email";
 import { notify, notifyAdmins } from "@/server/services/notification-service";
+import { invalidateModuleRecord } from "@/server/redis/invalidate";
 
 const ROLE_FOR_MODULE: Partial<Record<ModuleKey, UserRole>> = {
   DOCTORS: "DOCTOR",
@@ -48,6 +51,13 @@ export async function submitForReview(userId: string, module: ModuleKey) {
     const profile = await prisma.lawyerProfile.findUnique({ where: { userId } });
     const check = isLawyerProfileComplete(profile as Parameters<typeof isLawyerProfileComplete>[0]);
     if (!check.complete) {
+      throw new AppError(`Cannot submit incomplete profile. Missing: ${check.missing.join(", ")}`, 400, "INCOMPLETE");
+    }
+  }
+  if (module === "FITNESS") {
+    const profile = await prisma.fitnessTrainerProfile.findUnique({ where: { userId } });
+    const check = assessTrainerProfile(mergeTrainerProfile(profile?.professionalData));
+    if (!check.readyToSubmit) {
       throw new AppError(`Cannot submit incomplete profile. Missing: ${check.missing.join(", ")}`, 400, "INCOMPLETE");
     }
   }
@@ -111,6 +121,28 @@ export async function reviewVerification(input: {
     throw new AppError("Please provide a reason or instructions for this decision.", 400, "NOTE_REQUIRED");
   }
   if (input.decision === "APPROVED" && request.status === "APPROVED") {
+    if (request.module === "FITNESS") {
+      const trainerProfile = await prisma.fitnessTrainerProfile.findUnique({ where: { userId: request.userId } });
+      if (trainerProfile) {
+        const data = mergeTrainerProfile(trainerProfile.professionalData);
+        const check = assessTrainerProfile(data);
+        if (!check.readyToSubmit) {
+          throw new AppError(`Cannot publish an incomplete trainer profile. Missing: ${check.missing.join(", ")}`, 400, "INCOMPLETE_PROFILE");
+        }
+        const published = mergeTrainerProfile(data);
+        published.publicSnapshot = null;
+        published.credentialReviewPending = false;
+        data.publicSnapshot = published;
+        data.credentialReviewPending = false;
+        await prisma.fitnessTrainerProfile.update({
+          where: { userId: request.userId },
+          data: { professionalData: data as unknown as Prisma.InputJsonValue },
+        });
+        await audit({ actorId: input.actorId, action: "FITNESS_PROFILE_REPUBLISHED", resourceType: "FitnessTrainerProfile", resourceId: trainerProfile.id, reason: input.note });
+      }
+      await invalidateModuleRecord(request.module, request.userId);
+      return request;
+    }
     throw new AppError("This profile has already been approved.", 409, "ALREADY_APPROVED");
   }
   const status = input.decision as VerificationStatus;
@@ -134,6 +166,25 @@ export async function reviewVerification(input: {
         const check = isLawyerProfileComplete(lawyerProfile as Parameters<typeof isLawyerProfileComplete>[0]);
         if (!check.complete) {
           throw new AppError(`Cannot approve incomplete lawyer profile. Missing: ${check.missing.join(", ")}`, 400, "INCOMPLETE_PROFILE");
+        }
+      }
+      if (request.module === "FITNESS") {
+        const trainerProfile = await tx.fitnessTrainerProfile.findUnique({ where: { userId: request.userId } });
+        const data = mergeTrainerProfile(trainerProfile?.professionalData);
+        const check = assessTrainerProfile(data);
+        if (!check.readyToSubmit) {
+          throw new AppError(`Cannot approve an incomplete trainer profile. Missing: ${check.missing.join(", ")}`, 400, "INCOMPLETE_PROFILE");
+        }
+        const published = mergeTrainerProfile(data);
+        published.publicSnapshot = null;
+        published.credentialReviewPending = false;
+        data.publicSnapshot = published;
+        data.credentialReviewPending = false;
+        if (trainerProfile) {
+          await tx.fitnessTrainerProfile.update({
+            where: { userId: request.userId },
+            data: { professionalData: data as unknown as Prisma.InputJsonValue },
+          });
         }
       }
       if (request.module === "LAWYERS") {
@@ -168,7 +219,7 @@ export async function reviewVerification(input: {
         });
       }
     }
-    if (status === "SUSPENDED") {
+    if (status === "SUSPENDED" && request.module !== "FITNESS") {
       await tx.user.update({ where: { id: request.userId }, data: { status: "SUSPENDED" } });
     }
     return row;
@@ -234,13 +285,43 @@ export async function reviewVerification(input: {
     }
   }
 
+  if (request.module === "FITNESS") {
+    const loginUrl = `${process.env.APP_ORIGIN || "http://localhost:3000"}/fitness/trainer/login`;
+    if (status === "APPROVED") {
+      await sendFitnessEmail(request.user.email, "Your Coach Studio profile has been approved", [
+        `Dear ${request.user.name},`,
+        "Your fitness trainer profile has been approved. Coach Studio tools and your public profile are now available.",
+        `Sign in at ${loginUrl}.`,
+      ]);
+    } else if (status === "CHANGES_REQUESTED") {
+      await sendFitnessEmail(request.user.email, "Changes requested on your coach profile", [
+        `Dear ${request.user.name},`,
+        "The review team asked for updates before your coach profile can be approved.",
+        `Feedback: ${input.note || "Review the note in your verification page."}`,
+        `Update and resubmit at ${loginUrl}.`,
+      ]);
+    } else if (status === "REJECTED") {
+      await sendFitnessEmail(request.user.email, "Coach profile was not approved", [
+        `Dear ${request.user.name},`,
+        "Your coach profile was not approved.",
+        `Reason: ${input.note || "See your verification page for the administrative reason."}`,
+      ]);
+    } else if (status === "SUSPENDED") {
+      await sendFitnessEmail(request.user.email, "Coach Studio access suspended", [
+        `Dear ${request.user.name},`,
+        "Your Coach Studio cannot accept new bookings while it is suspended. Existing records are retained.",
+        `Reason: ${input.note || "See your verification page."}`,
+      ]);
+    }
+  }
+
   const type = status === "APPROVED" ? "APPROVED" : status === "CHANGES_REQUESTED" ? "CHANGES_REQUESTED" : "REJECTED";
   await notify({
     userId: request.userId,
     type,
     title: `Profile ${status.replaceAll("_", " ").toLowerCase()}`,
     body: input.note?.slice(0, 180) || "Your verification status changed. Open your dashboard for details.",
-    href: "/notifications",
+    href: request.module === "FITNESS" ? "/fitness/trainer/verification-status" : "/notifications",
   });
   await audit({
     actorId: input.actorId,
@@ -249,6 +330,7 @@ export async function reviewVerification(input: {
     resourceId: request.id,
     reason: input.note,
   });
+  await invalidateModuleRecord(request.module, request.userId);
   return updated;
 }
 

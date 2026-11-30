@@ -5,6 +5,8 @@ import { prisma } from "@/server/database/prisma";
 import { audit } from "@/server/services/audit-service";
 import { enqueue } from "@/server/services/job-service";
 import { notify } from "@/server/services/notification-service";
+import { invalidateModuleRecord } from "@/server/redis/invalidate";
+import { publishUserEvent } from "@/server/redis/pubsub";
 import { attachProviderOrder, createPaymentOrder } from "@/server/services/payment-service";
 
 type Tx = Prisma.TransactionClient;
@@ -131,8 +133,17 @@ export async function createReservedBooking(input: {
 
   if (created.paymentOrder) {
     created.paymentOrder = await attachProviderOrder(created.paymentOrder);
-    await enqueue("EXPIRE_BOOKING", { bookingId: created.id }, new Date(Date.now() + 15 * 60 * 1000));
+    await enqueue("EXPIRE_BOOKING", { bookingId: created.id }, new Date(Date.now() + 15 * 60 * 1000), { jobId: `expire-booking-${created.id}` });
   }
+  await enqueue(
+    "REMINDER",
+    { kind: "booking", bookingId: created.id },
+    new Date(created.startsAt.getTime() - 60 * 60 * 1000),
+    { jobId: `reminder-booking-${created.id}` },
+  ).catch((error) => console.error(`Reminder was not queued: ${error instanceof Error ? error.message : "unknown error"}`));
+  await invalidateModuleRecord(input.module, input.providerId);
+  await publishUserEvent(input.memberId, { kind: "booking", module: input.module, id: created.id, status: created.status });
+  await publishUserEvent(input.providerId, { kind: "booking", module: input.module, id: created.id, status: created.status });
   await notify({
     userId: input.providerId,
     type: "BOOKING_CREATED",
@@ -268,6 +279,9 @@ export async function changeBookingStatus(input: {
     resourceId: booking.id,
     reason: input.reason,
   });
+  await invalidateModuleRecord(booking.module, booking.providerId);
+  await publishUserEvent(booking.memberId, { kind: "booking", module: booking.module, id: booking.id, status: input.next });
+  await publishUserEvent(booking.providerId, { kind: "booking", module: booking.module, id: booking.id, status: input.next });
   return updated;
 }
 

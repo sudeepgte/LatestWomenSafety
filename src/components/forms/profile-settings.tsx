@@ -338,6 +338,8 @@ export function ProfileSettings({ initial }: { initial: MemberProfileInitialData
                     longitude={form.longitude}
                     mapAddress={form.mapAddress}
                     googleMapsUrl=""
+                    title="Select Personal Location"
+                    emptyLabel="No personal location selected yet."
                     onSelect={(loc) => {
                       setField("latitude", loc.latitude);
                       setField("longitude", loc.longitude);
@@ -416,6 +418,8 @@ export function ProfileSettings({ initial }: { initial: MemberProfileInitialData
                     longitude={form.emergencyLongitude}
                     mapAddress={form.emergencyLocation}
                     googleMapsUrl=""
+                    title="Select Emergency Contact Location"
+                    emptyLabel="No emergency contact location selected yet."
                     onSelect={(loc) => {
                       setField("emergencyLatitude", loc.latitude);
                       setField("emergencyLongitude", loc.longitude);

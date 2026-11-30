@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import {
+  Dumbbell,
+  Activity,
   Bell,
   CalendarDays,
   CircleUser,
@@ -28,7 +30,7 @@ import { LogoutButton } from "@/components/forms/logout-button";
 import { NotificationBell } from "@/components/navigation/notification-bell";
 import { BrandLogo } from "@/components/common/brand-logo";
 
-export type NavItem = { href: string; label: string; icon?: string };
+export type NavItem = { href: string; label: string; icon?: string; badge?: number };
 export type NavGroup = { label: string; items: NavItem[] };
 
 const ICONS: Record<string, LucideIcon> = {
@@ -47,10 +49,15 @@ const ICONS: Record<string, LucideIcon> = {
   reviews: Star,
   notifications: Bell,
   support: LifeBuoy,
+  sessions: CalendarDays,
+  classes: Dumbbell,
+  packages: Wallet,
+  attendance: ClipboardList,
+  progress: Activity,
 };
 
 function isActive(pathname: string, href: string) {
-  if (href === "/doctors/dashboard" || href === "/admin/dashboard" || href === "/dashboard" || href === "/partner") {
+  if (href === "/doctors/dashboard" || href === "/admin/dashboard" || href === "/dashboard" || href === "/partner" || href === "/fitness/trainer/dashboard") {
     return pathname === href;
   }
   return pathname === href || pathname.startsWith(`${href}/`);
@@ -65,6 +72,9 @@ export function DashboardShell({
   links,
   groups,
   lockedHrefs,
+  headerExtra,
+  sidebarExtra,
+  logoutRedirect,
   children,
 }: {
   homeHref: string;
@@ -75,6 +85,9 @@ export function DashboardShell({
   links: NavItem[];
   groups?: NavGroup[];
   lockedHrefs?: string[];
+  headerExtra?: React.ReactNode;
+  sidebarExtra?: React.ReactNode;
+  logoutRedirect?: string;
   children: React.ReactNode;
 }) {
   const lockedSet = new Set(lockedHrefs || []);
@@ -143,6 +156,7 @@ export function DashboardShell({
                     >
                       {Icon ? <Icon className="h-4 w-4 shrink-0" aria-hidden="true" /> : null}
                       <span className={collapsed ? "lg:sr-only" : ""}>{item.label}</span>
+                      {!collapsed && item.badge ? <span className="ml-auto rounded-full bg-[var(--rose-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--primary-button)]">{item.badge}</span> : null}
                     </Link>
                   );
                 })}
@@ -150,6 +164,11 @@ export function DashboardShell({
             </div>
           ))}
         </nav>
+        {sidebarExtra && !collapsed && (
+          <div className="shrink-0 px-2.5 py-1.5 border-t border-line/60">
+            {sidebarExtra}
+          </div>
+        )}
         <div className="shrink-0 border-t border-line p-2.5">
           <div className={`mb-2.5 flex items-center gap-3 rounded-xl px-2 py-1.5 ${collapsed ? "lg:justify-center" : ""}`}>
             {avatarUrl ? (
@@ -168,7 +187,7 @@ export function DashboardShell({
           </div>
           <LogoutButton
             className="w-full"
-            redirectTo={homeHref === "/doctors/dashboard" ? "/doctors/login?signedOut=1" : "/"}
+            redirectTo={logoutRedirect || (homeHref === "/doctors/dashboard" ? "/doctors/login?signedOut=1" : "/")}
           />
         </div>
       </aside>
@@ -181,6 +200,7 @@ export function DashboardShell({
             <p className="truncate text-sm font-semibold text-[var(--navy)]">{current?.label || roleLabel}</p>
             <p className="truncate text-xs text-muted">{roleLabel}</p>
           </div>
+          {headerExtra}
           <div className="ml-auto"><NotificationBell /></div>
         </header>
         <div className="px-4 py-6 lg:px-8 lg:py-8">{children}</div>
