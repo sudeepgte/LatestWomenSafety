@@ -8,10 +8,12 @@ import { createSession, toPublicUser } from "@/server/auth/session";
 import { prisma } from "@/server/database/prisma";
 import { rateLimit } from "@/server/security/rate-limit";
 import { audit } from "@/server/services/audit-service";
-import { notify } from "@/server/services/notification-service";
+import { notify, notifyAdmins } from "@/server/services/notification-service";
 import { sendEmail } from "@/server/services/email-service";
 import { enqueue } from "@/server/services/job-service";
 import { renderOtpEmail } from "@/server/email/otp-template";
+import { createEmptyEntrepreneurData } from "@/lib/entrepreneur-profile";
+import { createEmptyInvestorData } from "@/lib/investor-profile";
 
 const ROLE_MODULE: Partial<Record<UserRole, ModuleKey>> = {
   DOCTOR: "DOCTORS",
@@ -156,11 +158,11 @@ export async function requestDoctorRegistrationOtp(rawEmail: string, clientIp = 
       attachments: [emailContent.attachment],
     });
     if (!result.delivered && process.env.APP_ENV === "production") {
-      await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+      await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => { });
       throw new AppError("Email service is not configured. Please contact support.", 503, "SMTP_NOT_CONFIGURED");
     }
   } catch (error) {
-    await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+    await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => { });
     if (error instanceof AppError) throw error;
     throw new AppError(
       "Failed to send OTP email. Please check your email address or try again later.",
@@ -275,11 +277,11 @@ export async function requestUserRegistrationOtp(rawEmail: string, clientIp = "u
       attachments: [emailContent.attachment],
     });
     if (!result.delivered && process.env.APP_ENV === "production") {
-      await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+      await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => { });
       throw new AppError("Email service is not configured. Please contact support.", 503, "SMTP_NOT_CONFIGURED");
     }
   } catch (error) {
-    await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+    await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => { });
     if (error instanceof AppError) throw error;
     throw new AppError("Failed to send OTP email. Please try again later.", 502, "EMAIL_DELIVERY_FAILED");
   }
@@ -472,11 +474,11 @@ export async function requestLawyerRegistrationOtp(rawEmail: string, clientIp = 
       attachments: [emailContent.attachment],
     });
     if (!result.delivered && process.env.APP_ENV === "production") {
-      await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+      await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => { });
       throw new AppError("Email service is not configured. Please contact support.", 503, "SMTP_NOT_CONFIGURED");
     }
   } catch (error) {
-    await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+    await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => { });
     if (error instanceof AppError) throw error;
     throw new AppError("Failed to send OTP email. Please try again later.", 502, "EMAIL_DELIVERY_FAILED");
   }
@@ -706,11 +708,11 @@ export async function requestEventHostRegistrationOtp(rawEmail: string, clientIp
     const result = await sendEmail(email, subject, body);
     delivered = result.delivered;
     if (!result.delivered && process.env.APP_ENV === "production") {
-      await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+      await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => { });
       throw new AppError("Email service is not configured. Please contact support.", 503, "SMTP_NOT_CONFIGURED");
     }
   } catch (error) {
-    await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+    await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => { });
     if (error instanceof AppError) throw error;
     throw new AppError(
       "Failed to send OTP email. Please check your email address or try again later.",
@@ -853,6 +855,455 @@ export async function registerEventHostAccount(input: {
   };
 }
 
+const ENTREPRENEUR_OTP_PURPOSE = "ENTREPRENEUR_REGISTRATION";
+const ENTREPRENEUR_OTP_TTL_MS = 10 * 60 * 1000;
+const ENTREPRENEUR_OTP_COOLDOWN_MS = 30 * 1000;
+
+export async function requestEntrepreneurRegistrationOtp(rawEmail: string, clientIp = "unknown") {
+  const email = rawEmail.toLowerCase().trim();
+  await rateLimit(`entrepreneur-otp-ip:${clientIp}`, 20, 15 * 60 * 1000);
+  await rateLimit(`entrepreneur-otp:${email}`, 8, 15 * 60 * 1000);
+
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) {
+    throw new AppError("An account with this email already exists.", 409, "EMAIL_IN_USE");
+  }
+
+  const recentOtp = await prisma.otpCode.findFirst({
+    where: {
+      target: email,
+      purpose: ENTREPRENEUR_OTP_PURPOSE,
+      createdAt: { gt: new Date(Date.now() - ENTREPRENEUR_OTP_COOLDOWN_MS) },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  if (recentOtp) {
+    const elapsedMs = Date.now() - recentOtp.createdAt.getTime();
+    const waitSeconds = Math.max(1, Math.ceil((ENTREPRENEUR_OTP_COOLDOWN_MS - elapsedMs) / 1000));
+    throw new AppError(`Please wait ${waitSeconds} seconds before requesting a new OTP.`, 429, "OTP_COOLDOWN");
+  }
+
+  const now = new Date();
+  await prisma.otpCode.updateMany({
+    where: {
+      target: email,
+      purpose: ENTREPRENEUR_OTP_PURPOSE,
+      consumedAt: null,
+      expiresAt: { gt: now },
+    },
+    data: { expiresAt: now },
+  });
+
+  const code = randomOtp();
+  const otpRow = await prisma.otpCode.create({
+    data: {
+      userId: null,
+      target: email,
+      purpose: ENTREPRENEUR_OTP_PURPOSE,
+      codeHash: hashSecret(code),
+      expiresAt: new Date(Date.now() + ENTREPRENEUR_OTP_TTL_MS),
+    },
+  });
+
+  const subject = "Your Fight D Fear Entrepreneur Registration OTP";
+  const body = [
+    "Hello,",
+    "",
+    `Your 6-digit verification OTP for Fight D Fear Entrepreneur registration is: ${code}`,
+    "",
+    "This OTP is valid for 10 minutes. Do not share it with anyone.",
+    "",
+    "Best Regards,",
+    "Fight D Fear Team",
+  ].join("\n");
+
+  let delivered = false;
+  try {
+    const result = await sendEmail(email, subject, body);
+    delivered = result.delivered;
+    if (!result.delivered && process.env.APP_ENV === "production") {
+      await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => { });
+      throw new AppError("Email service is not configured. Please contact support.", 503, "SMTP_NOT_CONFIGURED");
+    }
+  } catch (error) {
+    await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => { });
+    if (error instanceof AppError) throw error;
+    throw new AppError(
+      "Failed to send OTP email. Please check your email address or try again later.",
+      502,
+      "EMAIL_DELIVERY_FAILED",
+    );
+  }
+
+  return {
+    sent: true,
+    email,
+    cooldownSeconds: 30,
+    expiresInSeconds: 600,
+    message: "OTP has been sent to your email address. Valid for 10 minutes.",
+    ...(!delivered && process.env.NODE_ENV !== "production" ? { devOtp: code } : {}),
+  };
+}
+
+export async function verifyEntrepreneurRegistrationOtp(rawEmail: string, code: string) {
+  const email = rawEmail.toLowerCase().trim();
+  const otp = await prisma.otpCode.findFirst({
+    where: { target: email, purpose: ENTREPRENEUR_OTP_PURPOSE },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (!otp || otp.consumedAt || otp.expiresAt.getTime() <= Date.now()) {
+    throw new AppError("The OTP is invalid or has expired.", 400, "INVALID_OTP");
+  }
+  if (otp.attempts >= 5) {
+    throw new AppError("Too many incorrect OTP attempts. Please request a new OTP.", 429, "OTP_ATTEMPTS_EXCEEDED");
+  }
+  if (!secretsMatch(otp.codeHash, code)) {
+    await prisma.otpCode.update({ where: { id: otp.id }, data: { attempts: { increment: 1 } } });
+    throw new AppError("Incorrect OTP. Please try again.", 400, "INVALID_OTP");
+  }
+
+  await prisma.otpCode.update({
+    where: { id: otp.id },
+    data: { consumedAt: new Date() },
+  });
+
+  const emailVerificationToken = signDoctorEmailToken(email, otp.id);
+  return {
+    verified: true,
+    email,
+    emailVerificationToken,
+    message: "Email verified successfully.",
+  };
+}
+
+export async function registerEntrepreneurAccount(input: {
+  name: string;
+  email: string;
+  phone: string;
+  password: string;
+  confirmPassword: string;
+  emailVerificationToken: string;
+  clientIp?: string;
+}) {
+  const email = input.email.toLowerCase().trim();
+  const ip = input.clientIp || "unknown";
+  await rateLimit(`register:${ip}`, 20, 15 * 60 * 1000);
+  await rateLimit(`register-email:${email}`, 5, 15 * 60 * 1000);
+
+  const parsedToken = parseDoctorEmailToken(email, input.emailVerificationToken);
+  if (!parsedToken) {
+    throw new AppError("Please verify your email address with OTP before creating your account.", 400, "EMAIL_NOT_VERIFIED");
+  }
+  const verifiedOtp = await prisma.otpCode.findUnique({ where: { id: parsedToken.otpId } });
+  if (
+    !verifiedOtp ||
+    verifiedOtp.target !== email ||
+    verifiedOtp.purpose !== ENTREPRENEUR_OTP_PURPOSE ||
+    !verifiedOtp.consumedAt ||
+    verifiedOtp.consumedAt.getTime() < Date.now() - 30 * 60 * 1000
+  ) {
+    throw new AppError("Email OTP verification has expired. Please verify your email again.", 400, "EMAIL_NOT_VERIFIED");
+  }
+
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) {
+    throw new AppError("An account with this email already exists.", 409, "EMAIL_IN_USE");
+  }
+  const cleanPhone = input.phone.trim().replace(/[\s()-]/g, "");
+  const existingPhone = await prisma.user.findUnique({ where: { phone: cleanPhone } });
+  if (existingPhone) {
+    throw new AppError("An account with this mobile number already exists.", 409, "PHONE_IN_USE");
+  }
+
+  assertPasswordStrength(input.password);
+  const passwordHash = await hashPassword(input.password);
+  const initialData = createEmptyEntrepreneurData({
+    fullName: input.name.trim(),
+    email,
+    phone: cleanPhone,
+  });
+
+  const user = await prisma.$transaction(async (tx) => {
+    const newUser = await tx.user.create({
+      data: {
+        name: input.name.trim(),
+        email,
+        phone: cleanPhone,
+        passwordHash,
+        role: "ENTREPRENEUR",
+        status: "PENDING_VERIFICATION",
+        emailVerified: true,
+        entrepreneurProfile: {
+          create: {
+            bio: "",
+            businessName: "",
+            category: "",
+            stage: "EARLY",
+            description: "",
+            professionalData: initialData as any,
+          },
+        },
+      },
+    });
+
+    await tx.verificationRequest.create({
+      data: { userId: newUser.id, module: "ENTREPRENEURS", status: "INCOMPLETE" },
+    });
+
+    return newUser;
+  });
+
+  await Promise.all([
+    notify({
+      userId: user.id,
+      type: "REGISTRATION",
+      title: "Registration successful",
+      body: "Your entrepreneur account has been created. Complete your 6-step business profile to submit for verification.",
+      href: "/entrepreneur/profile-completion",
+    }),
+    notifyAdmins({
+      type: "REGISTRATION",
+      title: "New entrepreneur registration",
+      body: `${user.name} (${user.email}) registered as a new entrepreneur.`,
+      href: `/admin/entrepreneur-application/${user.id}`,
+    }),
+  ]);
+
+  await audit({ actorId: user.id, action: "REGISTER", resourceType: "User", resourceId: user.id });
+
+  return {
+    userId: user.id,
+    email: user.email,
+    message: "Your entrepreneur account has been created successfully. You can now sign in and complete your business profile.",
+  };
+}
+
+const INVESTOR_OTP_PURPOSE = "INVESTOR_REGISTRATION";
+const INVESTOR_OTP_TTL_MS = 5 * 60 * 1000;
+const INVESTOR_OTP_COOLDOWN_MS = 30 * 1000;
+
+export async function requestInvestorRegistrationOtp(rawEmail: string, clientIp = "unknown") {
+  const email = rawEmail.toLowerCase().trim();
+  await rateLimit(`investor-otp-ip:${clientIp}`, 20, 15 * 60 * 1000);
+  await rateLimit(`investor-otp:${email}`, 8, 15 * 60 * 1000);
+
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) {
+    throw new AppError("An account with this email already exists.", 409, "EMAIL_IN_USE");
+  }
+
+  const recentOtp = await prisma.otpCode.findFirst({
+    where: {
+      target: email,
+      purpose: INVESTOR_OTP_PURPOSE,
+      createdAt: { gt: new Date(Date.now() - INVESTOR_OTP_COOLDOWN_MS) },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  if (recentOtp) {
+    const elapsedMs = Date.now() - recentOtp.createdAt.getTime();
+    const waitSeconds = Math.max(1, Math.ceil((INVESTOR_OTP_COOLDOWN_MS - elapsedMs) / 1000));
+    throw new AppError(`Please wait ${waitSeconds} seconds before requesting a new OTP.`, 429, "OTP_COOLDOWN");
+  }
+
+  const now = new Date();
+  await prisma.otpCode.updateMany({
+    where: {
+      target: email,
+      purpose: INVESTOR_OTP_PURPOSE,
+      consumedAt: null,
+      expiresAt: { gt: now },
+    },
+    data: { expiresAt: now },
+  });
+
+  const code = randomOtp();
+  const otpRow = await prisma.otpCode.create({
+    data: {
+      userId: null,
+      target: email,
+      purpose: INVESTOR_OTP_PURPOSE,
+      codeHash: hashSecret(code),
+      expiresAt: new Date(Date.now() + INVESTOR_OTP_TTL_MS),
+    },
+  });
+
+  const subject = "Your Fight D Fear Investor Registration OTP";
+  const body = [
+    "Hello,",
+    "",
+    `Your 6-digit verification OTP for Fight D Fear Investor registration is: ${code}`,
+    "",
+    "This OTP is valid for 5 minutes. Do not share it with anyone.",
+    "",
+    "Best Regards,",
+    "Fight D Fear Team",
+  ].join("\n");
+
+  let delivered = false;
+  try {
+    const result = await sendEmail(email, subject, body);
+    delivered = result.delivered;
+    if (!result.delivered && process.env.APP_ENV === "production") {
+      await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+      throw new AppError("Email service is not configured. Please contact support.", 503, "SMTP_NOT_CONFIGURED");
+    }
+  } catch (error) {
+    await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+    if (error instanceof AppError) throw error;
+    throw new AppError("Failed to send OTP email. Please check your email address or try again later.", 502, "EMAIL_DELIVERY_FAILED");
+  }
+
+  return {
+    sent: true,
+    email,
+    cooldownSeconds: 30,
+    expiresInSeconds: 300,
+    message: "OTP has been sent to your email address. Valid for 5 minutes.",
+    ...(!delivered && process.env.NODE_ENV !== "production" ? { devOtp: code } : {}),
+  };
+}
+
+export async function verifyInvestorRegistrationOtp(rawEmail: string, code: string) {
+  const email = rawEmail.toLowerCase().trim();
+  const otp = await prisma.otpCode.findFirst({
+    where: { target: email, purpose: INVESTOR_OTP_PURPOSE },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (!otp || otp.consumedAt || otp.expiresAt.getTime() <= Date.now()) {
+    throw new AppError("The OTP is invalid or has expired.", 400, "INVALID_OTP");
+  }
+  if (otp.attempts >= 5) {
+    throw new AppError("Too many incorrect OTP attempts. Please request a new OTP.", 429, "OTP_ATTEMPTS_EXCEEDED");
+  }
+  if (!secretsMatch(otp.codeHash, code)) {
+    await prisma.otpCode.update({ where: { id: otp.id }, data: { attempts: { increment: 1 } } });
+    throw new AppError("Incorrect OTP. Please try again.", 400, "INVALID_OTP");
+  }
+
+  await prisma.otpCode.update({
+    where: { id: otp.id },
+    data: { consumedAt: new Date() },
+  });
+
+  const emailVerificationToken = signDoctorEmailToken(email, otp.id);
+  return {
+    verified: true,
+    email,
+    emailVerificationToken,
+    message: "Email verified successfully.",
+  };
+}
+
+export async function registerInvestorAccount(input: {
+  name: string;
+  email: string;
+  phone: string;
+  countryCode?: string;
+  password: string;
+  confirmPassword: string;
+  emailVerificationToken: string;
+  clientIp?: string;
+}) {
+  const email = input.email.toLowerCase().trim();
+  const ip = input.clientIp || "unknown";
+  await rateLimit(`register:${ip}`, 20, 15 * 60 * 1000);
+  await rateLimit(`register-email:${email}`, 5, 15 * 60 * 1000);
+
+  const parsedToken = parseDoctorEmailToken(email, input.emailVerificationToken);
+  if (!parsedToken) {
+    throw new AppError("Please verify your email address with OTP before creating your account.", 400, "EMAIL_NOT_VERIFIED");
+  }
+  const verifiedOtp = await prisma.otpCode.findUnique({ where: { id: parsedToken.otpId } });
+  if (
+    !verifiedOtp ||
+    verifiedOtp.target !== email ||
+    verifiedOtp.purpose !== INVESTOR_OTP_PURPOSE ||
+    !verifiedOtp.consumedAt ||
+    verifiedOtp.consumedAt.getTime() < Date.now() - 30 * 60 * 1000
+  ) {
+    throw new AppError("Email OTP verification has expired. Please verify your email again.", 400, "EMAIL_NOT_VERIFIED");
+  }
+
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) {
+    throw new AppError("An account with this email already exists.", 409, "EMAIL_IN_USE");
+  }
+  const rawClean = input.phone.trim().replace(/[\s()-]/g, "");
+  const cleanPhone = rawClean.startsWith("+") ? rawClean : `${input.countryCode || "+91"}${rawClean}`;
+  const existingPhone = await prisma.user.findUnique({ where: { phone: cleanPhone } });
+  if (existingPhone) {
+    throw new AppError("An account with this mobile number already exists.", 409, "PHONE_IN_USE");
+  }
+
+  assertPasswordStrength(input.password);
+  const passwordHash = await hashPassword(input.password);
+  const nowIso = new Date().toISOString();
+  const initialData = createEmptyInvestorData({
+    fullName: input.name.trim(),
+    email,
+    phone: cleanPhone,
+    termsAcceptedAt: nowIso,
+    privacyAcceptedAt: nowIso,
+  });
+
+  const user = await prisma.$transaction(async (tx) => {
+    const newUser = await tx.user.create({
+      data: {
+        name: input.name.trim(),
+        email,
+        phone: cleanPhone,
+        passwordHash,
+        role: "INVESTOR",
+        status: "PENDING_VERIFICATION",
+        emailVerified: true,
+        investorProfile: {
+          create: {
+            background: "",
+            industries: "",
+            minMinor: 100000,
+            maxMinor: 10000000,
+            bio: "",
+            professionalData: initialData as any,
+          },
+        },
+      },
+    });
+
+    await tx.verificationRequest.create({
+      data: { userId: newUser.id, module: "INVESTORS", status: "INCOMPLETE" },
+    });
+
+    return newUser;
+  });
+
+  await Promise.all([
+    notify({
+      userId: user.id,
+      type: "REGISTRATION",
+      title: "Registration successful",
+      body: "Your investor account has been created. Complete your 6-step investor profile to submit for verification.",
+      href: "/investor/complete-profile",
+    }),
+    notifyAdmins({
+      type: "REGISTRATION",
+      title: "New investor registration",
+      body: `${user.name} (${user.email}) registered as a new investor.`,
+      href: `/admin/investor-application/${user.id}`,
+    }),
+  ]);
+
+  await audit({ actorId: user.id, action: "REGISTER", resourceType: "User", resourceId: user.id });
+
+  return {
+    userId: user.id,
+    email: user.email,
+    message: "Your investor account has been created successfully. You can now sign in and complete your investor profile.",
+  };
+}
+
 export async function requestTrainerRegistrationOtp(rawEmail: string, clientIp = "unknown") {
   const email = rawEmail.toLowerCase().trim();
   await rateLimit(`trainer-otp-ip:${clientIp}`, 20, 15 * 60 * 1000);
@@ -917,11 +1368,11 @@ export async function requestTrainerRegistrationOtp(rawEmail: string, clientIp =
       attachments: [emailContent.attachment],
     });
     if (!result.delivered && process.env.APP_ENV === "production") {
-      await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+      await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => { });
       throw new AppError("Email service is not configured. Please contact support.", 503, "SMTP_NOT_CONFIGURED");
     }
   } catch (error) {
-    await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+    await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => { });
     if (error instanceof AppError) throw error;
     throw new AppError("Failed to send OTP email. Please try again later.", 502, "EMAIL_DELIVERY_FAILED");
   }
@@ -1273,6 +1724,43 @@ export async function loginAccount(identifier: string, password: string, ip: str
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   await createSession(user.id);
   await audit({ actorId: user.id, action: "LOGIN", resourceType: "User", resourceId: user.id });
+  if (user.role === "ENTREPRENEUR") {
+    const ver = await prisma.verificationRequest.findUnique({
+      where: { userId_module: { userId: user.id, module: "ENTREPRENEURS" } },
+      select: { status: true },
+    });
+    await notify({
+      userId: user.id,
+      type: "GENERAL",
+      title: "Login successful",
+      body: "You signed in to your Fight D Fear Entrepreneur account.",
+      href: "/entrepreneur/dashboard",
+    }).catch(() => { });
+    if (!ver || ver.status === "INCOMPLETE" || ver.status === "DRAFT") {
+      await notify({
+        userId: user.id,
+        type: "REMINDER",
+        title: "Profile completion reminder",
+        body: "Complete all 6 sections of your entrepreneur profile and submit for admin verification.",
+        href: "/entrepreneur/profile-completion",
+      }).catch(() => { });
+    }
+  }
+  if (user.role === "INVESTOR") {
+    const ver = await prisma.verificationRequest.findUnique({
+      where: { userId_module: { userId: user.id, module: "INVESTORS" } },
+      select: { status: true },
+    });
+    if (!ver || ver.status === "INCOMPLETE" || ver.status === "DRAFT") {
+      await notify({
+        userId: user.id,
+        type: "REMINDER",
+        title: "Profile completion reminder",
+        body: "Complete all 6 sections of your investor profile and submit for admin verification.",
+        href: "/investor/complete-profile",
+      }).catch(() => {});
+    }
+  }
   return { user: toPublicUser(user) };
 }
 

@@ -17,6 +17,7 @@ export async function EventHostShell({ children }: { children: React.ReactNode }
   const pData = (host?.professionalData as EventHostProfessionalData | null) ?? null;
   const avatarFileId = pData?.visuals?.profilePhotoFileId;
   const avatarUrl = avatarFileId ? `/api/files/${avatarFileId}` : null;
+  const organizationType = pData?.identity?.organizationType?.trim() || "Women Events Host";
 
   const isApproved = verification?.status === "APPROVED";
   const lockedHrefs = isApproved ? [] : EVENT_HOST_LOCKED_WHEN_NOT_APPROVED;
@@ -27,7 +28,8 @@ export async function EventHostShell({ children }: { children: React.ReactNode }
     <DashboardShell
       homeHref="/women-events/organizer/dashboard"
       name={user.name}
-      roleLabel="Women Events Dashboard"
+      roleLabel={`Welcome, ${user.name}`}
+      sidebarRoleLabel={organizationType}
       brandSubtitle="WOMEN EVENTS"
       avatarUrl={avatarUrl}
       links={allLinks}

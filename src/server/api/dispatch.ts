@@ -7,8 +7,46 @@ import { clearSession } from "@/server/auth/session";
 import { readJson } from "@/server/validate";
 import { doctorOtpRequestSchema, doctorOtpVerifySchema, forgotSchema, lawyerOtpRequestSchema, lawyerOtpVerifySchema, lawyerRegisterSchema, loginSchema, otpRequestSchema, otpVerifySchema, profileSettingsSchema, registerSchema, resetSchema, trainerOtpRequestSchema, trainerOtpVerifySchema, trainerRegisterSchema, userOtpRequestSchema, userOtpVerifySchema, userRegisterSchema } from "@/validations/auth";
 import { availabilitySchema, centreProfileSchema, doctorAvailabilitySchema, doctorDraftProfileSchema, doctorProfileSchema, entrepreneurProfileSchema, hostProfileSchema, investorProfileSchema, lawyerDraftProfileSchema, lawyerProfileSchema, salonProfileSchema, trainerProfileSchema } from "@/validations/profiles";
-import { forgotPassword, loginAccount, registerAccount, registerEventHostAccount, registerLawyerAccount, registerTrainerAccount, registerUserAccount, requestDoctorRegistrationOtp, requestEventHostRegistrationOtp, requestLawyerRegistrationOtp, requestOtp, requestTrainerRegistrationOtp, requestUserRegistrationOtp, resetPassword, verifyDoctorRegistrationOtp, verifyEventHostRegistrationOtp, verifyLawyerRegistrationOtp, verifyOtp, verifyTrainerRegistrationOtp, verifyUserRegistrationOtp } from "@/server/services/auth-service";
+import { forgotPassword, loginAccount, registerAccount, registerEntrepreneurAccount, registerEventHostAccount, registerInvestorAccount, registerLawyerAccount, registerTrainerAccount, registerUserAccount, requestDoctorRegistrationOtp, requestEntrepreneurRegistrationOtp, requestEventHostRegistrationOtp, requestInvestorRegistrationOtp, requestLawyerRegistrationOtp, requestOtp, requestTrainerRegistrationOtp, requestUserRegistrationOtp, resetPassword, verifyDoctorRegistrationOtp, verifyEntrepreneurRegistrationOtp, verifyEventHostRegistrationOtp, verifyInvestorRegistrationOtp, verifyLawyerRegistrationOtp, verifyOtp, verifyTrainerRegistrationOtp, verifyUserRegistrationOtp } from "@/server/services/auth-service";
+import {
+  getAdminInvestorDetail,
+  getInvestorWorkspace,
+  listAdminInvestors,
+  revealInvestorSensitive,
+  reviewInvestorProfile,
+  saveInvestorDraft,
+  submitInvestorProfile,
+} from "@/server/services/investor-service";
+import {
+  investorDraftSaveSchema,
+  investorOtpRequestSchema,
+  investorOtpVerifySchema,
+  investorRegisterSchema,
+} from "@/validations/investor";
+import * as funding from "@/server/services/funding-service";
+import {
+  agreementCreateSchema,
+  expressInterestSchema,
+  fullProposalSchema,
+  refundDisputeSchema,
+} from "@/validations/entrepreneur";
 import { computeEventHostCompletion, eventHostOtpRequestSchema, eventHostOtpVerifySchema, eventHostRegisterSchema, type EventHostProfessionalData } from "@/lib/event-host-profile";
+import { assessEntrepreneurProfile, mergeEntrepreneurProfile } from "@/lib/entrepreneur-profile";
+import {
+  getAdminEntrepreneurDetail,
+  getEntrepreneurWorkspace,
+  listAdminEntrepreneurs,
+  revealEntrepreneurSensitive,
+  reviewEntrepreneurProfile,
+  saveEntrepreneurDraft,
+  submitEntrepreneurProfile,
+} from "@/server/services/entrepreneur-service";
+import {
+  entrepreneurDraftSaveSchema,
+  entrepreneurOtpRequestSchema,
+  entrepreneurOtpVerifySchema,
+  entrepreneurRegisterSchema,
+} from "@/validations/entrepreneur";
 import { listDoctors, getPublicDoctor, doctorSlots, bookDoctor, saveDoctorProfile, getDoctorOnboardingDraft, saveDoctorAvailability, memberAppointments, providerAppointments, addPrescription, updatePrescription, readPrescription, doctorPracticeSummary, assertDoctorApproved, assertDoctorProfileComplete, acknowledgeDoctorApprovalPopup } from "@/server/services/doctor-service";
 import { acknowledgeLawyerPopup, assertLawyerProfileComplete, getLawyerOnboardingDraft, lawyerAppointmentAction, listLawyers, getPublicLawyer, lawyerSlots, bookLawyer, saveLawyerProfile, saveLawyerAvailability, myConsultations } from "@/server/services/lawyer-service";
 import { listTrainers, getTrainer, trainerSlots, bookTrainerSession, listClasses, bookClass, purchasePackage, saveTrainerProfile, saveTrainerAvailability, myFitness, addProgress, upsertClass, upsertPackage, deactivatePackage } from "@/server/services/fitness-service";
@@ -121,7 +159,7 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   }
   if (key === "GET auth/me") {
     const user = await requireUser();
-    const [verification, doctorProfile, memberProfile, eventHostProfile] = await Promise.all([
+    const [verification, doctorProfile, memberProfile, eventHostProfile, entrepreneurProfile] = await Promise.all([
       prisma.verificationRequest.findFirst({ where: { userId: user.id }, include: { documents: true } }),
       user.role === "DOCTOR"
         ? prisma.doctorProfile.findUnique({ where: { userId: user.id } })
@@ -131,6 +169,9 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
         : Promise.resolve(null),
       user.role === "EVENT_HOST"
         ? prisma.eventHostProfile.findUnique({ where: { userId: user.id } })
+        : Promise.resolve(null),
+      user.role === "ENTREPRENEUR"
+        ? prisma.entrepreneurProfile.findUnique({ where: { userId: user.id } })
         : Promise.resolve(null),
     ]);
     const doctorProfileComplete =
@@ -151,6 +192,16 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
             verification?.documents?.map((d) => ({ kind: d.kind, fileId: d.fileId })),
           )
         : undefined;
+    const entrepreneurAssessment =
+      user.role === "ENTREPRENEUR"
+        ? assessEntrepreneurProfile(
+            mergeEntrepreneurProfile(entrepreneurProfile?.professionalData, {
+              fullName: user.name,
+              email: user.email,
+              phone: user.phone || "",
+            }),
+          )
+        : undefined;
     return {
       user: toPublicUser(user),
       verification,
@@ -158,6 +209,8 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       memberProfile,
       eventHostProfileComplete: eventHostCompletion?.isComplete,
       eventHostCompletionPct: eventHostCompletion?.percentage,
+      entrepreneurProfileComplete: entrepreneurAssessment?.readyToSubmit,
+      entrepreneurCompletionPct: entrepreneurAssessment?.percentage,
     };
   }
   if (key === "PUT auth/me") {
@@ -287,6 +340,30 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (key === "POST auth/event-host/register") {
     const body = await readJson(request, eventHostRegisterSchema);
     return registerEventHostAccount({ ...body, clientIp: clientIp(request) });
+  }
+  if (key === "POST auth/entrepreneur-otp/request") {
+    const body = await readJson(request, entrepreneurOtpRequestSchema);
+    return requestEntrepreneurRegistrationOtp(body.email, clientIp(request));
+  }
+  if (key === "POST auth/entrepreneur-otp/verify") {
+    const body = await readJson(request, entrepreneurOtpVerifySchema);
+    return verifyEntrepreneurRegistrationOtp(body.email, body.code);
+  }
+  if (key === "POST auth/entrepreneur/register") {
+    const body = await readJson(request, entrepreneurRegisterSchema);
+    return registerEntrepreneurAccount({ ...body, clientIp: clientIp(request) });
+  }
+  if (key === "POST auth/investor/otp/request") {
+    const body = await readJson(request, investorOtpRequestSchema);
+    return requestInvestorRegistrationOtp(body.email, clientIp(request));
+  }
+  if (key === "POST auth/investor/otp/verify") {
+    const body = await readJson(request, investorOtpVerifySchema);
+    return verifyInvestorRegistrationOtp(body.email, body.code);
+  }
+  if (key === "POST auth/investor/register") {
+    const body = await readJson(request, investorRegisterSchema);
+    return registerInvestorAccount({ ...body, clientIp: clientIp(request) });
   }
   if (key === "POST auth/otp/request") {
     const body = await readJson(request, otpRequestSchema);
@@ -600,9 +677,49 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (key === "POST women-events/host/events") return saveEvent((await requireUser(["EVENT_HOST"])).id, await readJson(request, z.object({ id: z.string().optional(), title: z.string().min(3), category: z.string().min(2), description: z.string().min(10), organizerName: z.string().min(2), startsAt: z.string(), endsAt: z.string(), mode: z.string(), venue: z.string().optional(), meetingLink: z.string().optional(), registrationDeadline: z.string(), cancellationPolicy: z.string().min(5), tickets: z.array(z.object({ name: z.string(), price: z.string(), capacity: z.number().int().positive() })).min(1), submit: z.boolean().optional() })));
   if (key === "POST women-events/host/submit") return submitForReview((await requireUser(["EVENT_HOST"])).id, "EVENTS");
 
+  if (key === "GET entrepreneur/profile") {
+    return getEntrepreneurWorkspace((await requireUser(["ENTREPRENEUR"])).id);
+  }
+  if (key === "POST entrepreneur/profile/draft") {
+    const user = await requireUser(["ENTREPRENEUR"]);
+    const body = await readJson(request, entrepreneurDraftSaveSchema);
+    return saveEntrepreneurDraft(user.id, body);
+  }
+  if (key === "POST entrepreneur/profile/submit") {
+    return submitEntrepreneurProfile((await requireUser(["ENTREPRENEUR"])).id);
+  }
+  if (key === "POST entrepreneur/profile/edit") {
+    const user = await requireUser(["ENTREPRENEUR"]);
+    const body = await readJson(request, entrepreneurDraftSaveSchema);
+    return saveEntrepreneurDraft(user.id, body, { submitReverification: true });
+  }
+  if (key === "GET entrepreneur/dashboard") {
+    return funding.getEntrepreneurDashboardData((await requireUser(["ENTREPRENEUR"])).id);
+  }
+  if (key === "POST entrepreneur/proposals") {
+    const user = await requireUser(["ENTREPRENEUR"]);
+    const raw = await request.clone().json().catch(() => ({}));
+    if (raw && typeof raw === "object" && "fundingInr" in raw) {
+      const body = await readJson(request, fullProposalSchema);
+      return funding.saveEntrepreneurProposal(user.id, body);
+    }
+    return venture.saveProposal(user.id, await readJson(request, proposalBody));
+  }
+  if (a === "entrepreneur" && b === "interests" && c && d === "consent" && method === "POST") {
+    const user = await requireUser(["ENTREPRENEUR"]);
+    const body = await readJson(request, z.object({ consent: z.boolean() }));
+    return funding.respondIntroductionConsent(user.id, "ENTREPRENEUR", c, body.consent);
+  }
+  if (a === "entrepreneur" && b === "agreements" && c && d === "sign" && method === "POST") {
+    return funding.signAgreement((await requireUser(["ENTREPRENEUR"])).id, "ENTREPRENEUR", c);
+  }
+  if (a === "entrepreneur" && b === "funding" && c && d === "refund-dispute" && method === "POST") {
+    const user = await requireUser(["ENTREPRENEUR"]);
+    const body = await readJson(request, refundDisputeSchema);
+    return funding.requestRefundOrDispute(user.id, c, body);
+  }
   if (key === "POST entrepreneur/profile") return venture.saveEntrepreneur((await requireUser(["ENTREPRENEUR"])).id, await readJson(request, entrepreneurProfileSchema));
   if (key === "GET entrepreneur/proposals") return venture.myProposals((await requireUser(["ENTREPRENEUR"])).id);
-  if (key === "POST entrepreneur/proposals") return venture.saveProposal((await requireUser(["ENTREPRENEUR"])).id, await readJson(request, proposalBody));
   if (key === "GET entrepreneur/interests") return venture.founderWallet((await requireUser(["ENTREPRENEUR"])).id);
   if (key === "GET entrepreneur/questions") {
     const user = await requireUser(["ENTREPRENEUR"]);
@@ -613,8 +730,62 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (key === "POST entrepreneur/submit") return submitForReview((await requireUser(["ENTREPRENEUR"])).id, "ENTREPRENEURS");
   if (key === "GET entrepreneur/investors") return venture.listInvestorsForFounder(search(request));
 
-  if (key === "GET investor/marketplace") return venture.marketplace((await requireUser(["INVESTOR"])).id, search(request));
-  if (a === "investor" && b === "proposals" && c && !d && method === "GET") return venture.proposalForInvestor((await requireUser(["INVESTOR"])).id, c);
+  if (key === "GET investor/profile") {
+    return getInvestorWorkspace((await requireUser(["INVESTOR"])).id);
+  }
+  if (key === "POST investor/profile/draft") {
+    const user = await requireUser(["INVESTOR"]);
+    const body = await readJson(request, investorDraftSaveSchema);
+    return saveInvestorDraft(user.id, body);
+  }
+  if (key === "POST investor/profile/submit") {
+    return submitInvestorProfile((await requireUser(["INVESTOR"])).id);
+  }
+  if (key === "GET investor/dashboard") {
+    return funding.getInvestorDashboardData((await requireUser(["INVESTOR"])).id);
+  }
+  if (key === "GET investor/marketplace") return funding.exploreOpportunities((await requireUser(["INVESTOR"])).id, search(request));
+  if (a === "investor" && b === "proposals" && c && !d && method === "GET") return funding.getProposalForInvestor((await requireUser(["INVESTOR"])).id, c);
+  if (a === "investor" && b === "proposals" && c && d === "shortlist" && method === "POST") {
+    return funding.toggleShortlistProposal((await requireUser(["INVESTOR"])).id, c);
+  }
+  if (a === "investor" && b === "proposals" && c && d === "interest" && method === "POST") {
+    const user = await requireUser(["INVESTOR"]);
+    const body = await readJson(request, expressInterestSchema);
+    return funding.submitInvestorInterest(user.id, c, body);
+  }
+  if (a === "investor" && b === "interests" && c && d === "consent" && method === "POST") {
+    const user = await requireUser(["INVESTOR"]);
+    const body = await readJson(request, z.object({ consent: z.boolean() }));
+    return funding.respondIntroductionConsent(user.id, "INVESTOR", c, body.consent);
+  }
+  if (a === "investor" && b === "agreements" && c && d === "sign" && method === "POST") {
+    return funding.signAgreement((await requireUser(["INVESTOR"])).id, "INVESTOR", c);
+  }
+  if (a === "investor" && b === "funding" && c && d === "initiate" && method === "POST") {
+    return funding.initiateInvestorPayment((await requireUser(["INVESTOR"])).id, c);
+  }
+  if (key === "POST investor/funding/callback") {
+    await requireUser(["INVESTOR", "ADMIN", "SUPER_ADMIN"]);
+    const body = await readJson(
+      request,
+      z.object({
+        transactionRef: z.string().min(4),
+        providerOrderId: z.string().min(4),
+        providerPaymentId: z.string().min(4),
+        signature: z.string().min(10),
+        success: z.boolean(),
+        bankReference: z.string().optional(),
+        failureReason: z.string().optional(),
+      }),
+    );
+    return funding.verifyFundingPaymentCallback(body);
+  }
+  if (a === "investor" && b === "funding" && c && d === "refund-dispute" && method === "POST") {
+    const user = await requireUser(["INVESTOR"]);
+    const body = await readJson(request, refundDisputeSchema);
+    return funding.requestRefundOrDispute(user.id, c, body);
+  }
   if (key === "POST investor/interest") {
     const user = await requireUser(["INVESTOR"]);
     const body = await readJson(request, z.object({ proposalId: z.string(), message: z.string().min(2).max(1000) }));
@@ -871,6 +1042,127 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (key === "GET admin/stats") {
     await requireAdmin();
     return adminOverview();
+  }
+  if (key === "GET admin/entrepreneurs") {
+    await requireAdmin();
+    return listAdminEntrepreneurs(search(request).get("status") || undefined, search(request).get("q") || undefined);
+  }
+  if (a === "admin" && b === "entrepreneurs" && c && !d && method === "GET") {
+    await requireAdmin();
+    return getAdminEntrepreneurDetail(c);
+  }
+  if (a === "admin" && b === "entrepreneurs" && c && d === "reveal-sensitive" && method === "POST") {
+    const admin = await requireAdmin();
+    return revealEntrepreneurSensitive(c, admin.id);
+  }
+  if (a === "admin" && b === "entrepreneurs" && c && d === "review" && method === "POST") {
+    const admin = await requireAdmin();
+    const body = await readJson(request, z.object({ decision: z.enum(["APPROVED", "REJECTED"]), note: z.string().max(1000).optional() }));
+    return reviewEntrepreneurProfile({ actorId: admin.id, userId: c, decision: body.decision, note: body.note });
+  }
+  if (key === "GET admin/investors") {
+    await requireAdmin();
+    return listAdminInvestors(search(request).get("status") || undefined);
+  }
+  if (a === "admin" && b === "investors" && c && !d && method === "GET") {
+    await requireAdmin();
+    return getAdminInvestorDetail(c);
+  }
+  if (a === "admin" && b === "investors" && c && d === "reveal-sensitive" && method === "POST") {
+    const admin = await requireAdmin();
+    return revealInvestorSensitive(admin.id, c);
+  }
+  if (a === "admin" && b === "investors" && c && d === "review" && method === "POST") {
+    const admin = await requireAdmin();
+    const body = await readJson(
+      request,
+      z.object({ decision: z.enum(["APPROVED", "REJECTED", "CHANGES_REQUESTED"]), note: z.string().max(1000).optional() }),
+    );
+    return reviewInvestorProfile(admin.id, c, body.decision, body.note);
+  }
+  if (key === "GET admin/funding/overview") {
+    await requireAdmin();
+    return funding.getAdminFundingOverview();
+  }
+  if (key === "GET admin/proposals") {
+    await requireAdmin();
+    return funding.listAdminProposals(search(request).get("status") || undefined);
+  }
+  if (a === "admin" && b === "proposals" && c && d === "decision" && method === "POST") {
+    const admin = await requireAdmin();
+    const body = await readJson(
+      request,
+      z.object({
+        decision: z.enum(["APPROVED", "REJECTED", "CHANGES_REQUESTED", "PUBLISHED", "UNPUBLISHED", "CLOSED"]),
+        note: z.string().max(1000).optional(),
+      }),
+    );
+    return funding.adminReviewProposal(admin.id, c, body.decision, body.note);
+  }
+  if (a === "admin" && b === "interests" && c && d === "workflow" && method === "POST") {
+    const admin = await requireAdmin();
+    const body = await readJson(
+      request,
+      z.object({
+        status: z.enum([
+          "UNDER_ADMIN_REVIEW",
+          "MORE_INFORMATION_REQUIRED",
+          "INTRODUCTION_PENDING",
+          "INTRODUCTION_APPROVED",
+          "DISCUSSION_SCHEDULED",
+          "DUE_DILIGENCE",
+          "NEGOTIATION",
+          "AGREEMENT_PENDING",
+          "REJECTED",
+          "CLOSED",
+        ]),
+        adminNote: z.string().max(1000).optional(),
+        scheduledDiscussionAt: z.string().optional(),
+        dueDiligenceNotes: z.string().max(2000).optional(),
+      }),
+    );
+    return funding.adminUpdateInterestWorkflow(admin.id, c, body as any);
+  }
+  if (a === "admin" && b === "interests" && c && d === "agreement" && method === "POST") {
+    const admin = await requireAdmin();
+    const body = await readJson(request, agreementCreateSchema);
+    return funding.createOrUpdateAgreement(admin.id, c, body);
+  }
+  if (a === "admin" && b === "agreements" && c && d === "authorize-funding" && method === "POST") {
+    const admin = await requireAdmin();
+    const body = await readJson(
+      request,
+      z.object({
+        paymentMethod: z.enum(["ESCROW_GATEWAY", "DIRECT_BANK_TRANSFER", "SANDBOX"]).optional(),
+        feeInr: z.coerce.number().min(0).optional(),
+      }),
+    );
+    return funding.authorizeFundingTransaction(admin.id, c, body);
+  }
+  if (a === "admin" && b === "funding" && c && d === "settle" && method === "POST") {
+    const admin = await requireAdmin();
+    const body = await readJson(
+      request,
+      z.object({
+        settlementRef: z.string().min(4),
+        settlementAmountInr: z.coerce.number().positive().optional(),
+        partial: z.boolean().optional(),
+        note: z.string().max(500).optional(),
+      }),
+    );
+    return funding.adminReleaseSettlement(admin.id, c, body);
+  }
+  if (a === "admin" && b === "refunds-disputes" && c && d === "action" && method === "POST") {
+    const admin = await requireAdmin();
+    const body = await readJson(
+      request,
+      z.object({
+        action: z.enum(["MAKER_APPROVE", "CHECKER_CONFIRM", "REJECT"]),
+        note: z.string().min(5).max(1000),
+        providerRefundRef: z.string().optional(),
+      }),
+    );
+    return funding.makerCheckerRefundAction(admin.id, c, body.action, body.note, body.providerRefundRef);
   }
   if (key === "GET admin/verifications") {
     await requireAdmin();

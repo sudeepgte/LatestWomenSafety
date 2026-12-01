@@ -1,23 +1,38 @@
-import { JsonForm } from "@/components/forms/json-form";
-import { PartnerFrame } from "@/components/layout/partner-frame";
+import { redirect } from "next/navigation";
+import { EntrepreneurShell } from "@/components/entrepreneur/entrepreneur-shell";
+import { EntrepreneurProfileWizard } from "@/components/forms/entrepreneur-profile-wizard";
 import { requirePageUser } from "@/server/auth/page-guard";
+import { getEntrepreneurWorkspace } from "@/server/services/entrepreneur-service";
 
-export default async function Page() {
-  await requirePageUser(["ENTREPRENEUR"]);
+export const dynamic = "force-dynamic";
+
+export const metadata = {
+  title: "Entrepreneur Profile Completion | Fight D Fear",
+};
+
+export default async function EntrepreneurProfileCompletionPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ edit?: string }>;
+}) {
+  const user = await requirePageUser(["ENTREPRENEUR"]);
+  const params = await searchParams;
+  const workspace = await getEntrepreneurWorkspace(user.id);
+  const isApproved = workspace.verification.status === "APPROVED";
+  const isEditApprovedMode = isApproved && params.edit === "1";
+
+  if (isApproved && !isEditApprovedMode) {
+    redirect("/entrepreneur/profile");
+  }
+
   return (
-    <PartnerFrame title="Founder profile">
-      <JsonForm
-        endpoint="/api/entrepreneur/profile"
-        submitEndpoint="/api/entrepreneur/submit"
-        fields={[
-          { name: "businessName", label: "Business name" },
-          { name: "category", label: "Category" },
-          { name: "stage", label: "Business stage", options: ["IDEA", "EARLY", "GROWTH", "ESTABLISHED"] },
-          { name: "description", label: "Business description", type: "textarea" },
-          { name: "bio", label: "Founder biography", type: "textarea" },
-          { name: "registrationInfo", label: "Registration information" },
-        ]}
+    <EntrepreneurShell>
+      <EntrepreneurProfileWizard
+        initialProfile={workspace.profile}
+        initialAssessment={workspace.assessment}
+        verification={workspace.verification}
+        isEditApprovedMode={isEditApprovedMode}
       />
-    </PartnerFrame>
+    </EntrepreneurShell>
   );
 }

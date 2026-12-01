@@ -80,12 +80,12 @@ export default async function CreateEventHostPage({
 
   return (
     <EventHostShell>
-      <div className="space-y-6">
-        <div className="rounded-2xl border border-line bg-white p-6">
-          <h1 className="text-2xl font-black text-[var(--navy)]">
+      <div className="space-y-5">
+        <div className="rounded-2xl border border-[#E8EAF0] bg-white p-5 shadow-[var(--shadow-card)] sm:px-6">
+          <h1 className="text-xl font-bold tracking-tight text-[#172033] sm:text-2xl">
             {initialDraft ? "Edit Event" : "Create Event"}
           </h1>
-          <p className="mt-1 text-xs sm:text-sm text-muted">
+          <p className="mt-1 text-xs leading-relaxed text-[#64748B] sm:text-sm">
             Complete the 4-step wizard to submit a women safety event or save it as a draft.
           </p>
         </div>

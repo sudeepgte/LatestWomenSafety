@@ -67,7 +67,8 @@ function isActive(pathname: string, href: string) {
     href === "/dashboard" ||
     href === "/partner" ||
     href === "/women-events/organizer/dashboard" ||
-    href === "/fitness/trainer/dashboard"
+    href === "/fitness/trainer/dashboard" ||
+    href === "/entrepreneur/dashboard"
   ) {
     return pathname === href;
   }
@@ -78,6 +79,7 @@ export function DashboardShell({
   homeHref,
   name,
   roleLabel,
+  sidebarRoleLabel,
   brandSubtitle,
   avatarUrl,
   links,
@@ -91,6 +93,7 @@ export function DashboardShell({
   homeHref: string;
   name: string;
   roleLabel: string;
+  sidebarRoleLabel?: string;
   brandSubtitle?: string;
   avatarUrl?: string | null;
   links: NavItem[];
@@ -118,24 +121,33 @@ export function DashboardShell({
     <div className="min-h-screen bg-[var(--bg-page)] lg:flex">
       {open ? <button className="fixed inset-0 z-30 bg-[#0f172a]/40 lg:hidden" type="button" aria-label="Close menu" onClick={() => setOpen(false)} /> : null}
       <aside
-        className={`${open ? "translate-x-0" : "-translate-x-full"} fixed inset-y-0 left-0 z-40 flex w-[232px] flex-col border-r border-line bg-white transition-transform duration-200 lg:sticky lg:top-0 lg:shrink-0 lg:translate-x-0 ${collapsed ? "lg:w-[72px]" : "lg:w-[232px]"}`}
+        className={`${open ? "translate-x-0" : "-translate-x-full"} fixed top-0 left-0 z-40 flex max-h-screen w-[236px] flex-col rounded-br-2xl border-r border-b border-[#E8EAF0] bg-white shadow-lg transition-transform duration-200 lg:sticky lg:top-0 lg:self-start lg:shrink-0 lg:translate-x-0 lg:rounded-none lg:shadow-none ${collapsed ? "lg:w-[72px]" : "lg:w-[236px]"}`}
       >
-        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
+        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[#E8EAF0] px-3.5">
           <BrandLogo
             variant={collapsed ? "icon" : "sidebar"}
             iconSize={24}
             href={homeHref}
             subtitle={brandSubtitle || (homeHref === "/doctors/dashboard" ? "Doctor Portal" : undefined)}
           />
-          <button className="hidden h-8 w-8 place-items-center rounded-lg text-[var(--text-gray)] hover:bg-[var(--bg-page)] lg:grid" type="button" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={() => setCollapsed((value) => !value)}>
+          <button
+            className="hidden h-8 w-8 place-items-center rounded-lg border border-transparent text-[var(--text-gray)] transition hover:border-[#E8EAF0] hover:bg-[#F8FAFC] lg:grid"
+            type="button"
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            onClick={() => setCollapsed((value) => !value)}
+          >
             <PanelLeft className="h-4 w-4" />
           </button>
         </div>
-        <nav className="overflow-y-auto px-2.5 py-2" aria-label="Workspace">
+        <nav className="min-h-0 overflow-y-auto px-3 py-3" aria-label="Workspace">
           {sections.map((section) => (
-            <div key={section.label || "menu"} className="mb-2">
-              {section.label && !collapsed ? <p className="px-2.5 pb-0.5 text-[10px] font-bold tracking-[0.14em] text-[var(--text-muted)] uppercase">{section.label}</p> : null}
-              <div className="grid gap-0.5">
+            <div key={section.label || "menu"} className="mb-3 last:mb-0">
+              {section.label && !collapsed ? (
+                <p className="px-2.5 pb-1 text-[10px] font-bold tracking-[0.14em] text-[var(--text-muted)] uppercase">
+                  {section.label}
+                </p>
+              ) : null}
+              <div className="grid gap-1.5">
                 {section.items.map((item) => {
                   const Icon = item.icon ? ICONS[item.icon] : null;
                   const active = isActive(pathname, item.href);
@@ -162,12 +174,25 @@ export function DashboardShell({
                       href={item.href}
                       aria-current={active ? "page" : undefined}
                       title={item.label}
-                      className={`flex min-h-9 items-center gap-2.5 rounded-xl px-3 text-sm font-medium ${active ? "bg-[var(--rose-soft)] text-[var(--primary-button)]" : "text-[var(--text-dark)] hover:bg-[var(--bg-page)]"}`}
+                      className={`flex min-h-9 items-center gap-2.5 rounded-xl px-3 text-sm transition-colors ${
+                        active
+                          ? "bg-[#FFF1F5] font-semibold text-[#E91E63]"
+                          : "font-medium text-[#172033] hover:bg-[#F8FAFC] hover:text-[#E91E63]"
+                      }`}
                       onClick={() => setOpen(false)}
                     >
-                      {Icon ? <Icon className="h-4 w-4 shrink-0" aria-hidden="true" /> : null}
-                      <span className={collapsed ? "lg:sr-only" : ""}>{item.label}</span>
-                      {!collapsed && item.badge ? <span className="ml-auto rounded-full bg-[var(--rose-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--primary-button)]">{item.badge}</span> : null}
+                      {Icon ? (
+                        <Icon
+                          className={`h-4 w-4 shrink-0 ${active ? "text-[#E91E63]" : "text-[#64748B]"}`}
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                      <span className={collapsed ? "lg:sr-only" : "truncate"}>{item.label}</span>
+                      {!collapsed && item.badge ? (
+                        <span className="ml-auto rounded-full bg-[#FFF1F5] px-2 py-0.5 text-[10px] font-bold text-[#E91E63]">
+                          {item.badge}
+                        </span>
+                      ) : null}
                     </Link>
                   );
                 })}
@@ -176,24 +201,24 @@ export function DashboardShell({
           ))}
         </nav>
         {sidebarExtra && !collapsed && (
-          <div className="shrink-0 px-2.5 py-1.5 border-t border-line/60">
+          <div className="shrink-0 px-3 py-2 border-t border-[#E8EAF0]/70">
             {sidebarExtra}
           </div>
         )}
-        <div className="shrink-0 border-t border-line p-2.5">
+        <div className="shrink-0 border-t border-[#E8EAF0] p-3">
           <div className={`mb-2.5 flex items-center gap-3 rounded-xl px-2 py-1.5 ${collapsed ? "lg:justify-center" : ""}`}>
             {avatarUrl ? (
               <img
                 src={avatarUrl}
                 alt={name}
-                className="h-9 w-9 shrink-0 rounded-full border border-line object-cover"
+                className="h-9 w-9 shrink-0 rounded-full border border-[#E8EAF0] object-cover"
               />
             ) : (
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--navy)] text-xs font-bold text-white">{mark || "F"}</span>
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#172033] text-xs font-bold text-white">{mark || "F"}</span>
             )}
             <span className={collapsed ? "min-w-0 lg:sr-only" : "min-w-0"}>
-              <span className="block truncate text-sm font-semibold text-[var(--navy)]">{name}</span>
-              <span className="block truncate text-xs text-muted">{roleLabel}</span>
+              <span className="block truncate text-sm font-semibold text-[#172033]">{name}</span>
+              <span className="block truncate text-xs text-[#64748B]">{sidebarRoleLabel || roleLabel}</span>
             </span>
           </div>
           <LogoutButton
@@ -208,7 +233,7 @@ export function DashboardShell({
             {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-[var(--navy)]">{current?.label || roleLabel}</p>
+            <p className="truncate text-base font-bold text-[var(--navy)]">{current?.label || roleLabel}</p>
             <p className="truncate text-xs text-muted">{roleLabel}</p>
           </div>
           {headerExtra}

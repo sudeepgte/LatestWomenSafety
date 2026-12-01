@@ -12,19 +12,50 @@ const ALLOWED = new Map<string, string[]>([
   ["image/webp", ["RIFF"]],
 ]);
 
+const PPT_MIMES = new Map<string, string[]>([
+  ["application/vnd.ms-powerpoint", ["\u00d0\u00cf\u0011\u00e0"]],
+  ["application/vnd.openxmlformats-officedocument.presentationml.presentation", ["PK\u0003\u0004"]],
+]);
+
+function maxBytesForPurpose(purpose?: string): number {
+  if (purpose === "entrepreneur_pitch_deck") return 50 * 1024 * 1024;
+  if (purpose === "entrepreneur_logo" || purpose === "entrepreneur_showcase") return 10 * 1024 * 1024;
+  return MAX_BYTES;
+}
+
 function rootDir() {
   return path.join(process.cwd(), "storage", "private");
 }
 
 export function assertUpload(bytes: Buffer, mimeType: string, fileName: string, purpose?: string) {
-  if (bytes.length === 0 || bytes.length > MAX_BYTES) {
-    throw new AppError("Files must be between 1 byte and 5 MB.", 400, "INVALID_FILE");
+  const limitBytes = maxBytesForPurpose(purpose);
+  if (bytes.length === 0 || bytes.length > limitBytes) {
+    const limitMb = Math.round(limitBytes / (1024 * 1024));
+    throw new AppError(`Files must be between 1 byte and ${limitMb} MB.`, 400, "INVALID_FILE");
   }
   if (purpose === "avatar" && mimeType !== "image/jpeg" && mimeType !== "image/png") {
     throw new AppError("Profile photo must be a JPG or PNG image.", 400, "INVALID_FILE");
   }
-  const signatures = ALLOWED.get(mimeType);
-  if (!signatures) throw new AppError("Upload a PDF, JPEG, or PNG file.", 400, "INVALID_FILE");
+  if (
+    (purpose === "entrepreneur_logo" || purpose === "entrepreneur_showcase") &&
+    mimeType !== "image/jpeg" &&
+    mimeType !== "image/png" &&
+    mimeType !== "image/webp"
+  ) {
+    throw new AppError("Upload a JPG, PNG, or WEBP image.", 400, "INVALID_FILE");
+  }
+  const signatures =
+    ALLOWED.get(mimeType) ??
+    (purpose === "entrepreneur_pitch_deck" ? PPT_MIMES.get(mimeType) : undefined);
+  if (!signatures) {
+    throw new AppError(
+      purpose === "entrepreneur_pitch_deck"
+        ? "Upload a PDF, PPT, PPTX, JPG, PNG, or WEBP file."
+        : "Upload a PDF, JPEG, or PNG file.",
+      400,
+      "INVALID_FILE",
+    );
+  }
   const header = bytes.subarray(0, 16).toString("latin1");
   if (!signatures.some((signature) => header.startsWith(signature))) {
     throw new AppError("The file contents do not match its type.", 400, "INVALID_FILE");

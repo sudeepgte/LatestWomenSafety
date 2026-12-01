@@ -1,22 +1,21 @@
-import { JsonForm } from "@/components/forms/json-form";
-import { PartnerFrame } from "@/components/layout/partner-frame";
+import { InvestorShell } from "@/components/investor/investor-shell";
+import { InvestorProfileWizard } from "@/components/forms/investor-profile-wizard";
 import { requirePageUser } from "@/server/auth/page-guard";
+import { getInvestorWorkspace } from "@/server/services/investor-service";
 
-export default async function Page() {
-  await requirePageUser(["INVESTOR"]);
+export const dynamic = "force-dynamic";
+
+export const metadata = {
+  title: "Investor Profile Completion | Fight D Fear",
+};
+
+export default async function InvestorCompleteProfilePage() {
+  const user = await requirePageUser(["INVESTOR"]);
+  const workspace = await getInvestorWorkspace(user.id);
+
   return (
-    <PartnerFrame title="Investor profile">
-      <JsonForm
-        endpoint="/api/investor/profile"
-        submitEndpoint="/api/investor/submit"
-        fields={[
-          { name: "background", label: "Professional background", type: "textarea" },
-          { name: "bio", label: "Biography", type: "textarea" },
-          { name: "industries", label: "Preferred industries" },
-          { name: "minTicket", label: "Minimum ticket (INR)" },
-          { name: "maxTicket", label: "Maximum ticket (INR)" },
-        ]}
-      />
-    </PartnerFrame>
+    <InvestorShell>
+      <InvestorProfileWizard initial={workspace} />
+    </InvestorShell>
   );
 }

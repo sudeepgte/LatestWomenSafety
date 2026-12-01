@@ -1,4 +1,5 @@
 import { compare, hash } from "bcryptjs";
+import { AppError } from "@/lib/errors";
 
 const ROUNDS = 12;
 
@@ -11,10 +12,10 @@ export function verifyPassword(password: string, passwordHash: string): Promise<
 }
 
 export function assertPasswordStrength(password: string): void {
-  if (password.length < 10 || password.length > 72) {
-    throw new Error("Use a password between 10 and 72 characters.");
+  if (password.length < 8 || password.length > 72) {
+    throw new AppError("Use a password between 8 and 72 characters.", 400, "WEAK_PASSWORD");
   }
   if (!/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/[0-9]/.test(password)) {
-    throw new Error("Use upper and lower case letters and a number.");
+    throw new AppError("Use upper and lower case letters and a number.", 400, "WEAK_PASSWORD");
   }
 }

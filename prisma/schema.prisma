@@ -83,9 +83,11 @@ enum ProposalStatus {
   SUBMITTED
   UNDER_REVIEW
   CHANGES_REQUESTED
+  APPROVED
   REJECTED
   PUBLISHED
   CLOSED
+  FUNDED
   ARCHIVED
 }
 
@@ -105,6 +107,61 @@ enum InterestStatus {
   MEETING
   DECLINED
   CLOSED
+  INTEREST_SUBMITTED
+  UNDER_ADMIN_REVIEW
+  MORE_INFORMATION_REQUIRED
+  INTRODUCTION_PENDING
+  INTRODUCTION_APPROVED
+  DISCUSSION_SCHEDULED
+  DUE_DILIGENCE
+  NEGOTIATION
+  AGREEMENT_PENDING
+  AGREEMENT_SIGNED
+  WITHDRAWN
+  REJECTED
+}
+
+enum AgreementStatus {
+  DRAFT
+  PENDING_SIGNATURES
+  ENTREPRENEUR_SIGNED
+  INVESTOR_SIGNED
+  SIGNED
+  CANCELLED
+}
+
+enum FundingTransactionStatus {
+  INTEREST_SUBMITTED
+  UNDER_ADMIN_REVIEW
+  INTRODUCTION_PENDING
+  INTRODUCTION_APPROVED
+  DISCUSSION_SCHEDULED
+  DUE_DILIGENCE
+  NEGOTIATION
+  AGREEMENT_PENDING
+  AGREEMENT_SIGNED
+  FUNDING_APPROVED
+  PAYMENT_INITIATED
+  PAYMENT_PENDING
+  PAYMENT_SUCCESS
+  PAYMENT_FAILED
+  ESCROW_FUNDED
+  SETTLEMENT_PENDING
+  PARTIALLY_RELEASED
+  SETTLED
+  REFUND_PENDING
+  REFUNDED
+  DISPUTED
+  CANCELLED
+  CLOSED
+}
+
+enum DisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  MAKER_APPROVED
+  RESOLVED
+  REJECTED
 }
 
 enum MeetingStatus {
@@ -207,6 +264,12 @@ model User {
   fitnessAttendanceMarks FitnessAttendanceMark[]
   fitnessMetrics       FitnessMetric[]
   trainerMemberships   PackagePurchase[] @relation("TrainerMemberships")
+  agreementsAsInvestor InvestmentAgreement[] @relation("AgreementInvestor")
+  agreementsAsFounder  InvestmentAgreement[] @relation("AgreementFounder")
+  fundingAsInvestor    FundingTransaction[]  @relation("FundingInvestor")
+  fundingAsFounder     FundingTransaction[]  @relation("FundingFounder")
+  fundingRefunds       FundingRefundDispute[] @relation("RefundDisputeRequester")
+  fundingActivities    FundingActivity[]
 
   @@index([role, status])
 }
@@ -1021,6 +1084,7 @@ model EntrepreneurProfile {
   stage              String
   description        String
   registrationInfo   String?
+  professionalData   Json?
   isDemo             Boolean  @default(false)
   proposals          Proposal[]
 }
@@ -1030,20 +1094,37 @@ model Proposal {
   entrepreneurId   String
   entrepreneur     EntrepreneurProfile  @relation(fields: [entrepreneurId], references: [id], onDelete: Cascade)
   title            String
+  businessName     String?
+  category         String?
   summary          String
+  overview         String?
   problem          String
   solution         String
+  productService   String?
   targetMarket     String
   businessModel    String
   revenueModel     String
   stage            String
   fundingMinor     Int
+  fundedMinor      Int                  @default(0)
+  currentRevenueMinor         Int       @default(0)
+  expectedMonthlyRevenueMinor Int       @default(0)
+  investmentApproach          String    @default("Equity")
+  allowMultipleInvestors      Boolean   @default(true)
   useOfFunds       String
   projections      String
   team             String
+  pitchDeckFileId  String?
+  videoUrl         String?
+  supportingDocIds Json?
+  imageFileIds     Json?
   visibility       String               @default("PUBLIC")
   status           ProposalStatus       @default(DRAFT)
   reviewNote       String?
+  approvedById     String?
+  approvedAt       DateTime?
+  publishedAt      DateTime?
+  closedAt         DateTime?
   isDemo           Boolean              @default(false)
   createdAt        DateTime             @default(now())
   updatedAt        DateTime             @updatedAt
@@ -1052,6 +1133,9 @@ model Proposal {
   meetings         MeetingRequest[]
   investments      InvestmentRecord[]
   unlocks          ProposalUnlock[]
+  agreements       InvestmentAgreement[]
+  fundingTransactions FundingTransaction[]
+  activities       FundingActivity[]
 
   @@index([status])
 }
@@ -1067,16 +1151,18 @@ model ProposalUnlock {
 }
 
 model InvestorProfile {
-  id           String  @id @default(cuid())
-  userId       String  @unique
-  user         User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  background   String
-  industries   String
-  minMinor     Int
-  maxMinor     Int
-  bio          String
-  isDemo       Boolean @default(false)
-  saved        SavedProposal[]
+  id               String  @id @default(cuid())
+  userId           String  @unique
+  user             User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  background       String
+  industries       String
+  minMinor         Int
+  maxMinor         Int
+  bio              String
+  professionalData Json?
+  verificationRef  String?
+  isDemo           Boolean @default(false)
+  saved            SavedProposal[]
 }
 
 model SavedProposal {
@@ -1089,15 +1175,31 @@ model SavedProposal {
 }
 
 model InvestorInterest {
-  id         String         @id @default(cuid())
-  investorId String
-  investor   User           @relation(fields: [investorId], references: [id])
-  proposalId String
-  proposal   Proposal       @relation(fields: [proposalId], references: [id], onDelete: Cascade)
-  status     InterestStatus @default(EXPRESSED)
-  message    String
-  createdAt  DateTime       @default(now())
-  updatedAt  DateTime       @updatedAt
+  id                        String         @id @default(cuid())
+  referenceCode             String?        @unique
+  investorId                String
+  investor                  User           @relation(fields: [investorId], references: [id])
+  proposalId                String
+  proposal                  Proposal       @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  status                    InterestStatus @default(INTEREST_SUBMITTED)
+  proposedAmountMinor       Int?
+  investmentApproach        String?
+  preferredDiscussionMethod String?
+  message                   String
+  additionalMessage         String?
+  adminNote                 String?
+  reviewedById              String?
+  reviewedAt                DateTime?
+  consentEntrepreneur       Boolean        @default(false)
+  consentInvestor           Boolean        @default(false)
+  introductionApprovedAt    DateTime?
+  scheduledDiscussionAt     DateTime?
+  dueDiligenceNotes         String?
+  createdAt                 DateTime       @default(now())
+  updatedAt                 DateTime       @updatedAt
+  agreement                 InvestmentAgreement?
+  fundingTransactions       FundingTransaction[]
+  activities                FundingActivity[]
 
   @@unique([investorId, proposalId])
 }
@@ -1141,6 +1243,127 @@ model InvestmentRecord {
   createdAt   DateTime         @default(now())
 
   @@index([investorId])
+  @@index([proposalId])
+}
+
+model InvestmentAgreement {
+  id                   String           @id @default(cuid())
+  referenceCode        String           @unique
+  proposalId           String
+  proposal             Proposal         @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  interestId           String           @unique
+  interest             InvestorInterest @relation(fields: [interestId], references: [id], onDelete: Cascade)
+  investorId           String
+  investor             User             @relation("AgreementInvestor", fields: [investorId], references: [id])
+  entrepreneurId       String
+  entrepreneur         User             @relation("AgreementFounder", fields: [entrepreneurId], references: [id])
+  agreedAmountMinor    Int
+  currency             String           @default("INR")
+  investmentType       String
+  termsSummary         String
+  status               AgreementStatus  @default(PENDING_SIGNATURES)
+  entrepreneurSignedAt DateTime?
+  investorSignedAt     DateTime?
+  adminVerifiedById    String?
+  adminVerifiedAt      DateTime?
+  documentFileId       String?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+  fundingTransactions  FundingTransaction[]
+
+  @@index([proposalId])
+  @@index([investorId])
+  @@index([entrepreneurId])
+}
+
+model FundingTransaction {
+  id                    String                   @id @default(cuid())
+  transactionRef        String                   @unique
+  fundingRef            String                   @unique
+  proposalId            String
+  proposal              Proposal                 @relation(fields: [proposalId], references: [id])
+  interestId            String
+  interest              InvestorInterest         @relation(fields: [interestId], references: [id])
+  agreementId           String
+  agreement             InvestmentAgreement      @relation(fields: [agreementId], references: [id])
+  investorId            String
+  investor              User                     @relation("FundingInvestor", fields: [investorId], references: [id])
+  entrepreneurId        String
+  entrepreneur          User                     @relation("FundingFounder", fields: [entrepreneurId], references: [id])
+  amountMinor           Int
+  feeMinor              Int                      @default(0)
+  totalPayableMinor     Int
+  currency              String                   @default("INR")
+  paymentMethod         String                   @default("ESCROW_GATEWAY")
+  paymentProvider       String                   @default("SANDBOX_ESCROW")
+  providerOrderId       String?
+  providerPaymentId     String?
+  bankReference         String?
+  idempotencyKey        String                   @unique
+  status                FundingTransactionStatus @default(FUNDING_APPROVED)
+  escrowStatus          String?
+  settlementRef         String?
+  settlementAmountMinor Int?
+  settledAt             DateTime?
+  authorizedById        String?
+  authorizedAt          DateTime?
+  failureReason         String?
+  metadata              Json?
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
+  refundsAndDisputes    FundingRefundDispute[]
+  activities            FundingActivity[]
+
+  @@index([proposalId, status])
+  @@index([investorId, status])
+  @@index([entrepreneurId, status])
+  @@index([providerOrderId])
+}
+
+model FundingRefundDispute {
+  id                String             @id @default(cuid())
+  referenceCode     String             @unique
+  transactionId     String
+  transaction       FundingTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  requestedById     String
+  requestedBy       User               @relation("RefundDisputeRequester", fields: [requestedById], references: [id])
+  type              String
+  reason            String
+  amountMinor       Int
+  status            DisputeStatus      @default(OPEN)
+  providerRefundRef String?
+  makerAdminId      String?
+  makerAt           DateTime?
+  checkerAdminId    String?
+  checkerAt         DateTime?
+  resolvedAt        DateTime?
+  resolutionNote    String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  @@index([transactionId])
+  @@index([status])
+}
+
+model FundingActivity {
+  id            String              @id @default(cuid())
+  transactionId String?
+  transaction   FundingTransaction? @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  interestId    String?
+  interest      InvestorInterest?   @relation(fields: [interestId], references: [id], onDelete: Cascade)
+  proposalId    String?
+  proposal      Proposal?           @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  actorId       String
+  actor         User                @relation(fields: [actorId], references: [id])
+  action        String
+  fromStatus    String?
+  toStatus      String?
+  note          String?
+  metadata      Json?
+  createdAt     DateTime            @default(now())
+
+  @@index([transactionId])
+  @@index([interestId])
   @@index([proposalId])
 }
 

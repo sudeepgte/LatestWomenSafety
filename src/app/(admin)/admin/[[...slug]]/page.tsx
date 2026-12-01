@@ -14,6 +14,18 @@ import type { DoctorProfessionalData } from "@/lib/doctor-profile";
 import type { EventHostProfessionalData } from "@/lib/event-host-profile";
 import { FitnessAdminOverview, FitnessAttendanceAdmin, FitnessBookingsAdmin, FitnessClassesAdmin, FitnessFeedbackAdmin, FitnessPackagesAdmin, FitnessSessionsAdmin, FitnessTrainerQueue, FitnessTransactionsAdmin, TrainerApplication } from "@/components/admin/fitness-admin-panels";
 import { EnterpriseAdminDashboardView } from "@/components/admin/enterprise-admin-dashboard-view";
+import { AdminEntrepreneurDetailClient, AdminEntrepreneurListClient } from "@/components/admin/entrepreneur-admin-panels";
+import { AdminInvestorDetailClient, AdminInvestorListClient } from "@/components/admin/investor-admin-panels";
+import {
+  AdminFundingCoordinationPanel,
+  AdminFundingReportsPanel,
+  AdminInterestIntroductionPanel,
+  AdminProposalReviewPanel,
+  AdminRefundDisputePanel,
+} from "@/components/admin/funding-admin-panels";
+import { getAdminEntrepreneurDetail, listAdminEntrepreneurs } from "@/server/services/entrepreneur-service";
+import { getAdminInvestorDetail, listAdminInvestors } from "@/server/services/investor-service";
+import { getAdminFundingOverview, listAdminProposals } from "@/server/services/funding-service";
 import { getPlatformEnterpriseOverview, checkInfrastructureHealth } from "@/server/services/platform-overview-service";
 
 export const dynamic = "force-dynamic";
@@ -139,15 +151,75 @@ export default async function AdminPage({
         {key === "fitness-feedback" ? <FitnessFeedbackAdmin /> : null}
         {key === "event-host-application" && slug[1] ? <EventHostApplication userId={slug[1]} /> : null}
         {key === "event-detail" && slug[1] ? <EventDetailAdmin eventId={slug[1]} /> : null}
-        {moduleFor[key] && !["pending-lawyers"].includes(key) ? <VerificationQueue moduleName={moduleFor[key]} /> : null}
+        {key === "pending-entrepreneurs" ? <EntrepreneurVerificationQueue /> : null}
+        {key === "entrepreneur-application" && slug[1] ? <EntrepreneurApplicationDetail userId={slug[1]} /> : null}
+        {key === "investors" ? <InvestorVerificationQueue /> : null}
+        {key === "investor-application" && slug[1] ? <InvestorApplicationDetail userId={slug[1]} /> : null}
+        {moduleFor[key] && !["pending-lawyers", "pending-entrepreneurs", "investors"].includes(key) ? <VerificationQueue moduleName={moduleFor[key]} /> : null}
         {key === "events" ? <EventQueue /> : null}
         {key === "published-events" ? <EventQueue status="PUBLISHED" /> : null}
-        {key === "pending-proposals" ? <ProposalQueue /> : null}
+        {key === "pending-proposals" ? <AdminProposalManagementView /> : null}
+        {key === "investor-interests" ? <AdminInterestsView /> : null}
+        {key === "funding-agreements" || key === "funding-coordination" ? <AdminFundingCoordinationView /> : null}
+        {key === "refunds-disputes" ? <AdminRefundDisputeView /> : null}
+        {key === "funding-reports" ? <AdminFundingReportsView /> : null}
         {key === "members" ? <MemberTable /> : null}
         {key === "transactions" ? <Transactions /> : null}
         {key === "audit" ? <AuditTable /> : null}
       </section>
     </AdminDashboardShell>
+  );
+}
+
+async function EntrepreneurVerificationQueue() {
+  const rows = await listAdminEntrepreneurs();
+  return <AdminEntrepreneurListClient initialRows={rows} />;
+}
+
+async function InvestorVerificationQueue() {
+  const rows = await listAdminInvestors();
+  return <AdminInvestorListClient initial={rows} />;
+}
+
+async function InvestorApplicationDetail({ userId }: { userId: string }) {
+  const detail = await getAdminInvestorDetail(userId);
+  return <AdminInvestorDetailClient detail={detail} />;
+}
+
+async function AdminProposalManagementView() {
+  const proposals = await listAdminProposals();
+  return <AdminProposalReviewPanel proposals={proposals} />;
+}
+
+async function AdminInterestsView() {
+  const overview = await getAdminFundingOverview();
+  return <AdminInterestIntroductionPanel interests={overview.interests} />;
+}
+
+async function AdminFundingCoordinationView() {
+  const overview = await getAdminFundingOverview();
+  return <AdminFundingCoordinationPanel agreements={overview.agreements} transactions={overview.transactions} />;
+}
+
+async function AdminRefundDisputeView() {
+  const overview = await getAdminFundingOverview();
+  return <AdminRefundDisputePanel items={overview.refundsAndDisputes} />;
+}
+
+async function AdminFundingReportsView() {
+  const overview = await getAdminFundingOverview();
+  return <AdminFundingReportsPanel summary={overview.summary} auditLogs={overview.auditLogs} />;
+}
+
+async function EntrepreneurApplicationDetail({ userId }: { userId: string }) {
+  const detail = await getAdminEntrepreneurDetail(userId);
+  return (
+    <AdminEntrepreneurDetailClient
+      userId={userId}
+      profile={detail.profile}
+      assessment={detail.assessment}
+      verification={detail.verification}
+    />
   );
 }
 
