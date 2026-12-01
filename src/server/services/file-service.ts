@@ -109,6 +109,19 @@ export async function getOwnedFile(fileId: string, userId: string, allowAdmin: b
     return file;
   }
 
+  // Check Martial Arts certificate ownership (issuing centre owner or trainee member)
+  const martialCert = await prisma.martialCertificate.findFirst({
+    where: {
+      fileId,
+      OR: [
+        { memberId: userId },
+        { centre: { ownerId: userId } },
+      ],
+    },
+    select: { id: true },
+  });
+  if (martialCert) return file;
+
   throw new AppError("You do not have access to this file.", 403, "FORBIDDEN");
 }
 

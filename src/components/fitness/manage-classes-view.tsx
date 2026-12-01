@@ -93,8 +93,8 @@ export function ManageClassesView({ initialClasses }: ManageClassesViewProps) {
           prev.map((c) => (c.id === classId ? { ...c, status: "CANCELLED", active: false } : c))
         );
         push("Class occurrence cancelled and enrolled seats refunded.", "ok");
-      } catch (err: any) {
-        push(err.message || "Failed to cancel class.", "err");
+      } catch (err: unknown) {
+        push((err instanceof Error ? err.message : null) || "Failed to cancel class.", "err");
       }
     });
   };
@@ -103,6 +103,21 @@ export function ManageClassesView({ initialClasses }: ManageClassesViewProps) {
     e.preventDefault();
     if (!title.trim()) {
       setFormError("Class name is required.");
+      return;
+    }
+    const todayIso = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    if (!startDate || startDate < todayIso) {
+      setFormError("Please select today or a future date.");
+      return;
+    }
+    const startDt = new Date(`${startDate}T${startTime}:00`);
+    const endDt = new Date(`${startDate}T${endTime}:00`);
+    if (Number.isNaN(startDt.getTime()) || startDt.getTime() <= Date.now()) {
+      setFormError("The class start time must be in the future.");
+      return;
+    }
+    if (Number.isNaN(endDt.getTime()) || endDt <= startDt) {
+      setFormError("End time must be after the start time.");
       return;
     }
     setFormError("");
@@ -133,8 +148,8 @@ export function ManageClassesView({ initialClasses }: ManageClassesViewProps) {
         }
         setIsModalOpen(false);
         push("Group fitness class scheduled successfully!", "ok");
-      } catch (err: any) {
-        setFormError(err.message || "Failed to schedule class.");
+      } catch (err: unknown) {
+        setFormError((err instanceof Error ? err.message : null) || "Failed to schedule class.");
       }
     });
   };
@@ -369,6 +384,7 @@ export function ManageClassesView({ initialClasses }: ManageClassesViewProps) {
                   <label className="font-bold text-slate-700 block mb-1">Date</label>
                   <input
                     type="date"
+                    min={new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())}
                     value={startDate}
                     onChange={(e) => setStartDate(e.target.value)}
                     className="w-full rounded-xl border border-slate-200 p-2 text-xs font-medium focus:border-[var(--primary-button)] focus:outline-none"

@@ -1,0 +1,87 @@
+import { z } from "zod";
+import { AppError } from "@/lib/errors";
+import { requireAdmin } from "@/server/auth/session";
+import { readJson } from "@/server/validate";
+import {
+  getLawyerApplicationDetail,
+  getLawyerConsultationDetail,
+  getLawyerMatterDetail,
+  getLawyerOverview,
+  queryLawyerConsultations,
+  queryLawyerMatters,
+  queryLawyerVerificationQueue,
+  reviewLawyerVerificationDecision,
+  sendLawyerResubmissionReminder,
+} from "@/server/services/lawyer-admin-service";
+
+const lawyerDecisionSchema = z.object({
+  decision: z.enum(["APPROVED", "CHANGES_REQUESTED", "REJECTED", "SUSPENDED", "REOPEN_REVIEW", "REACTIVATE"]),
+  reason: z.string().trim().max(600).optional(),
+  sections: z.array(z.string().trim().min(1).max(80)).max(12).optional(),
+});
+
+function sp(request: Request) {
+  return new URL(request.url).searchParams;
+}
+
+export async function handleLawyerAdminApi(request: Request, path: string[], method: string): Promise<unknown> {
+  const [a, b, c, d, e] = path;
+  if (a !== "admin" || b !== "lawyers") return undefined;
+
+  if (c === "overview" && !d && method === "GET") {
+    await requireAdmin();
+    const s = sp(request);
+    return getLawyerOverview(s.get("range") || "all", s.get("startDate") || undefined, s.get("endDate") || undefined);
+  }
+
+  if (c === "queues" && !d && method === "GET") {
+    await requireAdmin();
+    return queryLawyerVerificationQueue(sp(request));
+  }
+
+  if (c === "applications" && d && !e && method === "GET") {
+    await requireAdmin();
+    const detail = await getLawyerApplicationDetail(d);
+    if (!detail) throw new AppError("Advocate verification application not found.", 404, "NOT_FOUND");
+    return detail;
+  }
+
+  if (c === "applications" && d && e === "remind" && method === "POST") {
+    const admin = await requireAdmin();
+    return sendLawyerResubmissionReminder(admin.id, d);
+  }
+
+  if (c === "verifications" && d && e === "decision" && method === "POST") {
+    const admin = await requireAdmin();
+    const body = await readJson(request, lawyerDecisionSchema);
+    return reviewLawyerVerificationDecision({
+      actorId: admin.id,
+      requestId: d,
+      decision: body.decision,
+      reason: body.reason,
+      sections: body.sections,
+    });
+  }
+
+  if (c === "consultations" && !d && method === "GET") {
+    await requireAdmin();
+    return queryLawyerConsultations(sp(request));
+  }
+
+  if (c === "consultations" && d && !e && method === "GET") {
+    await requireAdmin();
+    return getLawyerConsultationDetail(d);
+  }
+
+  if (c === "matters" && !d && method === "GET") {
+    await requireAdmin();
+    return queryLawyerMatters(sp(request));
+  }
+
+  if (c === "matters" && d && !e && method === "GET") {
+    await requireAdmin();
+    return getLawyerMatterDetail(d);
+  }
+
+  return undefined;
+}

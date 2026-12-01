@@ -40,10 +40,32 @@ export const DELIVERY_MODES = [
 
 export const CUSTOM_CATEGORY_OPTION = "Other / Custom Category";
 
+export interface SavedFitnessPackage {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  deliveryMode: string;
+  priceMinor: number;
+  sessions: number;
+  validityDays: number;
+  reference: string;
+  active: boolean;
+  qrEnabled: boolean;
+  benefits?: string | null;
+  cancellationPolicy: string;
+  refundPolicy: string;
+  archivedAt?: string | null;
+  subscribersCount?: number;
+  _count?: {
+    purchases: number;
+  };
+}
+
 interface CreatePackageModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: (savedPackage: any) => void;
+  onSuccess: (savedPackage: SavedFitnessPackage) => void;
   trainerModes?: string[];
   initialPackage?: {
     id: string;
@@ -214,7 +236,7 @@ export function CreatePackageModal({
     setPending(true);
 
     try {
-      const res = await api<any>("/api/fitness/trainer/packages/full", {
+      const res = await api<SavedFitnessPackage>("/api/fitness/trainer/packages/full", {
         method: "POST",
         body: JSON.stringify({
           id: initialPackage?.id,
@@ -241,8 +263,8 @@ export function CreatePackageModal({
       );
       onSuccess(res);
       onClose();
-    } catch (err: any) {
-      push(err?.message || "Failed to save package.", "err");
+    } catch (err: unknown) {
+      push((err instanceof Error ? err.message : null) || "Failed to save package.", "err");
     } finally {
       setPending(false);
     }

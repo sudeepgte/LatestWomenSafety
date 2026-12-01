@@ -102,8 +102,8 @@ export function ClientProgressView({ initialMetrics, clients }: ClientProgressVi
         setMetrics((prev) => [{ ...res, member: { id: selectedClient, name: clientName } }, ...prev]);
         setIsModalOpen(false);
         push("Client physical metric logged successfully!", "ok");
-      } catch (err: any) {
-        setFormError(err.message || "Failed to log metrics.");
+      } catch (err: unknown) {
+        setFormError((err instanceof Error ? err.message : null) || "Failed to log metrics.");
       }
     });
   };

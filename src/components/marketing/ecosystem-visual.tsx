@@ -13,6 +13,7 @@ import {
   ChartNoAxesCombined,
   ArrowRight,
   ShieldCheck,
+  type LucideIcon,
 } from "lucide-react";
 
 interface NodeData {
@@ -22,7 +23,7 @@ interface NodeData {
   headline: string;
   angle: number; // in degrees for circular layout
   href: string;
-  icon: any;
+  icon: LucideIcon;
   color: string;
 }
 

@@ -117,8 +117,8 @@ export function BookingSessionsView({
         setActiveModalAction(null);
         setSelectedBooking(null);
         router.refresh();
-      } catch (err: any) {
-        push(err.message || `Failed to ${action} booking.`, "err");
+      } catch (err: unknown) {
+        push((err instanceof Error ? err.message : null) || `Failed to ${action} booking.`, "err");
       }
     });
   };

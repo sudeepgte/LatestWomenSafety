@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { formatPaise } from "@/lib/money";
 import { formatWhen } from "@/lib/time";
+import { ExploreServicesLink } from "@/components/navigation/explore-services-link";
 import { requirePageUser } from "@/server/auth/page-guard";
 import { prisma } from "@/server/database/prisma";
-import { CreditCard, CheckCircle2, Clock, XCircle, RotateCcw, ArrowRight } from "lucide-react";
+import { extractInvoiceFromSnapshot } from "@/server/services/invoice-service";
+import { CreditCard, CheckCircle2, Clock, XCircle, RotateCcw, ArrowRight, FileDown } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +18,10 @@ export default async function PaymentsPage() {
   const orders = await prisma.paymentOrder.findMany({
     where: { userId: user.id },
     orderBy: { createdAt: "desc" },
-    include: { refunds: true },
+    include: {
+      refunds: true,
+      packagePurchase: { select: { snapshot: true } },
+    },
   });
 
   const totalPaid = orders
@@ -74,21 +79,23 @@ export default async function PaymentsPage() {
             Your consultation invoices, class packages, and booking receipts will appear here once booked.
           </p>
           <div className="mt-6">
-            <Link
-              href="/doctors"
+            <ExploreServicesLink
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#f43f5e] px-4.5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#e11d48] transition"
             >
               <span>Explore Services</span>
               <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
+            </ExploreServicesLink>
           </div>
         </div>
       ) : (
         <div className="rounded-2xl border border-[#e2e8f0] bg-white overflow-hidden shadow-xs">
           <div className="divide-y divide-[#f1f5f9]">
             {orders.map((order) => {
-              const isPaid = order.status === "PAID";
+              const isPaid = order.status === "PAID" || order.status === "PARTIALLY_REFUNDED" || order.status === "REFUNDED";
               const isPending = order.status === "PENDING" || order.status === "CREATED";
+              const invoice = order.module === "FITNESS" && order.packagePurchaseId
+                ? extractInvoiceFromSnapshot(order.packagePurchase?.snapshot)
+                : null;
 
               return (
                 <div key={order.id} className="p-4.5 hover:bg-[#f8fafc] transition flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
@@ -111,13 +118,23 @@ export default async function PaymentsPage() {
                     </div>
                     <p className="text-[#64748b] text-[11px]">
                       {formatWhen(order.createdAt)} · Gateway: {order.provider} · Ref: <span className="font-mono">{order.id}</span>
+                      {invoice ? <> · Invoice: <span className="font-mono font-semibold text-[#0f172a]">{invoice.invoiceNumber}</span></> : null}
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between sm:justify-end gap-4">
+                  <div className="flex items-center justify-between sm:justify-end gap-3">
                     <span className="text-sm font-extrabold text-[#0f172a]">
                       {formatPaise(order.amountMinor)}
                     </span>
+                    {isPaid && order.module === "FITNESS" && order.packagePurchaseId && (
+                      <a
+                        href={`/api/payments/orders/${order.id}/invoice`}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#fecdd3] bg-[#fff1f2] px-3 py-1.5 text-xs font-bold text-[#e11d48] hover:bg-[#ffe4e6] transition"
+                      >
+                        <FileDown className="h-3.5 w-3.5" />
+                        <span>Download Invoice</span>
+                      </a>
+                    )}
                     {isPending && (
                       <Link
                         href={`/payments/checkout?orderId=${order.id}`}

@@ -145,6 +145,32 @@ export async function saveTrainerSection(userId: string, section: string, patch:
   if (section === "payout") mergedInput.payout = current.payout;
   const data = mergeTrainerProfile(mergedInput, { name: user.name, phone: user.phone || "" });
   if (!data.identity.fullName) data.identity.fullName = user.name;
+  if (section === "gallery") {
+    const fileIds = data.gallery.images.map((img) => img.fileId).filter(Boolean);
+    if (fileIds.length > 0) {
+      const ownedFiles = await prisma.uploadedFile.findMany({
+        where: {
+          id: { in: fileIds },
+          ownerId: userId,
+          visibility: "PUBLIC",
+          mimeType: { startsWith: "image/" },
+        },
+        select: { id: true },
+      });
+      const validIds = new Set(ownedFiles.map((f) => f.id));
+      if (fileIds.some((id) => !validIds.has(id))) {
+        throw new AppError("One or more gallery images are invalid or do not belong to your account.", 403, "INVALID_GALLERY_IMAGE");
+      }
+    }
+    let coverAssigned = false;
+    data.gallery.images = data.gallery.images.map((img) => {
+      if (img.cover && img.authorized && !coverAssigned) {
+        coverAssigned = true;
+        return img;
+      }
+      return { ...img, cover: false };
+    });
+  }
   if (section === "availability") await assertAvailabilityKeepsBookings(userId, data);
 
   const verification = await prisma.verificationRequest.findUnique({ where: { userId_module: { userId, module: "FITNESS" } } });

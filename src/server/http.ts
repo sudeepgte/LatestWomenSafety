@@ -14,9 +14,9 @@ export function jsonOk<T>(data: T, message = "Operation completed successfully",
   return NextResponse.json(body, { status });
 }
 
-export function jsonError(error: string, code: string, status: number, correlationId: string) {
+export function jsonError(error: string, code: string, status: number, correlationId: string, details?: Record<string, string>) {
   return NextResponse.json(
-    { success: false, error, code, correlationId },
+    { success: false, error, code, correlationId, ...(details ? { details } : {}) },
     { status, headers: { "x-correlation-id": correlationId } },
   );
 }
@@ -118,7 +118,7 @@ export function withApi(handler: Handler) {
       return response;
     } catch (error) {
       if (isAppError(error)) {
-        return jsonError(error.message, error.code, error.status, correlationId);
+        return jsonError(error.message, error.code, error.status, correlationId, error.details);
       }
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
         return jsonError("That record already exists.", "CONFLICT", 409, correlationId);

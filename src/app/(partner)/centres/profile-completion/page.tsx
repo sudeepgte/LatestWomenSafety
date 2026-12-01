@@ -1,24 +1,21 @@
-import { JsonForm } from "@/components/forms/json-form";
-import { PartnerFrame } from "@/components/layout/partner-frame";
 import { requirePageUser } from "@/server/auth/page-guard";
+import { getCentreWorkspace } from "@/server/services/martial-ops-service";
+import { CentreProfileEditor } from "@/components/martial/profile-editor";
+
+export const dynamic = "force-dynamic";
 
 export default async function Page() {
-  await requirePageUser(["MARTIAL_ARTS_CENTRE"]);
+  const user = await requirePageUser(["MARTIAL_ARTS_CENTRE"]);
+  const workspace = await getCentreWorkspace(user.id);
   return (
-    <PartnerFrame title="Centre profile">
-      <JsonForm
-        endpoint="/api/martial-arts/centre/profile"
-        submitEndpoint="/api/martial-arts/centre/submit"
-        fields={[
-          { name: "name", label: "Centre name" },
-          { name: "philosophy", label: "Philosophy", type: "textarea" },
-          { name: "methodology", label: "Teaching methodology", type: "textarea" },
-          { name: "address", label: "Address" },
-          { name: "city", label: "City" },
-          { name: "facilities", label: "Facilities" },
-          { name: "bio", label: "Biography", type: "textarea" },
-        ]}
-      />
-    </PartnerFrame>
+    <div className="min-w-0 space-y-5">
+      <div>
+        <h1 className="text-2xl font-black tracking-tight text-[#0f172a]">Centre Profile Completion</h1>
+        <p className="mt-1 text-sm text-[#64748b]">
+          Complete all required sections, upload verification proof, and submit your Centre for administrative review.
+        </p>
+      </div>
+      <CentreProfileEditor initial={JSON.parse(JSON.stringify(workspace))} />
+    </div>
   );
 }

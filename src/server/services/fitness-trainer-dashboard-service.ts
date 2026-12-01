@@ -1,6 +1,5 @@
 import { prisma } from "@/server/database/prisma";
 import { AppError } from "@/lib/errors";
-import { formatPaise } from "@/lib/money";
 import { mergeTrainerProfile } from "@/lib/fitness-profile";
 
 export async function getTrainerStudioDashboard(userId: string) {
@@ -29,9 +28,7 @@ export async function getTrainerStudioDashboard(userId: string) {
 
   const now = new Date();
   const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
   const sevenDaysFromNow = new Date(now.getTime() + 7 * 86400000);
-  const thirtyDaysAgo = new Date(now.getTime() - 30 * 86400000);
 
   // Parallel database lookups for high performance
   const [
@@ -216,14 +213,6 @@ export async function getTrainerStudioDashboard(userId: string) {
       (p.status === "ACTIVE" || p.status === "CONFIRMED") &&
       (!p.expiresAt || p.expiresAt.getTime() >= now.getTime()) &&
       (p.sessionsTotal === 0 || p.sessionsUsed < p.sessionsTotal)
-  );
-  const pendingMemberships = packagePurchases.filter(
-    (p) => p.status === "PAID_PENDING_ACCEPTANCE" || p.status === "PENDING_PAYMENT"
-  );
-  const expiredMemberships = packagePurchases.filter(
-    (p) =>
-      p.status === "EXHAUSTED" ||
-      (p.expiresAt && p.expiresAt.getTime() < now.getTime())
   );
   const expiringSoonMemberships = activeMemberships.filter(
     (p) => p.expiresAt && p.expiresAt.getTime() <= sevenDaysFromNow.getTime()

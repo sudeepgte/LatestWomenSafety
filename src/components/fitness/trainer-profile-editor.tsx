@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { SuccessModal } from "@/components/ui/success-modal";
 import { api } from "@/lib/api-client";
+import { BlockedDatesCalendarPicker } from "@/components/fitness/blocked-dates-calendar-picker";
 import {
   AMENITIES,
   AUDIENCES,
@@ -14,6 +15,7 @@ import {
   WEEK_DAYS,
   assessTrainerProfile,
   emptyTrainerProfile,
+  isExcludedMartialArtsCategory,
   isIfsc,
   isPersonName,
   isPhone,
@@ -108,6 +110,32 @@ export function TrainerProfileEditor({ mode }: { mode: "wizard" | "accordion" })
   }
 
   async function submit() {
+    const assessment = assessTrainerProfile(profile);
+    const hasExcludedCategory =
+      isExcludedMartialArtsCategory(profile.categories.primary) ||
+      isExcludedMartialArtsCategory(profile.categories.customPrimary);
+
+    if (hasExcludedCategory || !assessment.readyToSubmit) {
+      const firstIncompleteIdx = SECTIONS.findIndex(
+        ([key]) => assessment.sectionStatus[key] === "incomplete" || (hasExcludedCategory && key === "categories")
+      );
+      if (firstIncompleteIdx >= 0) {
+        setStep(firstIncompleteIdx);
+      }
+      const issues = [
+        ...(hasExcludedCategory
+          ? ["Primary Coaching Specialization (Self Defence and Kickboxing belong to Martial Arts)"]
+          : []),
+        ...assessment.missing,
+      ];
+      setError(`Please correct the following before submitting: ${issues.slice(0, 4).join(", ")}${issues.length > 4 ? ` (+${issues.length - 4} more)` : ""}.`);
+      if (typeof window !== "undefined") {
+        const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        window.scrollTo({ top: 0, behavior: prefersReduced ? "auto" : "smooth" });
+      }
+      return;
+    }
+
     setPending(true);
     setError("");
     try {
@@ -1125,20 +1153,15 @@ function SectionForm(props: {
         </div>
 
         <Field
-          label="Blocked Dates (YYYY-MM-DD, comma-separated)"
-          help="Specific holiday dates when you are unavailable (e.g. 2026-12-25, 2027-01-01)."
+          label="Blocked Dates"
+          help="Select individual dates or a date range from the calendar when you are unavailable."
         >
-          <input
-            className={inputClass()}
-            placeholder="2026-12-25, 2027-01-01"
-            value={availability.blockedDates.join(", ")}
-            onChange={(event) =>
+          <BlockedDatesCalendarPicker
+            blockedDates={availability.blockedDates}
+            onChange={(nextDates) =>
               patch("availability", {
                 ...availability,
-                blockedDates: event.target.value
-                  .split(",")
-                  .map((item) => item.trim())
-                  .filter(Boolean),
+                blockedDates: nextDates,
               })
             }
           />
@@ -1672,11 +1695,16 @@ function SectionForm(props: {
 
       <div className="grid gap-3 sm:grid-cols-2">
         {gallery.images.map((image, index) => (
-          <div key={image.fileId} className="rounded-xl border border-line bg-white p-3 space-y-2.5 shadow-xs">
+          <div
+            key={image.fileId}
+            className={`rounded-xl border bg-white p-3 space-y-2.5 shadow-xs transition ${
+              image.cover ? "border-[#f43f5e] ring-2 ring-[#fecdd3]" : "border-line"
+            }`}
+          >
             <div className="relative aspect-video overflow-hidden rounded-lg bg-slate-100">
               <img src={`/api/media/${image.fileId}`} alt={image.caption || "Studio"} className="h-full w-full object-cover" />
               {image.cover ? (
-                <span className="absolute top-2 left-2 rounded-md bg-[var(--navy)] text-white text-[10px] font-bold px-2 py-0.5">
+                <span className="absolute top-2 left-2 rounded-md bg-[#f43f5e] text-white text-[10px] font-bold px-2 py-0.5 shadow-xs">
                   Cover Photo
                 </span>
               ) : null}
@@ -1701,13 +1729,14 @@ function SectionForm(props: {
                   type="checkbox"
                   className="rounded border-slate-300 text-[var(--primary-button)] focus:ring-[var(--primary-button)]"
                   checked={image.authorized}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    const checked = event.target.checked;
                     patch("gallery", {
                       images: gallery.images.map((item, itemIndex) =>
-                        itemIndex === index ? { ...item, authorized: event.target.checked } : item,
+                        itemIndex === index ? { ...item, authorized: checked, cover: checked ? item.cover : false } : item,
                       ),
-                    })
-                  }
+                    });
+                  }}
                 />
                 Authorized for Public Display
               </label>
@@ -1719,13 +1748,29 @@ function SectionForm(props: {
                     className="text-xs font-semibold text-[var(--primary-button)] hover:underline"
                     onClick={() =>
                       patch("gallery", {
-                        images: gallery.images.map((item, itemIndex) => ({ ...item, cover: itemIndex === index })),
+                        images: gallery.images.map((item, itemIndex) => ({
+                          ...item,
+                          cover: itemIndex === index,
+                          authorized: itemIndex === index ? true : item.authorized,
+                        })),
                       })
                     }
                   >
                     Set as Cover
                   </button>
-                ) : null}
+                ) : (
+                  <button
+                    type="button"
+                    className="text-xs font-semibold text-slate-600 hover:underline"
+                    onClick={() =>
+                      patch("gallery", {
+                        images: gallery.images.map((item) => ({ ...item, cover: false })),
+                      })
+                    }
+                  >
+                    Remove Cover
+                  </button>
+                )}
 
                 <button
                   type="button"

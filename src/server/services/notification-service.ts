@@ -2,6 +2,7 @@ import type { NotificationType, Prisma } from "@prisma/client";
 import { prisma } from "@/server/database/prisma";
 import { enqueue } from "@/server/services/job-service";
 import { publishUserEvent } from "@/server/redis/pubsub";
+import { renderBrandedEmail } from "@/server/email/branded-template";
 
 const ALWAYS_IN_APP = new Set<NotificationType>([
   "REGISTRATION",
@@ -45,7 +46,22 @@ export async function notify(input: {
   }
   const emailEnabled = input.email !== false && (preference?.emailEnabled ?? true);
   if (emailEnabled) {
-    await enqueue("EMAIL", { to: user.email, subject: input.title, body: input.body });
+    const rendered = renderBrandedEmail({
+      subject: input.title,
+      moduleName: "Fight D Fear Notification",
+      heading: input.title,
+      greeting: user.name ? `Hello ${user.name},` : "Hello,",
+      paragraphs: [input.body],
+      ctaLabel: input.href ? "View Details" : undefined,
+      ctaUrl: input.href,
+    });
+    await enqueue("EMAIL", {
+      to: user.email,
+      subject: rendered.subject,
+      body: rendered.text,
+      html: rendered.html,
+      attachments: [rendered.attachment],
+    });
   }
 }
 

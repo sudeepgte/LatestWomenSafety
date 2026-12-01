@@ -28,6 +28,12 @@ export function subscribeUserEvents(onEvent: (userId: string, event: RealtimeEve
   const redis = getRedisSubscriber();
   if (!redis) return null;
   const pattern = `${USER_CHANNEL_PREFIX}*`;
+  const subscribeNow = () => {
+    if (redis.status !== "ready") return;
+    void redis.psubscribe(pattern).catch((error: Error) => {
+      console.error(`Redis subscribe failed: ${error.message}`);
+    });
+  };
   redis.on("pmessage", (_pattern, channel, message) => {
     const userId = channel.slice(USER_CHANNEL_PREFIX.length);
     if (!userId) return;
@@ -39,8 +45,7 @@ export function subscribeUserEvents(onEvent: (userId: string, event: RealtimeEve
       console.error(`Redis realtime payload ignored: ${error instanceof Error ? error.message : "unknown error"}`);
     }
   });
-  void redis.psubscribe(pattern).catch((error: Error) => {
-    console.error(`Redis subscribe failed: ${error.message}`);
-  });
+  redis.on("ready", subscribeNow);
+  subscribeNow();
   return redis;
 }

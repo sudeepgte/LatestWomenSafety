@@ -5,9 +5,9 @@ import { sandboxProof } from "@/server/services/payment-service";
 import { requireAdmin, requireUser, toPublicUser } from "@/server/auth/session";
 import { clearSession } from "@/server/auth/session";
 import { readJson } from "@/server/validate";
-import { doctorOtpRequestSchema, doctorOtpVerifySchema, forgotSchema, lawyerOtpRequestSchema, lawyerOtpVerifySchema, lawyerRegisterSchema, loginSchema, otpRequestSchema, otpVerifySchema, profileSettingsSchema, registerSchema, resetSchema, trainerOtpRequestSchema, trainerOtpVerifySchema, trainerRegisterSchema, userOtpRequestSchema, userOtpVerifySchema, userRegisterSchema } from "@/validations/auth";
+import { centreOtpRequestSchema, centreOtpVerifySchema, centreRegisterSchema, doctorOtpRequestSchema, doctorOtpVerifySchema, forgotSchema, lawyerOtpRequestSchema, lawyerOtpVerifySchema, lawyerRegisterSchema, loginSchema, otpRequestSchema, otpVerifySchema, profileSettingsSchema, registerSchema, resetSchema, trainerOtpRequestSchema, trainerOtpVerifySchema, trainerRegisterSchema, userOtpRequestSchema, userOtpVerifySchema, userRegisterSchema } from "@/validations/auth";
 import { availabilitySchema, centreProfileSchema, doctorAvailabilitySchema, doctorDraftProfileSchema, doctorProfileSchema, entrepreneurProfileSchema, hostProfileSchema, investorProfileSchema, lawyerDraftProfileSchema, lawyerProfileSchema, salonProfileSchema, trainerProfileSchema } from "@/validations/profiles";
-import { forgotPassword, loginAccount, registerAccount, registerLawyerAccount, registerTrainerAccount, registerUserAccount, requestDoctorRegistrationOtp, requestLawyerRegistrationOtp, requestOtp, requestTrainerRegistrationOtp, requestUserRegistrationOtp, resetPassword, verifyDoctorRegistrationOtp, verifyLawyerRegistrationOtp, verifyOtp, verifyTrainerRegistrationOtp, verifyUserRegistrationOtp } from "@/server/services/auth-service";
+import { forgotPassword, loginAccount, registerAccount, registerCentreAccount, registerLawyerAccount, registerTrainerAccount, registerUserAccount, requestCentreRegistrationOtp, requestDoctorRegistrationOtp, requestLawyerRegistrationOtp, requestOtp, requestTrainerRegistrationOtp, requestUserRegistrationOtp, resetPassword, verifyCentreRegistrationOtp, verifyDoctorRegistrationOtp, verifyLawyerRegistrationOtp, verifyOtp, verifyTrainerRegistrationOtp, verifyUserRegistrationOtp } from "@/server/services/auth-service";
 import { listDoctors, getPublicDoctor, doctorSlots, bookDoctor, saveDoctorProfile, getDoctorOnboardingDraft, saveDoctorAvailability, memberAppointments, providerAppointments, addPrescription, updatePrescription, readPrescription, doctorPracticeSummary, assertDoctorApproved, assertDoctorProfileComplete, acknowledgeDoctorApprovalPopup } from "@/server/services/doctor-service";
 import { acknowledgeLawyerPopup, assertLawyerProfileComplete, getLawyerOnboardingDraft, lawyerAppointmentAction, listLawyers, getPublicLawyer, lawyerSlots, bookLawyer, saveLawyerProfile, saveLawyerAvailability, myConsultations } from "@/server/services/lawyer-service";
 import { listTrainers, getTrainer, trainerSlots, bookTrainerSession, listClasses, bookClass, purchasePackage, saveTrainerProfile, saveTrainerAvailability, myFitness, addProgress, upsertClass, upsertPackage, deactivatePackage } from "@/server/services/fitness-service";
@@ -16,12 +16,18 @@ import { listCentres, getCentre, enroll, myEnrollments, saveCentre, addProgram, 
 import { listEvents, getEvent, registerForEvent, myRegistrations, cancelRegistration, saveHost, saveEvent, reviewEvent } from "@/server/services/event-service";
 import * as venture from "@/server/services/venture-service";
 import { handleFitnessApi } from "@/server/api/fitness-routes";
+import { handleMartialApi } from "@/server/api/martial-routes";
+import { handleAdminOpsApi } from "@/server/api/admin-ops-routes";
+import { handleDoctorAdminApi } from "@/server/api/doctor-admin-routes";
+import { handleLawyerAdminApi } from "@/server/api/lawyer-admin-routes";
 import { issueCheckInCode, redeemCheckIn } from "@/server/services/checkin-service";
 import { getConversation, listConversations, sendMessage, setBlocked } from "@/server/services/chat-service";
 import { createReview, doctorReviewsQuery, lawyerReviewsQuery, myReviews, replyToReview } from "@/server/services/review-service";
 import { changeBookingStatus, rescheduleBooking } from "@/server/services/booking-service";
 import { attachProviderOrder, confirmSandboxPayment, createRefund, verifyRazorpayCheckout, verifyWebhookSignature, markOrderPaid } from "@/server/services/payment-service";
 import { deleteVerificationDocument, getOwnedFile, readStoredFile, savePrivateFile } from "@/server/services/file-service";
+import { getAuthorizedInvoicePdf, sendPaymentConfirmationEmailNow } from "@/server/services/invoice-service";
+import { rateLimit } from "@/server/security/rate-limit";
 import { getCountries, getDistricts, getStates } from "@/lib/locations";
 import { submitForReview } from "@/server/services/verification-service";
 import { moduleForRole, reviewVerification } from "@/server/services/verification-service";
@@ -58,6 +64,14 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   const key = `${method} ${path.join("/")}`;
   const fitnessResult = await handleFitnessApi(request, path, method);
   if (fitnessResult !== undefined) return fitnessResult;
+  const martialResult = await handleMartialApi(request, path, method);
+  if (martialResult !== undefined) return martialResult;
+  const doctorAdminResult = await handleDoctorAdminApi(request, path, method);
+  if (doctorAdminResult !== undefined) return doctorAdminResult;
+  const lawyerAdminResult = await handleLawyerAdminApi(request, path, method);
+  if (lawyerAdminResult !== undefined) return lawyerAdminResult;
+  const adminOpsResult = await handleAdminOpsApi(request, path, method);
+  if (adminOpsResult !== undefined) return adminOpsResult;
 
   if (key === "GET health") {
     return { status: "ok", service: "fight-d-fear" };
@@ -103,13 +117,19 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   }
   if (key === "GET auth/me") {
     const user = await requireUser();
-    const [verification, doctorProfile, memberProfile] = await Promise.all([
+    const [verification, doctorProfile, memberProfile, martialCentre] = await Promise.all([
       prisma.verificationRequest.findFirst({ where: { userId: user.id } }),
       user.role === "DOCTOR"
         ? prisma.doctorProfile.findUnique({ where: { userId: user.id } })
         : Promise.resolve(null),
       user.role === "MEMBER"
         ? prisma.memberProfile.findUnique({ where: { userId: user.id } })
+        : Promise.resolve(null),
+      user.role === "MARTIAL_ARTS_CENTRE"
+        ? prisma.martialCentre.findUnique({
+          where: { ownerId: user.id },
+          select: { id: true, name: true, centreType: true, address: true, city: true, pincode: true, philosophy: true, methodology: true },
+        })
         : Promise.resolve(null),
     ]);
     const doctorProfileComplete =
@@ -123,7 +143,20 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
           doctorProfile.city,
         )
         : undefined;
-    return { user: toPublicUser(user), verification, doctorProfileComplete, memberProfile };
+    const centreProfileComplete =
+      user.role === "MARTIAL_ARTS_CENTRE"
+        ? Boolean(
+          martialCentre &&
+          martialCentre.name &&
+          martialCentre.centreType &&
+          martialCentre.address &&
+          martialCentre.city &&
+          martialCentre.pincode &&
+          martialCentre.philosophy &&
+          martialCentre.methodology,
+        )
+        : undefined;
+    return { user: toPublicUser(user), verification, doctorProfileComplete, centreProfileComplete, memberProfile };
   }
   if (key === "PUT auth/me") {
     const user = await requireUser();
@@ -232,6 +265,18 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (key === "POST auth/trainer/register") {
     const body = await readJson(request, trainerRegisterSchema);
     return registerTrainerAccount({ ...body, clientIp: clientIp(request) });
+  }
+  if (key === "POST auth/centre-otp/request") {
+    const body = await readJson(request, centreOtpRequestSchema);
+    return requestCentreRegistrationOtp(body.email, clientIp(request));
+  }
+  if (key === "POST auth/centre-otp/verify") {
+    const body = await readJson(request, centreOtpVerifySchema);
+    return verifyCentreRegistrationOtp(body.email, body.code);
+  }
+  if (key === "POST auth/centre/register") {
+    const body = await readJson(request, centreRegisterSchema);
+    return registerCentreAccount({ ...body, clientIp: clientIp(request) });
   }
   if (key === "POST auth/doctor-otp/request") {
     const body = await readJson(request, doctorOtpRequestSchema);
@@ -578,6 +623,24 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     return venture.respondMeeting(user.id, b, body.status);
   }
 
+  if (a === "payments" && b === "orders" && c && d === "invoice" && path.length === 4 && method === "GET") {
+    const user = await requireUser();
+    const { bytes, fileName } = await getAuthorizedInvoicePdf(c, user.id, isAdmin(user.role));
+    return new NextResponse(new Uint8Array(bytes), {
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `attachment; filename="${fileName}"`,
+        "Cache-Control": "private, no-store",
+      },
+    });
+  }
+  if (a === "payments" && b === "orders" && c && d === "invoice" && path[4] === "resend" && method === "POST") {
+    const user = await requireUser();
+    await rateLimit(`resend-invoice:${user.id}:${c}`, 5, 15 * 60 * 1000);
+    const { invoice } = await getAuthorizedInvoicePdf(c, user.id, isAdmin(user.role));
+    await sendPaymentConfirmationEmailNow(c);
+    return { resent: true, invoiceNumber: invoice.invoiceNumber };
+  }
   if (a === "payments" && b === "orders" && c && method === "GET") {
     const user = await requireUser();
     const order = await prisma.paymentOrder.findFirst({
@@ -590,6 +653,19 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
                 name: true,
                 doctorProfile: { select: { specialization: true, clinicAddress: true, city: true } },
                 lawyerProfile: { select: { practiceAreas: true, officeAddress: true, city: true } },
+              },
+            },
+          },
+        },
+        enrollment: {
+          include: {
+            batch: {
+              include: {
+                program: {
+                  include: {
+                    centre: { select: { id: true, name: true, city: true } },
+                  },
+                },
               },
             },
           },
@@ -607,6 +683,10 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       const attached = await attachProviderOrder(order);
       resolvedOrder = { ...order, providerOrderId: attached.providerOrderId, status: attached.status };
     }
+    const enrollSnap =
+      order.enrollment?.snapshot && typeof order.enrollment.snapshot === "object"
+        ? (order.enrollment.snapshot as Record<string, unknown>)
+        : {};
     return {
       ...resolvedOrder,
       sandboxProof: resolvedOrder.provider === "SANDBOX" ? sandboxProof(resolvedOrder.id) : null,
@@ -619,6 +699,21 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
             service: order.booking?.resourceType || order.referenceType,
             startsAt: order.booking?.startsAt || null,
             mode: order.booking?.mode || null,
+          }
+        : null,
+      martialSummary: order.module === "MARTIAL_ARTS" && order.enrollment
+        ? {
+            enrollmentId: order.enrollment.id,
+            reference: order.enrollment.reference || order.enrollment.id,
+            centreName: order.enrollment.batch.program.centre.name,
+            centreCity: order.enrollment.batch.program.centre.city,
+            batchName: order.enrollment.batch.name,
+            discipline: order.enrollment.batch.program.discipline,
+            trainingMode: order.enrollment.batch.trainingMode,
+            monthlyFeeMinor: typeof enrollSnap.monthlyFeeMinor === "number" ? enrollSnap.monthlyFeeMinor : order.enrollment.batch.monthlyFeeMinor,
+            admissionFeeMinor: typeof enrollSnap.admissionFeeMinor === "number" ? enrollSnap.admissionFeeMinor : order.enrollment.batch.admissionFeeMinor,
+            trial: order.enrollment.trial,
+            enrollmentStatus: order.enrollment.status,
           }
         : null,
     };

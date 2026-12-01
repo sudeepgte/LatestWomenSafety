@@ -29,7 +29,7 @@ import {
 import { formatPaise } from "@/lib/money";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
-import { CreatePackageModal, FITNESS_CATEGORIES } from "@/components/fitness/create-package-modal";
+import { CreatePackageModal, FITNESS_CATEGORIES, type SavedFitnessPackage } from "@/components/fitness/create-package-modal";
 
 interface PackageItem {
   id: string;
@@ -130,8 +130,8 @@ export function PackagesClientView({ initialPackages, trainerModes }: PackagesCl
           prev.map((item) => (item.id === p.id ? { ...item, active: nextActive } : item))
         );
         push(`Package ${nextActive ? "activated" : "deactivated"} successfully.`, "ok");
-      } catch (err: any) {
-        push(err.message || "Failed to update package status.", "err");
+      } catch (err: unknown) {
+        push((err instanceof Error ? err.message : null) || "Failed to update package status.", "err");
       }
     });
   };
@@ -152,21 +152,25 @@ export function PackagesClientView({ initialPackages, trainerModes }: PackagesCl
           )
         );
         push("Package archived.", "ok");
-      } catch (err: any) {
-        push(err.message || "Failed to archive package.", "err");
+      } catch (err: unknown) {
+        push((err instanceof Error ? err.message : null) || "Failed to archive package.", "err");
       }
     });
   };
 
-  const handlePackageSaved = (savedPack: PackageItem) => {
+  const handlePackageSaved = (savedPack: SavedFitnessPackage) => {
+    const normalized: PackageItem = {
+      ...savedPack,
+      _count: savedPack._count ?? { purchases: 0 },
+    };
     setPackages((prev) => {
-      const idx = prev.findIndex((p) => p.id === savedPack.id);
+      const idx = prev.findIndex((p) => p.id === normalized.id);
       if (idx >= 0) {
         const next = [...prev];
-        next[idx] = { ...next[idx], ...savedPack };
+        next[idx] = { ...next[idx], ...normalized };
         return next;
       }
-      return [savedPack, ...prev];
+      return [normalized, ...prev];
     });
     setEditingPackage(null);
     setIsModalOpen(false);

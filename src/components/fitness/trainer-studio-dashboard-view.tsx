@@ -38,9 +38,12 @@ import { formatWhen } from "@/lib/time";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
 import { CreatePackageModal } from "@/components/fitness/create-package-modal";
+import type { getTrainerStudioDashboard } from "@/server/services/fitness-trainer-dashboard-service";
+
+type TrainerStudioDashboardData = Awaited<ReturnType<typeof getTrainerStudioDashboard>>;
 
 interface TrainerStudioDashboardProps {
-  initialData: any;
+  initialData: TrainerStudioDashboardData;
 }
 
 export function TrainerStudioDashboardView({ initialData }: TrainerStudioDashboardProps) {
@@ -75,11 +78,11 @@ export function TrainerStudioDashboardView({ initialData }: TrainerStudioDashboa
     function onAvailabilityChanged(e: Event) {
       const customEvent = e as CustomEvent<{ onlineActive: boolean }>;
       const nextActive = customEvent.detail?.onlineActive;
-      setData((prev: any) => ({
+      setData((prev) => ({
         ...prev,
         trainer: { ...prev.trainer, onlineActive: nextActive },
         readinessAlerts: nextActive
-          ? prev.readinessAlerts.filter((a: any) => a.id !== "availability_offline")
+          ? prev.readinessAlerts.filter((a) => a.id !== "availability_offline")
           : [
               {
                 id: "availability_offline",
@@ -89,7 +92,7 @@ export function TrainerStudioDashboardView({ initialData }: TrainerStudioDashboa
                 actionLabel: "Set Active",
                 actionType: "toggle_online",
               },
-              ...prev.readinessAlerts.filter((a: any) => a.id !== "availability_offline"),
+              ...prev.readinessAlerts.filter((a) => a.id !== "availability_offline"),
             ],
       }));
     }
@@ -107,9 +110,9 @@ export function TrainerStudioDashboardView({ initialData }: TrainerStudioDashboa
         });
 
         // Update local state smoothly
-        setData((prev: any) => ({
+        setData((prev) => ({
           ...prev,
-          pendingRequests: prev.pendingRequests.filter((b: any) => b.id !== bookingId),
+          pendingRequests: prev.pendingRequests.filter((b) => b.id !== bookingId),
           metrics: {
             ...prev.metrics,
             pendingRequests: Math.max(0, prev.metrics.pendingRequests - 1),
@@ -119,8 +122,8 @@ export function TrainerStudioDashboardView({ initialData }: TrainerStudioDashboa
         }));
 
         push(`Booking successfully ${action === "approve" ? "approved & membership activated" : "rejected"}.`, "ok");
-      } catch (err: any) {
-        push(err.message || "Failed to update booking action.", "err");
+      } catch (err: unknown) {
+        push((err instanceof Error ? err.message : null) || "Failed to update booking action.", "err");
       }
     });
   };
@@ -130,7 +133,7 @@ export function TrainerStudioDashboardView({ initialData }: TrainerStudioDashboa
       {/* 1. Readiness Alerts Banner (Only displayed if issues exist) */}
       {readinessAlerts && readinessAlerts.length > 0 && (
         <div className="space-y-2">
-          {readinessAlerts.map((alert: any) => (
+          {readinessAlerts.map((alert) => (
             <div
               key={alert.id}
               className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border p-4 shadow-2xs ${
@@ -554,7 +557,7 @@ export function TrainerStudioDashboardView({ initialData }: TrainerStudioDashboa
           </div>
         ) : (
           <div className="space-y-3">
-            {pendingRequests.map((req: any) => (
+            {pendingRequests.map((req) => (
               <div
                 key={req.id}
                 className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-amber-200/70 bg-amber-50/30 p-4 transition hover:bg-amber-50/50"
@@ -619,7 +622,7 @@ export function TrainerStudioDashboardView({ initialData }: TrainerStudioDashboa
               </div>
             ) : (
               <div className="space-y-2.5">
-                {todaySchedule.bookings.slice(0, 4).map((b: any) => (
+                {todaySchedule.bookings.slice(0, 4).map((b) => (
                   <div key={b.id} className="flex items-center justify-between rounded-xl bg-slate-50 p-3 text-xs border border-slate-100">
                     <div>
                       <span className="font-bold text-slate-900 block">{b.memberName}</span>
@@ -661,7 +664,7 @@ export function TrainerStudioDashboardView({ initialData }: TrainerStudioDashboa
               </div>
             ) : (
               <div className="space-y-2.5">
-                {recentPurchases.map((p: any) => (
+                {recentPurchases.map((p) => (
                   <div key={p.id} className="flex items-center justify-between rounded-xl bg-slate-50 p-3 text-xs border border-slate-100">
                     <div>
                       <span className="font-bold text-slate-900 block">{p.packageName}</span>
@@ -783,7 +786,7 @@ export function TrainerStudioDashboardView({ initialData }: TrainerStudioDashboa
               <p className="text-xs text-slate-400 italic text-center py-4">No reviews submitted yet.</p>
             ) : (
               <div className="space-y-2.5">
-                {reviews.recent.slice(0, 2).map((rev: any) => (
+                {reviews.recent.slice(0, 2).map((rev) => (
                   <div key={rev.id} className="rounded-xl bg-slate-50 p-2.5 text-xs border border-slate-100">
                     <div className="flex items-center justify-between font-bold text-slate-800">
                       <span>{rev.authorName}</span>
@@ -835,7 +838,7 @@ export function TrainerStudioDashboardView({ initialData }: TrainerStudioDashboa
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
-                {recentBookings.map((b: any) => (
+                {recentBookings.map((b) => (
                   <tr key={b.id} className="hover:bg-slate-50/60 transition">
                     <td className="py-3.5 px-4 font-bold text-slate-900">{b.memberName}</td>
                     <td className="py-3.5 px-4 text-slate-600">
@@ -974,9 +977,9 @@ export function TrainerStudioDashboardView({ initialData }: TrainerStudioDashboa
         onClose={() => setIsPackageModalOpen(false)}
         onSuccess={(newPack) => {
           setIsPackageModalOpen(false);
-          setData((prev: any) => ({
+          setData((prev) => ({
             ...prev,
-            packages: [newPack, ...prev.packages],
+            packages: [{ ...newPack, subscribersCount: newPack.subscribersCount ?? 0 }, ...prev.packages],
             metrics: {
               ...prev.metrics,
               totalPackages: prev.metrics.totalPackages + 1,

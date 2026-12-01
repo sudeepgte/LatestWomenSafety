@@ -3,17 +3,50 @@ import Link from "next/link";
 import { requirePageUser } from "@/server/auth/page-guard";
 import { isAdmin } from "@/lib/rbac";
 import { prisma } from "@/server/database/prisma";
-import { adminOverview } from "@/server/services/admin-service";
 import { ReviewButtons } from "@/components/forms/review-buttons";
-import { formatPaise } from "@/lib/money";
 import { formatWhen } from "@/lib/time";
 import { ROLE_LABELS } from "@/config/status";
+import type { VerificationStatus } from "@prisma/client";
 import { AdminDashboardShell } from "@/components/layout/admin-dashboard-shell";
 import { StatusBadge } from "@/components/common/status-badge";
-import type { DoctorProfessionalData } from "@/lib/doctor-profile";
 import { FitnessAdminOverview, FitnessAttendanceAdmin, FitnessBookingsAdmin, FitnessClassesAdmin, FitnessFeedbackAdmin, FitnessPackagesAdmin, FitnessSessionsAdmin, FitnessTrainerQueue, FitnessTransactionsAdmin, TrainerApplication } from "@/components/admin/fitness-admin-panels";
+import { MartialAdminOverview, MartialAttendanceAdmin, MartialBatchesAdmin, MartialCentreApplication, MartialCentreQueue, MartialComplaintsAdmin, MartialEnrollmentsAdmin, MartialGradingAdmin } from "@/components/admin/martial-admin-panels";
 import { EnterpriseAdminDashboardView } from "@/components/admin/enterprise-admin-dashboard-view";
-import { getPlatformEnterpriseOverview, checkInfrastructureHealth } from "@/server/services/platform-overview-service";
+import { AdminMembersClient } from "@/components/admin/admin-members-client";
+import { AdminTransactionsClient } from "@/components/admin/admin-transactions-client";
+import { AdminAuditClient } from "@/components/admin/admin-audit-client";
+import { AdminCommissionClient } from "@/components/admin/admin-commission-client";
+import { DoctorOverviewClient } from "@/components/admin/doctors/doctor-overview-client";
+import { DoctorQueueClient } from "@/components/admin/doctors/doctor-queue-client";
+import { DoctorApplicationClient } from "@/components/admin/doctors/doctor-application-client";
+import { DoctorAppointmentsClient } from "@/components/admin/doctors/doctor-appointments-client";
+import { DoctorCommissionsClient } from "@/components/admin/doctors/doctor-commissions-client";
+import { DoctorReviewsClient } from "@/components/admin/doctors/doctor-reviews-client";
+import { DoctorEmptyState } from "@/components/admin/doctors/doctor-shared-ui";
+import {
+  getDoctorApplicationDetail,
+  getDoctorOverview,
+  queryDoctorAppointments,
+  queryDoctorCommissions,
+  queryDoctorReviews,
+  queryDoctorVerificationQueue,
+} from "@/server/services/doctor-admin-service";
+import { LawyerOverviewClient } from "@/components/admin/lawyers/lawyer-overview-client";
+import { LawyerQueueClient } from "@/components/admin/lawyers/lawyer-queue-client";
+import { LawyerApplicationClient } from "@/components/admin/lawyers/lawyer-application-client";
+import { LawyerConsultationsClient } from "@/components/admin/lawyers/lawyer-consultations-client";
+import { LawyerMattersClient } from "@/components/admin/lawyers/lawyer-matters-client";
+import { LawyerEmptyState } from "@/components/admin/lawyers/lawyer-shared-ui";
+import {
+  getLawyerApplicationDetail,
+  getLawyerOverview,
+  queryLawyerConsultations,
+  queryLawyerMatters,
+  queryLawyerVerificationQueue,
+} from "@/server/services/lawyer-admin-service";
+import { getCommissionWorkspace } from "@/server/services/commission-service";
+import { queryAdminAuditLogs, queryAdminMembers, queryAdminTransactions } from "@/server/services/admin-ops-service";
+import { getPlatformEnterpriseOverview, checkInfrastructureHealth, type PlatformFilterParams } from "@/server/services/platform-overview-service";
 
 export const dynamic = "force-dynamic";
 
@@ -85,7 +118,46 @@ export default async function AdminPage({
       badges={badges}
     >
       <section className="space-y-6">
-        {key !== "dashboard" && (
+        {![
+          "dashboard",
+          "members",
+          "transactions",
+          "audit",
+          "commission-management",
+          "doctor-overview",
+          "pending-doctors",
+          "verified-doctors",
+          "changes-requested-doctors",
+          "rejected-doctors",
+          "suspended-doctors",
+          "doctor-appointments",
+          "doctor-commissions",
+          "doctor-reviews",
+          "doctor-application",
+          "lawyer-overview",
+          "lawyer-verification",
+          "pending-lawyers",
+          "verified-lawyers",
+          "changes-requested-lawyers",
+          "rejected-lawyers",
+          "suspended-lawyers",
+          "lawyer-consultations",
+          "lawyer-matters",
+          "lawyer-application",
+          "martial-overview",
+          "martial-pending",
+          "martial-verified",
+          "martial-changes",
+          "martial-rejected",
+          "martial-suspended",
+          "martial-centre",
+          "martial-enrollments",
+          "martial-batches",
+          "martial-attendance",
+          "martial-grading",
+          "martial-complaints",
+          "martialManagement",
+        ].includes(key) && (
           <div>
             <h1 className="text-3xl font-black text-[var(--navy)] capitalize tracking-tight">
               {key.replaceAll("-", " ")}
@@ -102,24 +174,24 @@ export default async function AdminPage({
             endDate={query.endDate}
           />
         ) : null}
-        {key === "doctor-overview" ? <DoctorOverview /> : null}
-        {key === "pending-doctors" ? <VerificationQueue moduleName="DOCTORS" status="PENDING_REVIEW" /> : null}
-        {key === "verified-doctors" ? <VerificationQueue moduleName="DOCTORS" status="APPROVED" /> : null}
-        {key === "changes-requested-doctors" ? <VerificationQueue moduleName="DOCTORS" status="CHANGES_REQUESTED" /> : null}
-        {key === "rejected-doctors" ? <VerificationQueue moduleName="DOCTORS" status="REJECTED" /> : null}
-        {key === "suspended-doctors" ? <VerificationQueue moduleName="DOCTORS" status="SUSPENDED" /> : null}
-        {key === "doctor-appointments" ? <DoctorAppointments /> : null}
-        {key === "doctor-commissions" ? <DoctorCommissions /> : null}
-        {key === "doctor-reviews" ? <DoctorReviews /> : null}
+        {key === "doctor-overview" ? <DoctorOverview range={query.range} startDate={query.startDate} endDate={query.endDate} /> : null}
+        {key === "pending-doctors" ? <DoctorQueue status="PENDING_REVIEW" query={query} /> : null}
+        {key === "verified-doctors" ? <DoctorQueue status="APPROVED" query={query} /> : null}
+        {key === "changes-requested-doctors" ? <DoctorQueue status="CHANGES_REQUESTED" query={query} /> : null}
+        {key === "rejected-doctors" ? <DoctorQueue status="REJECTED" query={query} /> : null}
+        {key === "suspended-doctors" ? <DoctorQueue status="SUSPENDED" query={query} /> : null}
+        {key === "doctor-appointments" ? <DoctorAppointments query={query} /> : null}
+        {key === "doctor-commissions" ? <DoctorCommissions query={query} /> : null}
+        {key === "doctor-reviews" ? <DoctorReviews query={query} /> : null}
         {key === "doctor-application" && slug[1] ? <DoctorApplication userId={slug[1]} /> : null}
-        {key === "lawyer-overview" ? <LawyerOverview /> : null}
-        {key === "pending-lawyers" ? <VerificationQueue moduleName="LAWYERS" status="PENDING_REVIEW" /> : null}
-        {key === "verified-lawyers" ? <VerificationQueue moduleName="LAWYERS" status="APPROVED" /> : null}
-        {key === "changes-requested-lawyers" ? <VerificationQueue moduleName="LAWYERS" status="CHANGES_REQUESTED" /> : null}
-        {key === "rejected-lawyers" ? <VerificationQueue moduleName="LAWYERS" status="REJECTED" /> : null}
-        {key === "suspended-lawyers" ? <VerificationQueue moduleName="LAWYERS" status="SUSPENDED" /> : null}
-        {key === "lawyer-consultations" ? <LawyerConsultationsAdmin /> : null}
-        {key === "lawyer-matters" ? <LawyerMattersAdmin /> : null}
+        {key === "lawyer-overview" ? <LawyerOverview range={query.range} startDate={query.startDate} endDate={query.endDate} /> : null}
+        {(key === "pending-lawyers" || key === "lawyer-verification") ? <LawyerQueue status="PENDING_REVIEW" query={query} /> : null}
+        {key === "verified-lawyers" ? <LawyerQueue status="APPROVED" query={query} /> : null}
+        {key === "changes-requested-lawyers" ? <LawyerQueue status="CHANGES_REQUESTED" query={query} /> : null}
+        {key === "rejected-lawyers" ? <LawyerQueue status="REJECTED" query={query} /> : null}
+        {key === "suspended-lawyers" ? <LawyerQueue status="SUSPENDED" query={query} /> : null}
+        {key === "lawyer-consultations" ? <LawyerConsultations query={query} /> : null}
+        {key === "lawyer-matters" ? <LawyerMatters query={query} /> : null}
         {key === "lawyer-application" && slug[1] ? <LawyerApplication userId={slug[1]} /> : null}
         {key === "fitness-overview" ? <FitnessAdminOverview /> : null}
         {key === "pending-trainers" ? <FitnessTrainerQueue status="PENDING_REVIEW" /> : null}
@@ -135,14 +207,28 @@ export default async function AdminPage({
         {key === "fitness-attendance" ? <FitnessAttendanceAdmin /> : null}
         {key === "fitness-transactions" ? <FitnessTransactionsAdmin /> : null}
         {key === "fitness-feedback" ? <FitnessFeedbackAdmin /> : null}
+        {key === "martial-overview" ? <MartialAdminOverview /> : null}
+        {key === "martial-pending" ? <MartialCentreQueue status="PENDING_REVIEW" query={query} /> : null}
+        {key === "martial-verified" ? <MartialCentreQueue status="APPROVED" query={query} /> : null}
+        {key === "martial-changes" ? <MartialCentreQueue status="CHANGES_REQUESTED" query={query} /> : null}
+        {key === "martial-rejected" ? <MartialCentreQueue status="REJECTED" query={query} /> : null}
+        {key === "martial-suspended" ? <MartialCentreQueue status="SUSPENDED" query={query} /> : null}
+        {key === "martial-centre" && slug[1] ? <MartialCentreApplication userId={slug[1]} /> : null}
+        {key === "martial-enrollments" ? <MartialEnrollmentsAdmin query={query} /> : null}
+        {key === "martial-batches" ? <MartialBatchesAdmin query={query} /> : null}
+        {key === "martial-attendance" ? <MartialAttendanceAdmin query={query} /> : null}
+        {key === "martial-grading" ? <MartialGradingAdmin query={query} /> : null}
+        {key === "martial-complaints" ? <MartialComplaintsAdmin query={query} /> : null}
+        {key === "martialManagement" ? <MartialCentreQueue status="ALL" query={query} /> : null}
         {key === "event-host-application" && slug[1] ? <EventHostApplication userId={slug[1]} /> : null}
-        {moduleFor[key] && !["pending-lawyers"].includes(key) ? <VerificationQueue moduleName={moduleFor[key]} /> : null}
+        {moduleFor[key] && !["pending-lawyers", "lawyer-verification", "martialManagement"].includes(key) ? <VerificationQueue moduleName={moduleFor[key]} /> : null}
         {key === "events" ? <EventQueue /> : null}
         {key === "published-events" ? <EventQueue status="PUBLISHED" /> : null}
         {key === "pending-proposals" ? <ProposalQueue /> : null}
-        {key === "members" ? <MemberTable /> : null}
-        {key === "transactions" ? <Transactions /> : null}
-        {key === "audit" ? <AuditTable /> : null}
+        {key === "members" ? <MemberTable query={query} /> : null}
+        {key === "transactions" ? <Transactions query={query} /> : null}
+        {key === "commission-management" ? <CommissionManagement moduleParam={query.module} /> : null}
+        {key === "audit" ? <AuditTable query={query} /> : null}
       </section>
     </AdminDashboardShell>
   );
@@ -159,7 +245,7 @@ async function EnterpriseDashboardWrapper({
 }) {
   const [initialData, healthData] = await Promise.all([
     getPlatformEnterpriseOverview({
-      range: (range as any) || "all",
+      range: (range as PlatformFilterParams["range"]) || "all",
       startDate,
       endDate,
     }),
@@ -248,711 +334,139 @@ async function ProposalQueue() {
   return <div className="mt-4 grid gap-3">{rows.map((row) => <article key={row.id} className="rounded-2xl bg-white p-4 text-sm"><p>{row.title} · {row.status} · {row.entrepreneur.user.name}</p><ReviewButtons proposalId={row.id} /></article>)}</div>;
 }
 
-async function MemberTable() {
-  const users = await prisma.user.findMany({ where: { role: "MEMBER" }, take: 50, orderBy: { createdAt: "desc" } });
-  return <div className="mt-4 grid gap-2 text-sm">{users.map((user) => <p key={user.id}>{user.name} · {user.email} · {user.status}</p>)}</div>;
+function toUrlSearchParams(query?: Record<string, string | undefined>) {
+  const sp = new URLSearchParams();
+  if (!query) return sp;
+  for (const [k, v] of Object.entries(query)) {
+    if (typeof v === "string" && v !== "") sp.set(k, v);
+  }
+  return sp;
 }
 
-async function Transactions() {
-  const rows = await prisma.paymentOrder.findMany({ orderBy: { createdAt: "desc" }, take: 50 });
-  return <div className="mt-4 grid gap-2 text-sm">{rows.map((row) => <p key={row.id}>{row.module} · {row.status} · {formatPaise(row.amountMinor)} · {row.provider}</p>)}</div>;
+async function MemberTable({ query }: { query?: Record<string, string | undefined> }) {
+  const initialData = await queryAdminMembers(toUrlSearchParams(query));
+  return <AdminMembersClient initialData={initialData} />;
 }
 
-async function AuditTable() {
-  const rows = await prisma.auditLog.findMany({ orderBy: { createdAt: "desc" }, take: 50 });
-  return <div className="mt-4 grid gap-2 text-sm">{rows.map((row) => <p key={row.id}>{row.createdAt.toISOString()} · {row.action} · {row.resourceType} · {row.reason || ""}</p>)}</div>;
+async function Transactions({ query }: { query?: Record<string, string | undefined> }) {
+  const initialData = await queryAdminTransactions(toUrlSearchParams(query));
+  return <AdminTransactionsClient initialData={initialData} />;
 }
 
-async function DoctorOverview() {
-  const [statuses, appointments, commissions] = await Promise.all([
-    prisma.verificationRequest.groupBy({ by: ["status"], where: { module: "DOCTORS" }, _count: true }),
-    prisma.booking.count({ where: { module: "DOCTORS", status: "COMPLETED" } }),
-    prisma.commission.aggregate({ where: { module: "DOCTORS" }, _sum: { amountMinor: true } }),
-  ]);
+async function CommissionManagement({ moduleParam }: { moduleParam?: string }) {
+  const initialData = await getCommissionWorkspace();
+  return <AdminCommissionClient initialData={initialData} initialModule={moduleParam} />;
+}
+
+async function AuditTable({ query }: { query?: Record<string, string | undefined> }) {
+  const initialData = await queryAdminAuditLogs(toUrlSearchParams(query));
+  return <AdminAuditClient initialData={initialData} />;
+}
+
+async function DoctorOverview({ range, startDate, endDate }: { range?: string; startDate?: string; endDate?: string }) {
+  const initialData = await getDoctorOverview(range || "all", startDate, endDate);
+  return <DoctorOverviewClient initialData={initialData} />;
+}
+
+async function DoctorQueue({
+  status,
+  query,
+}: {
+  status: VerificationStatus;
+  query?: Record<string, string | undefined>;
+}) {
+  const initialData = await queryDoctorVerificationQueue(toUrlSearchParams(query), status);
   return (
-    <div className="mt-4 grid gap-3 md:grid-cols-3">
-      {statuses.map((row) => <article key={row.status} className="surface p-4 text-sm"><StatusBadge status={row.status} /><p className="mt-2 text-2xl font-bold">{row._count}</p></article>)}
-      <article className="surface p-4 text-sm"><p className="text-muted">Completed consultations</p><p className="mt-2 text-2xl font-bold">{appointments}</p></article>
-      <article className="surface p-4 text-sm"><p className="text-muted">Recorded commission</p><p className="mt-2 text-2xl font-bold">{formatPaise(commissions._sum.amountMinor || 0)}</p></article>
-    </div>
+    <DoctorQueueClient
+      initialData={initialData}
+      fixedStatus={status as "PENDING_REVIEW" | "APPROVED" | "CHANGES_REQUESTED" | "REJECTED" | "SUSPENDED"}
+    />
   );
 }
 
-async function DoctorAppointments() {
-  const rows = await prisma.booking.findMany({
-    where: { module: "DOCTORS" },
-    include: { member: { select: { name: true } }, provider: { select: { name: true } }, paymentOrder: { select: { status: true, amountMinor: true } } },
-    orderBy: { startsAt: "desc" },
-    take: 50,
-  });
-  return <div className="mt-4 grid gap-3">{rows.length === 0 ? <p className="text-sm text-muted">No doctor appointments.</p> : rows.map((row) => <article key={row.id} className="surface p-4 text-sm"><p>{row.provider.name} · {row.member.name}</p><p>{formatWhen(row.startsAt)} · {row.mode} · {row.status} · {row.paymentOrder ? formatPaise(row.paymentOrder.amountMinor) : formatPaise(row.amountMinor)}</p></article>)}</div>;
+async function DoctorAppointments({ query }: { query?: Record<string, string | undefined> }) {
+  const initialData = await queryDoctorAppointments(toUrlSearchParams(query));
+  return (
+    <DoctorAppointmentsClient
+      initialData={initialData}
+      initialStatus={query?.status || "ALL"}
+      initialQuery={query?.q || ""}
+    />
+  );
 }
 
-async function DoctorCommissions() {
-  const rows = await prisma.commission.findMany({ where: { module: "DOCTORS" }, include: { order: true }, orderBy: { createdAt: "desc" }, take: 50 });
-  return <div className="mt-4 grid gap-3">{rows.length === 0 ? <p className="text-sm text-muted">No doctor commission rows.</p> : rows.map((row) => <article key={row.id} className="surface p-4 text-sm"><p>Gross {formatPaise(row.order.amountMinor)} · Commission {formatPaise(row.amountMinor)} · {(row.rateBps / 100).toFixed(2)}%</p><p className="text-muted">{row.createdAt.toLocaleString("en-IN")} · Order {row.order.status}</p></article>)}</div>;
+async function DoctorCommissions({ query }: { query?: Record<string, string | undefined> }) {
+  const initialData = await queryDoctorCommissions(toUrlSearchParams(query));
+  return <DoctorCommissionsClient initialData={initialData} />;
 }
 
-async function DoctorReviews() {
-  const rows = await prisma.review.findMany({ where: { module: "DOCTORS" }, include: { author: { select: { name: true } }, subject: { select: { name: true } } }, orderBy: { createdAt: "desc" }, take: 50 });
-  return <div className="mt-4 grid gap-3">{rows.length === 0 ? <p className="text-sm text-muted">No doctor reviews.</p> : rows.map((row) => <article key={row.id} className="surface p-4 text-sm"><p>{row.rating}/5 · {row.subject.name} · {row.author.name} {row.isDemo ? "· Demo" : ""}</p><p className="mt-1">{row.comment}</p></article>)}</div>;
+async function DoctorReviews({ query }: { query?: Record<string, string | undefined> }) {
+  const initialData = await queryDoctorReviews(toUrlSearchParams(query));
+  return <DoctorReviewsClient initialData={initialData} />;
 }
 
 async function DoctorApplication({ userId }: { userId: string }) {
-  const row = await prisma.verificationRequest.findUnique({
-    where: { userId_module: { userId, module: "DOCTORS" } },
-    include: { user: { include: { doctorProfile: true } }, documents: { include: { file: true } }, history: { orderBy: { createdAt: "desc" } } },
-  });
-  if (!row) return <p className="mt-4 text-sm text-muted">No doctor application for this account.</p>;
-  const profile = row.user.doctorProfile;
-  const pData = (profile?.professionalData && typeof profile.professionalData === "object"
-    ? (profile.professionalData as DoctorProfessionalData)
-    : null);
-
-  return (
-    <div className="mt-4 grid gap-4 lg:grid-cols-[1.4fr_0.8fr]">
-      <article className="surface p-5 text-sm space-y-4">
-        <div className="flex flex-wrap items-start gap-4 border-b border-line pb-4">
-          {pData?.personal?.avatarFileId ? (
-            <img
-              src={`/api/files/${pData.personal.avatarFileId}`}
-              alt={row.user.name}
-              className="h-16 w-16 rounded-2xl border border-line object-cover"
-            />
-          ) : null}
-          <div>
-            <p className="font-bold text-base text-[var(--navy)]">{row.user.name}</p>
-            <p className="text-xs text-muted">
-              {row.user.email} · Phone: {row.user.phone || "Not provided"}
-              {pData?.personal?.gender ? ` · Gender: ${pData.personal.gender}` : ""}
-            </p>
-            <div className="mt-2"><StatusBadge status={row.status} /></div>
-          </div>
-        </div>
-
-        {profile ? (
-          <div className="space-y-4">
-            <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">1. Professional & Licensure</h3>
-              <dl className="mt-1.5 grid gap-1 text-xs">
-                <div><strong>Specialization:</strong> {profile.specialization}</div>
-                <div><strong>Medical Registration Number:</strong> <span className="font-mono font-bold">{profile.registrationNumber}</span></div>
-                <div><strong>Years of Experience:</strong> {profile.experienceYears} Years</div>
-                <div><strong>Qualifications:</strong> {profile.qualifications}</div>
-                {pData?.education?.qualificationsList?.map((q, i: number) => (
-                  <div key={i} className="pl-2 border-l-2 border-line text-muted">
-                    {q.degreeName} {q.stream ? `(${q.stream})` : ""} · {q.university || "—"} ({q.completionYear || "—"})
-                  </div>
-                ))}
-              </dl>
-            </div>
-
-            <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">2. Clinic / Hospital & Map Location</h3>
-              <dl className="mt-1.5 grid gap-1 text-xs">
-                <div><strong>Clinic / Hospital Name:</strong> {profile.clinicName}</div>
-                <div><strong>Address:</strong> {profile.clinicAddress}</div>
-                <div>
-                  <strong>Location:</strong>{" "}
-                  {[pData?.clinic?.district || profile.city, pData?.clinic?.state, pData?.clinic?.country, pData?.clinic?.pinCode]
-                    .filter(Boolean)
-                    .join(", ")}
-                </div>
-                {pData?.clinic?.googleMapsUrl ? (
-                  <div>
-                    <strong>Map Location:</strong>{" "}
-                    <a href={pData.clinic.googleMapsUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-[var(--primary-button)] hover:underline">
-                      {pData.clinic.mapAddress || `${pData.clinic.latitude}, ${pData.clinic.longitude}`}
-                    </a>
-                  </div>
-                ) : null}
-              </dl>
-            </div>
-
-            <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">3. Consultation Modes, Languages, Services & Fees</h3>
-              <dl className="mt-1.5 grid gap-1 text-xs">
-                <div><strong>Modes:</strong> {pData?.consultation?.selectedModes?.join(", ") || profile.modes}</div>
-                <div>
-                  <strong>Fees:</strong> In-Person {formatPaise(profile.feeInPersonMinor)} · Video {formatPaise(profile.feeOnlineMinor)}
-                  {pData?.consultation?.feeChat ? ` · Chat ₹${pData.consultation.feeChat}` : ""}
-                </div>
-                <div><strong>Languages:</strong> {pData?.personal?.languages?.join(", ") || "Not specified"}</div>
-                <div><strong>Services Offered:</strong> {pData?.specialization?.services?.join(", ") || "Not specified"}</div>
-                <div><strong>Professional Bio:</strong> {profile.bio}</div>
-              </dl>
-            </div>
-
-            <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">4. Availability & Schedule Settings</h3>
-              <dl className="mt-1.5 grid gap-1 text-xs">
-                <div>
-                  <strong>Slot Duration:</strong> {pData?.consultation?.durationMinutes ?? 30} min ·{" "}
-                  <strong>Buffer:</strong> {pData?.consultation?.bufferMinutes ?? 0} min ·{" "}
-                  <strong>Break:</strong> {pData?.consultation?.breakStart || "—"} to {pData?.consultation?.breakEnd || "—"}
-                </div>
-                <div>
-                  <strong>Auto-confirm:</strong> {pData?.consultation?.autoConfirm ? "Yes" : "No"} ·{" "}
-                  <strong>Emergency Consultation:</strong> {pData?.consultation?.emergencyAvailable ? "Available" : "No"}
-                </div>
-                <div>
-                  <strong>Blocked Dates:</strong>{" "}
-                  {pData?.consultation?.blockedDates?.length ? pData.consultation.blockedDates.join(", ") : "None"}
-                </div>
-                {pData?.consultation?.schedule?.filter((d) => d.enabled).map((d) => (
-                  <div key={d.day} className="pl-2 border-l-2 border-line text-muted">
-                    <strong>{d.day}:</strong> {d.slots.map((s) => `${s.startTime}-${s.endTime}`).join(", ")}
-                  </div>
-                ))}
-              </dl>
-            </div>
-
-            <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">5. Payout & Bank Details (Masked)</h3>
-              <dl className="mt-1.5 grid gap-1 text-xs">
-                <div><strong>UPI ID:</strong> {pData?.payout?.upiId || "Not provided"}</div>
-                <div><strong>Account Type:</strong> {pData?.payout?.accountType || "—"} · <strong>Holder:</strong> {pData?.payout?.accountHolderName || "—"}</div>
-                <div><strong>Bank / Branch:</strong> {pData?.payout?.bankName || "—"} / {pData?.payout?.branchName || "—"}</div>
-                <div><strong>Account Number:</strong> <span className="font-mono">{pData?.payout?.accountNumberMasked || "Not provided"}</span> · <strong>IFSC:</strong> {pData?.payout?.ifscCode || "—"}</div>
-              </dl>
-            </div>
-
-            {Boolean(pData?.declarations) && (
-              <div>
-                <h3 className="font-bold text-xs uppercase tracking-wider text-emerald-700">6. Signed Declarations</h3>
-                <p className="mt-1 text-xs text-muted">✓ Accurate information confirmed · ✓ Credential ownership confirmed · ✓ Partner terms accepted</p>
-              </div>
-            )}
-          </div>
-        ) : <p className="mt-4">Professional profile has not been saved.</p>}
-
-        <div className="border-t border-line pt-4">
-          <h2 className="font-bold text-xs uppercase tracking-wider text-[var(--navy)]">Submitted Credential Documents</h2>
-          {row.documents.length === 0 ? <p className="mt-2 text-xs text-muted">No documents uploaded.</p> : row.documents.map((document) => (
-            <p key={document.id} className="mt-2 text-xs">
-              <Link className="font-semibold text-[var(--primary-button)] hover:underline" href={`/api/files/${document.fileId}`} target="_blank">
-                📄 {document.kind}: {document.file.fileName}
-              </Link>
-            </p>
-          ))}
-        </div>
-
-        <div className="border-t border-line pt-4">
-          <h2 className="font-bold text-xs uppercase tracking-wider text-[var(--navy)]">Verification History</h2>
-          {row.history.map((item) => (
-            <p key={item.id} className="mt-1.5 text-xs text-muted">
-              {item.createdAt.toLocaleString("en-IN")} · <StatusBadge status={item.toStatus} /> {item.note ? `— "${item.note}"` : ""}
-            </p>
-          ))}
-        </div>
-      </article>
-
-      <article className="surface h-fit p-5 lg:sticky lg:top-24">
-        <h2 className="font-semibold">Review Decision</h2>
-        <p className="mt-2 text-xs text-muted">
-          Review all submitted profile details, clinic location, and credential documents before approving, requesting changes, or rejecting.
-        </p>
-        <div className="mt-4">
-          <ReviewButtons requestId={row.id} currentStatus={row.status} />
-        </div>
-      </article>
-    </div>
-  );
+  const detail = await getDoctorApplicationDetail(userId);
+  if (!detail) {
+    return (
+      <div className="p-6">
+        <DoctorEmptyState
+          title="Doctor Application Not Found"
+          description="No Women Doctors verification application was found for the requested account reference."
+          icon="search"
+          primaryAction={{ label: "Back to Pending Doctors", href: "/admin/pending-doctors" }}
+          secondaryAction={{ label: "Doctor Overview", href: "/admin/doctor-overview" }}
+        />
+      </div>
+    );
+  }
+  return <DoctorApplicationClient initialDetail={detail} />;
 }
 
-async function LawyerOverview() {
-  const [statuses, consultations, matters, pendingList, recentMatters] = await Promise.all([
-    prisma.verificationRequest.groupBy({ by: ["status"], where: { module: "LAWYERS" }, _count: true }),
-    prisma.booking.count({ where: { module: "LAWYERS", status: "COMPLETED" } }),
-    prisma.legalMatter.count(),
-    prisma.verificationRequest.findMany({
-      where: { module: "LAWYERS", status: "PENDING_REVIEW" },
-      include: { user: { include: { lawyerProfile: true } }, documents: true },
-      take: 5,
-      orderBy: { updatedAt: "desc" },
-    }),
-    prisma.legalMatter.findMany({
-      include: {
-        clientUser: { select: { name: true } },
-        lawyerUser: { select: { name: true } },
-      },
-      take: 5,
-      orderBy: { createdAt: "desc" },
-    }),
-  ]);
-
-  const statusMap = Object.fromEntries(statuses.map((s) => [s.status, s._count]));
-
-  return (
-    <div className="space-y-6">
-      {/* KPI METRIC CARDS */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <article className="surface rounded-2xl border border-line p-5">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-muted block">Applications In Progress</span>
-          <p className="mt-2 text-3xl font-black text-amber-600">{statusMap["PENDING_REVIEW"] || 0}</p>
-          <p className="mt-1 text-xs text-muted">Awaiting Bar Council verification</p>
-        </article>
-
-        <article className="surface rounded-2xl border border-line p-5">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-muted block">Verified Advocates</span>
-          <p className="mt-2 text-3xl font-black text-emerald-700">{statusMap["APPROVED"] || 0}</p>
-          <p className="mt-1 text-xs text-muted">Active in public directory</p>
-        </article>
-
-        <article className="surface rounded-2xl border border-line p-5">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-muted block">Active Legal Matters</span>
-          <p className="mt-2 text-3xl font-black text-[var(--navy)]">{matters}</p>
-          <p className="mt-1 text-xs text-muted">Confidential case dossiers</p>
-        </article>
-
-        <article className="surface rounded-2xl border border-line p-5">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-muted block">Completed Consultations</span>
-          <p className="mt-2 text-3xl font-black text-[var(--primary-button)]">{consultations}</p>
-          <p className="mt-1 text-xs text-muted">Closed counsel hearings</p>
-        </article>
-      </div>
-
-      {/* OPERATIONAL QUEUE & RECENT ACTIVITY WORKSPACE */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Pending Advocates Queue Preview */}
-        <article className="surface rounded-2xl border border-line p-6 space-y-4">
-          <div className="flex items-center justify-between border-b border-line pb-3">
-            <div>
-              <h2 className="text-base font-bold text-[var(--navy)]">Pending Advocate Verifications</h2>
-              <p className="text-xs text-muted">Bar Council enrollment check required</p>
-            </div>
-            <Link
-              href="/admin/pending-lawyers"
-              className="text-xs font-bold text-[var(--primary-button)] hover:underline"
-            >
-              View Full Queue →
-            </Link>
-          </div>
-
-          {pendingList.length === 0 ? (
-            <p className="text-xs text-muted py-6 text-center">No pending advocate applications.</p>
-          ) : (
-            <div className="divide-y divide-line">
-              {pendingList.map((row) => (
-                <div key={row.id} className="py-3 flex items-center justify-between gap-3 text-xs">
-                  <div>
-                    <p className="font-bold text-[var(--navy)]">
-                      {row.user.name.startsWith("Adv.") ? row.user.name : `Adv. ${row.user.name}`}
-                    </p>
-                    <p className="text-[11px] text-muted">
-                      {row.user.lawyerProfile?.city || "Chamber"} · {row.documents.length} credentials uploaded
-                    </p>
-                  </div>
-                  <Link
-                    href={`/admin/lawyer-application/${row.userId}`}
-                    className="rounded-xl bg-[var(--rose-soft)] px-3 py-1.5 font-bold text-[var(--primary-button)] hover:bg-rose-100 transition shrink-0"
-                  >
-                    Review Credentials
-                  </Link>
-                </div>
-              ))}
-            </div>
-          )}
-        </article>
-
-        {/* Recent Legal Matters Dossier Activity */}
-        <article className="surface rounded-2xl border border-line p-6 space-y-4">
-          <div className="flex items-center justify-between border-b border-line pb-3">
-            <div>
-              <h2 className="text-base font-bold text-[var(--navy)]">Recent Confidential Matters</h2>
-              <p className="text-xs text-muted">Case dossiers & conflict status</p>
-            </div>
-            <Link
-              href="/admin/lawyer-matters"
-              className="text-xs font-bold text-[var(--primary-button)] hover:underline"
-            >
-              All Matters →
-            </Link>
-          </div>
-
-          {recentMatters.length === 0 ? (
-            <p className="text-xs text-muted py-6 text-center">No recent legal matter activity.</p>
-          ) : (
-            <div className="divide-y divide-line">
-              {recentMatters.map((matter) => (
-                <div key={matter.id} className="py-3 flex items-center justify-between gap-3 text-xs">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-bold text-[10px] text-[var(--primary-button)]">
-                        {matter.matterNumber}
-                      </span>
-                      {matter.conflictStatus === "CLEARED" ? (
-                        <span className="rounded-full bg-emerald-100 px-1.5 py-0.2 text-[9px] font-bold text-emerald-800">Cleared</span>
-                      ) : (
-                        <span className="rounded-full bg-amber-100 px-1.5 py-0.2 text-[9px] font-bold text-amber-800">Review</span>
-                      )}
-                    </div>
-                    <p className="font-semibold text-slate-800 mt-0.5">{matter.title}</p>
-                    <p className="text-[11px] text-muted">Advocate: {matter.lawyerUser.name} · Client: {matter.clientUser.name}</p>
-                  </div>
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700 shrink-0">
-                    {matter.status}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </article>
-      </div>
-
-      {/* Quick Actions Panel */}
-      <div className="surface rounded-2xl border border-line p-5">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--navy)] mb-3">Quick Navigation & Operational Actions</h3>
-        <div className="flex flex-wrap gap-2.5">
-          <Link href="/admin/pending-lawyers" className="rounded-xl border border-line bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition">
-            📋 Pending Verification Queue
-          </Link>
-          <Link href="/admin/verified-lawyers" className="rounded-xl border border-line bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition">
-            ⚖️ Verified Advocates List
-          </Link>
-          <Link href="/admin/lawyer-consultations" className="rounded-xl border border-line bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition">
-            📅 Consultation Schedules
-          </Link>
-          <Link href="/admin/lawyer-matters" className="rounded-xl border border-line bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition">
-            📁 Legal Matters Directory
-          </Link>
-        </div>
-      </div>
-    </div>
-  );
+async function LawyerOverview({ range, startDate, endDate }: { range?: string; startDate?: string; endDate?: string }) {
+  const initialData = await getLawyerOverview(range || "all", startDate, endDate);
+  return <LawyerOverviewClient initialData={initialData} />;
 }
 
-async function LawyerConsultationsAdmin() {
-  const rows = await prisma.booking.findMany({
-    where: { module: "LAWYERS" },
-    include: {
-      member: { select: { name: true } },
-      provider: { select: { name: true } },
-      paymentOrder: { select: { status: true, amountMinor: true } },
-      legalMatter: { select: { matterNumber: true, title: true, status: true } },
-    },
-    orderBy: { startsAt: "desc" },
-    take: 50,
-  });
-  return (
-    <div className="mt-4 grid gap-3">
-      {rows.length === 0 ? (
-        <p className="text-sm text-muted">No lawyer consultations recorded.</p>
-      ) : (
-        rows.map((row) => (
-          <article key={row.id} className="surface p-4 text-sm space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-[var(--navy)]">{row.provider.name} · Client: {row.member.name}</span>
-              <StatusBadge status={row.status} />
-            </div>
-            <p className="text-muted text-xs">
-              {formatWhen(row.startsAt)} · Mode: {row.mode} · Fee: {formatPaise(row.amountMinor)}
-            </p>
-            {row.legalMatter && (
-              <p className="text-[11px] font-mono text-[var(--primary-button)]">
-                Matter: {row.legalMatter.matterNumber} ({row.legalMatter.title})
-              </p>
-            )}
-          </article>
-        ))
-      )}
-    </div>
-  );
+async function LawyerQueue({
+  status,
+  query,
+}: {
+  status: VerificationStatus;
+  query?: Record<string, string | undefined>;
+}) {
+  const sp = toUrlSearchParams(query);
+  sp.set("status", status);
+  const initialData = await queryLawyerVerificationQueue(sp);
+  return <LawyerQueueClient status={status} initialData={initialData} />;
 }
 
-async function LawyerMattersAdmin() {
-  const rows = await prisma.legalMatter.findMany({
-    include: {
-      clientUser: { select: { name: true } },
-      lawyerUser: { select: { name: true } },
-      documents: { select: { id: true } },
-    },
-    orderBy: { updatedAt: "desc" },
-    take: 50,
-  });
-  return (
-    <div className="mt-4 grid gap-3">
-      {rows.length === 0 ? (
-        <p className="text-sm text-muted">No legal matters recorded.</p>
-      ) : (
-        rows.map((row) => (
-          <article key={row.id} className="surface p-4 text-sm flex items-center justify-between">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-mono font-bold text-xs text-[var(--primary-button)]">{row.matterNumber}</span>
-                {row.conflictStatus === "CLEARED" ? (
-                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">Conflict Cleared</span>
-                ) : (
-                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">Conflict Review</span>
-                )}
-              </div>
-              <p className="font-bold text-[var(--navy)] mt-0.5">{row.title}</p>
-              <p className="text-muted text-xs">Advocate: {row.lawyerUser.name} · Client: {row.clientUser.name} · Category: {row.category}</p>
-            </div>
-            <div className="text-right">
-              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700">{row.status}</span>
-              <p className="text-[11px] text-muted mt-1">{row.documents.length} confidential files</p>
-            </div>
-          </article>
-        ))
-      )}
-    </div>
-  );
+async function LawyerConsultations({ query }: { query?: Record<string, string | undefined> }) {
+  const initialData = await queryLawyerConsultations(toUrlSearchParams(query));
+  return <LawyerConsultationsClient initialData={initialData} initialQuery={query?.q || ""} />;
+}
+
+async function LawyerMatters({ query }: { query?: Record<string, string | undefined> }) {
+  const initialData = await queryLawyerMatters(toUrlSearchParams(query));
+  return <LawyerMattersClient initialData={initialData} />;
 }
 
 async function LawyerApplication({ userId }: { userId: string }) {
-  const row = await prisma.verificationRequest.findUnique({
-    where: { userId_module: { userId, module: "LAWYERS" } },
-    include: {
-      user: { include: { lawyerProfile: true } },
-      documents: { include: { file: true } },
-      history: { orderBy: { createdAt: "desc" } },
-    },
-  });
-  if (!row) return <p className="mt-4 text-sm text-muted">No lawyer application for this account.</p>;
-  const profile = row.user.lawyerProfile;
-  const pData = (profile?.professionalData && typeof profile.professionalData === "object"
-    ? (profile.professionalData as Record<string, unknown>)
-    : null) as {
-    personal?: {
-      firstName?: string;
-      lastName?: string;
-      designation?: string;
-      phone?: string;
-      whatsapp?: string;
-      city?: string;
-      state?: string;
-      pinCode?: string;
-      languages?: string[];
-      avatarFileId?: string;
-      chamberPhotoIds?: string[];
-    };
-    enrollment?: { stateBarCouncil?: string; enrollmentNumber?: string; enrollmentYear?: number; placeOfEnrollment?: string; copNumber?: string; aibeStatus?: string };
-    education?: { qualificationsList?: Array<{ degreeName?: string; stream?: string; university?: string; college?: string; country?: string; completionYear?: string | number }> };
-    practice?: { primary?: string; additional?: string[]; areas?: string[]; clientFocus?: string[]; professionalExpertise?: string[]; servicesOffered?: string; bio?: string; approach?: string };
-    experience?: { totalYears?: number; currentDesignation?: string; currentChambers?: string; history?: Array<{ organization?: string; designation?: string; practiceArea?: string; currentlyWorking?: boolean; startDate?: string; endDate?: string }> };
-    courts?: { primaryCourts?: string[]; jurisdictionStates?: string[]; barAssociationMemberships?: string };
-    office?: { name?: string; practiceType?: string; address?: string; country?: string; city?: string; state?: string; pinCode?: string; landmark?: string; facilities?: string[] };
-    consultation?: {
-      modes?: string;
-      selectedModes?: string[];
-      feeOnline?: string;
-      feeInPerson?: string;
-      durationMinutes?: number;
-      bufferMinutes?: number;
-      breakStart?: string;
-      breakEnd?: string;
-      blockedDates?: string[];
-      schedule?: Record<string, { enabled?: boolean; start?: string; end?: string }>;
-      cancellationPolicy?: string;
-    };
-    payout?: { upiId?: string; accountType?: string; accountHolderName?: string; bankName?: string; branchName?: string; ifscCode?: string; accountLast4?: string };
-    declarations?: { accurateInfo?: boolean; ownershipOfCredentials?: boolean; agreeToPartnerTerms?: boolean; advocateConductAgreement?: boolean; clientConfidentialityAgreement?: boolean };
-  } | null;
-
-  const avatarFileId = pData?.personal?.avatarFileId;
-  const chamberPhotoIds = Array.isArray(pData?.personal?.chamberPhotoIds) ? pData.personal.chamberPhotoIds : [];
-  const enabledDays = pData?.consultation?.schedule
-    ? Object.entries(pData.consultation.schedule)
-        .filter(([, v]) => v?.enabled)
-        .map(([day, v]) => `${day}: ${v?.start || "09:00"}-${v?.end || "18:00"}`)
-    : [];
-
-  return (
-    <div className="mt-4 grid gap-4 lg:grid-cols-[1.4fr_0.8fr]">
-      <article className="surface p-5 text-sm space-y-4">
-        <div className="border-b border-line pb-3 flex items-start gap-4">
-          {avatarFileId ? (
-            <img
-              src={`/api/files/${avatarFileId}`}
-              alt={row.user.name}
-              className="h-16 w-16 rounded-2xl border border-line object-cover shrink-0"
-            />
-          ) : null}
-          <div>
-            <p className="font-bold text-base text-[var(--navy)]">
-              {row.user.name.startsWith("Adv.") ? row.user.name : `Adv. ${row.user.name}`}
-              {pData?.personal?.designation ? ` · ${pData.personal.designation}` : ""}
-            </p>
-            <p className="text-xs text-muted">
-              {row.user.email} · Phone: {row.user.phone || "Not provided"}
-              {pData?.personal?.whatsapp ? ` · WhatsApp: ${pData.personal.whatsapp}` : ""}
-            </p>
-            {pData?.personal?.languages && pData.personal.languages.length > 0 ? (
-              <p className="text-xs text-muted mt-0.5">Languages: {pData.personal.languages.join(", ")}</p>
-            ) : null}
-            <div className="mt-2"><StatusBadge status={row.status} /></div>
-          </div>
-        </div>
-
-        {profile ? (
-          <div className="space-y-4">
-            <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">1. Bar Council Licensure &amp; Enrollment</h3>
-              <dl className="mt-1.5 grid gap-1 text-xs">
-                <div><strong>State Bar Council:</strong> {pData?.enrollment?.stateBarCouncil || "Not specified"}</div>
-                <div><strong>Enrollment Number:</strong> <span className="font-mono font-bold">{profile.barCouncilId}</span></div>
-                {pData?.enrollment?.enrollmentYear ? <div><strong>Enrollment Year:</strong> {pData.enrollment.enrollmentYear}</div> : null}
-                {pData?.enrollment?.aibeStatus ? <div><strong>AIBE Status:</strong> {pData.enrollment.aibeStatus}</div> : null}
-                {pData?.enrollment?.placeOfEnrollment ? <div><strong>Place of Enrollment:</strong> {pData.enrollment.placeOfEnrollment}</div> : null}
-                {pData?.enrollment?.copNumber && <div><strong>Certificate of Practice (COP):</strong> {pData.enrollment.copNumber}</div>}
-              </dl>
-            </div>
-
-            <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">2. Legal Specialization &amp; Practice Scope</h3>
-              <dl className="mt-1.5 grid gap-1 text-xs">
-                <div>
-                  <strong>Practice Areas:</strong>{" "}
-                  {pData?.practice?.areas && pData.practice.areas.length > 0
-                    ? pData.practice.areas.join(", ")
-                    : pData?.practice?.primary || profile.practiceAreas}
-                </div>
-                {pData?.practice?.clientFocus && pData.practice.clientFocus.length > 0 && (
-                  <div><strong>Client Focus:</strong> {pData.practice.clientFocus.join(", ")}</div>
-                )}
-                {pData?.practice?.additional && pData.practice.additional.length > 0 && (
-                  <div><strong>Additional Practice Areas:</strong> {pData.practice.additional.join(", ")}</div>
-                )}
-                {pData?.practice?.professionalExpertise && pData.practice.professionalExpertise.length > 0 && (
-                  <div><strong>Core Expertise:</strong> {pData.practice.professionalExpertise.join(", ")}</div>
-                )}
-                <div><strong>Cumulative Experience:</strong> {profile.experienceYears} Years at the Bar</div>
-                <div><strong>Current Designation:</strong> {pData?.personal?.designation || pData?.experience?.currentDesignation || "Advocate"}</div>
-                {pData?.experience?.currentChambers ? <div><strong>Current Chambers:</strong> {pData.experience.currentChambers}</div> : null}
-                {pData?.practice?.servicesOffered ? <div><strong>Services Offered:</strong> {pData.practice.servicesOffered}</div> : null}
-                <div><strong>Biography:</strong> {profile.bio}</div>
-              </dl>
-            </div>
-
-            <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">3. Academic &amp; Legal Qualifications</h3>
-              <dl className="mt-1.5 grid gap-1 text-xs">
-                <div><strong>Qualifications Listed:</strong> {profile.qualifications}</div>
-                {pData?.education?.qualificationsList && pData.education.qualificationsList.length > 0 ? (
-                  pData.education.qualificationsList.map((q, i: number) => (
-                    <div key={i} className="pl-2 border-l-2 border-line text-muted">
-                      <strong>{q.degreeName}</strong> ({q.stream || "General Law"}) · {q.university} {q.college ? `[${q.college}]` : ""} ({q.completionYear})
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-muted">Standard legal qualifications on record.</p>
-                )}
-              </dl>
-            </div>
-
-            <div>
-              <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">4. Chambers, Facilities &amp; Consultation Tariffs</h3>
-              <dl className="mt-1.5 grid gap-1 text-xs">
-                <div>
-                  <strong>Chambers Address:</strong> {profile.officeAddress}, {profile.city}
-                  {pData?.office?.state ? `, ${pData.office.state}` : ""}
-                  {pData?.office?.country ? `, ${pData.office.country}` : ""}
-                  {pData?.office?.pinCode ? ` - ${pData.office.pinCode}` : ""}
-                </div>
-                {pData?.office?.facilities && pData.office.facilities.length > 0 && (
-                  <div><strong>Chamber Facilities:</strong> {pData.office.facilities.join(", ")}</div>
-                )}
-                <div><strong>Permitted Modes:</strong> {profile.modes}</div>
-                <div><strong>Online Video Fee:</strong> {formatPaise(profile.feeOnlineMinor > 0 ? profile.feeOnlineMinor : profile.feeMinor)}</div>
-                <div><strong>In-Person Fee:</strong> {formatPaise(profile.feeInPersonMinor > 0 ? profile.feeInPersonMinor : profile.feeMinor)}</div>
-                {pData?.consultation?.durationMinutes && (
-                  <div>
-                    <strong>Session &amp; Buffer:</strong> {pData.consultation.durationMinutes} mins
-                    {typeof pData.consultation.bufferMinutes === "number" ? ` (+${pData.consultation.bufferMinutes} min buffer)` : ""}
-                    {pData.consultation.breakStart && pData.consultation.breakEnd ? ` · Break ${pData.consultation.breakStart}-${pData.consultation.breakEnd}` : ""}
-                  </div>
-                )}
-                {enabledDays.length > 0 && (
-                  <div><strong>Weekly Schedule:</strong> {enabledDays.join(" · ")}</div>
-                )}
-                {pData?.consultation?.blockedDates && pData.consultation.blockedDates.length > 0 && (
-                  <div><strong>Blocked Dates:</strong> {pData.consultation.blockedDates.join(", ")}</div>
-                )}
-              </dl>
-              {chamberPhotoIds.length > 0 && (
-                <div className="mt-3">
-                  <p className="text-xs font-semibold text-[var(--navy)] mb-1.5">Chamber Photos ({chamberPhotoIds.length})</p>
-                  <div className="flex flex-wrap gap-2">
-                    {chamberPhotoIds.map((fid) => (
-                      <Link key={fid} href={`/api/files/${fid}`} target="_blank">
-                        <img
-                          src={`/api/files/${fid}`}
-                          alt="Chamber photo"
-                          className="h-16 w-24 rounded-xl border border-line object-cover hover:opacity-90"
-                        />
-                      </Link>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {pData?.payout && (pData.payout.bankName || pData.payout.upiId) ? (
-              <div>
-                <h3 className="font-bold text-xs uppercase tracking-wider text-[var(--primary-button)]">5. Payout &amp; Banking Details</h3>
-                <dl className="mt-1.5 grid gap-1 text-xs">
-                  {pData.payout.accountHolderName && <div><strong>Account Holder:</strong> {pData.payout.accountHolderName}</div>}
-                  {pData.payout.bankName && (
-                    <div>
-                      <strong>Bank:</strong> {pData.payout.bankName}
-                      {pData.payout.branchName ? ` (${pData.payout.branchName})` : ""}
-                      {pData.payout.accountLast4 ? ` · ****${pData.payout.accountLast4}` : ""}
-                    </div>
-                  )}
-                  {pData.payout.ifscCode && <div><strong>IFSC:</strong> {pData.payout.ifscCode}</div>}
-                  {pData.payout.upiId && <div><strong>UPI ID:</strong> {pData.payout.upiId}</div>}
-                </dl>
-              </div>
-            ) : null}
-
-            {Boolean(pData?.declarations) && (
-              <div>
-                <h3 className="font-bold text-xs uppercase tracking-wider text-emerald-700">6. Signed Legal Declarations (All 5 Affirmed)</h3>
-                <p className="mt-1 text-xs text-muted">
-                  ✓ Accurate information confirmed · ✓ Active Bar Council license affirmed · ✓ Fight D Fear partner terms accepted · ✓ BCI professional conduct standards accepted · ✓ Client legal privilege &amp; confidentiality affirmed
-                </p>
-              </div>
-            )}
-          </div>
-        ) : <p className="mt-4">Professional lawyer profile has not been saved.</p>}
-
-        <div className="border-t border-line pt-4">
-          <h2 className="font-bold text-xs uppercase tracking-wider text-[var(--navy)]">Submitted Bar Council Documents</h2>
-          {row.documents.length === 0 ? (
-            <p className="mt-2 text-xs text-muted">No credential documents uploaded.</p>
-          ) : (
-            row.documents.map((document) => (
-              <p key={document.id} className="mt-2 text-xs">
-                <Link className="font-semibold text-[var(--primary-button)] hover:underline" href={`/api/files/${document.fileId}`} target="_blank">
-                  📄 {document.kind}: {document.file.fileName}
-                </Link>
-              </p>
-            ))
-          )}
-        </div>
-
-        <div className="border-t border-line pt-4">
-          <h2 className="font-bold text-xs uppercase tracking-wider text-[var(--navy)]">Verification Audit History</h2>
-          {row.history.map((item) => (
-            <p key={item.id} className="mt-1.5 text-xs text-muted">
-              {item.createdAt.toLocaleString("en-IN")} · <StatusBadge status={item.toStatus} /> {item.note ? `— "${item.note}"` : ""}
-            </p>
-          ))}
-        </div>
-      </article>
-
-      <article className="surface h-fit p-5 lg:sticky lg:top-24">
-        <h2 className="font-semibold">Review Decision</h2>
-        <p className="mt-2 text-xs text-muted">
-          Review the submitted State Bar Council enrollment certificate and law degree documents before making an official approval determination.
-        </p>
-        <div className="mt-4">
-          <ReviewButtons requestId={row.id} currentStatus={row.status} />
-        </div>
-      </article>
-    </div>
-  );
+  const detail = await getLawyerApplicationDetail(userId);
+  if (!detail) {
+    return (
+      <div className="p-6">
+        <LawyerEmptyState
+          title="Advocate Application Not Found"
+          description="No Women Lawyers verification application was found for the requested account reference."
+          icon="search"
+          primaryAction={{ label: "Back to Pending Lawyers", href: "/admin/pending-lawyers" }}
+          secondaryAction={{ label: "Lawyer Overview", href: "/admin/lawyer-overview" }}
+        />
+      </div>
+    );
+  }
+  return <LawyerApplicationClient initialData={detail} />;
 }
 
 async function EventHostApplication({ userId }: { userId: string }) {

@@ -37,6 +37,7 @@ export const registerSchema = z
       .max(72, "Password must be 72 characters or fewer."),
     confirmPassword: z.string().optional(),
     emailVerificationToken: z.string().optional(),
+    centreName: z.string().trim().max(120).optional(),
     role: z.enum(SELF_SERVE_ROLES),
     acceptTerms: z.literal(true, { errorMap: () => ({ message: "Accept the terms to create an account." }) }),
   })
@@ -148,6 +149,8 @@ export const lawyerOtpRequestSchema = doctorOtpRequestSchema;
 export const lawyerOtpVerifySchema = doctorOtpVerifySchema;
 export const trainerOtpRequestSchema = doctorOtpRequestSchema;
 export const trainerOtpVerifySchema = doctorOtpVerifySchema;
+export const centreOtpRequestSchema = doctorOtpRequestSchema;
+export const centreOtpVerifySchema = doctorOtpVerifySchema;
 
 export const BAR_COUNCIL_ID_REGEX = /^[A-Z]{1,6}\/\d{1,6}\/\d{4}$/i;
 
@@ -336,3 +339,52 @@ export const profileSettingsSchema = z.object({
   emergencyRelationship: z.enum(["Mother", "Father", "Friend", "Sister", "Brother"]).optional().or(z.literal("")),
   timezone: z.string().trim().min(3).max(60).default("Asia/Kolkata"),
 });
+
+export const centreRegisterSchema = z
+  .object({
+    centreName: z
+      .string()
+      .trim()
+      .min(2, "Please enter your martial arts centre name (at least 2 characters).")
+      .max(120, "Centre name must be 120 characters or fewer."),
+    name: z
+      .string()
+      .trim()
+      .min(2, "Please enter the owner or head coach name (at least 2 characters).")
+      .max(80, "Name must be 80 characters or fewer.")
+      .regex(NAME_REGEX, "Please enter a valid owner or head coach name."),
+    phone: z
+      .string()
+      .trim()
+      .transform((val) => val.replace(/[\s()-]/g, ""))
+      .refine(
+        (val) => INDIAN_PHONE_REGEX.test(val),
+        "Please enter a valid 10-digit Indian mobile number.",
+      ),
+    email: z
+      .string()
+      .trim()
+      .min(1, "Registered email address is required.")
+      .email("Please enter a valid email address.")
+      .max(160),
+    password: z
+      .string()
+      .min(10, "Use 10–72 characters with uppercase, lowercase, and a number.")
+      .max(72, "Use 10–72 characters with uppercase, lowercase, and a number.")
+      .refine(
+        (val) => /[a-z]/.test(val) && /[A-Z]/.test(val) && /[0-9]/.test(val),
+        "Use 10–72 characters with uppercase, lowercase, and a number.",
+      ),
+    confirmPassword: z.string().min(1, "Confirm password is required."),
+    emailVerificationToken: z.string().min(1, "Please verify your email address with OTP before creating your account."),
+    acceptTerms: z.literal(true, { errorMap: () => ({ message: "Please accept the Terms and Privacy Policy." }) }),
+  })
+  .superRefine((data, ctx) => {
+    if (data.confirmPassword !== data.password) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["confirmPassword"],
+        message: "Password and confirm password must match.",
+      });
+    }
+  });

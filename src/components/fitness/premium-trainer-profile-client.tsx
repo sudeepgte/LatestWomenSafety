@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Sparkles,
   Dumbbell,
@@ -22,27 +23,122 @@ import {
 } from "lucide-react";
 import { formatPaise } from "@/lib/money";
 import { formatWhen } from "@/lib/time";
+import { api } from "@/lib/api-client";
+import { useToasts } from "@/components/ui/toast";
 import {
   ConditionalTrainerBookingDrawer,
   PackageItem,
   SessionItem,
   ClassItem,
 } from "@/components/fitness/conditional-trainer-booking-drawer";
+import type { getTrainer } from "@/server/services/fitness-service";
+
+type PublicTrainerData = Awaited<ReturnType<typeof getTrainer>>;
+
+interface TrainerReviewItem {
+  id: string;
+  rating: number;
+  comment: string;
+  createdAt: Date | string;
+  doctorReply?: string | null;
+  author: { name: string };
+}
+
+interface EligibleReviewBooking {
+  id: string;
+  resourceType: string;
+  startsAt: string;
+}
+
+const RATING_LABELS: Record<number, string> = {
+  1: "1 Star — Very dissatisfied",
+  2: "2 Stars — Needs improvement",
+  3: "3 Stars — Average",
+  4: "4 Stars — Very good",
+  5: "5 Stars — Excellent",
+};
 
 export function PremiumTrainerProfileClient({
   trainer,
-  reviews,
+  reviews: initialReviews,
   initialBookPackageId,
+  eligibleBookings: initialEligibleBookings = [],
+  hasReviewed: initialHasReviewed = false,
 }: {
-  trainer: any;
-  reviews: any[];
+  trainer: PublicTrainerData;
+  reviews: TrainerReviewItem[];
   initialBookPackageId?: string;
+  eligibleBookings?: EligibleReviewBooking[];
+  hasReviewed?: boolean;
 }) {
+  const router = useRouter();
+  const push = useToasts((state) => state.push);
+  const [reviews, setReviews] = useState<TrainerReviewItem[]>(initialReviews);
+  const [eligibleBookings, setEligibleBookings] = useState<EligibleReviewBooking[]>(initialEligibleBookings);
+  const [hasReviewed, setHasReviewed] = useState(initialHasReviewed);
+  const [reviewModalOpen, setReviewModalOpen] = useState(false);
+  const [selectedBookingId, setSelectedBookingId] = useState(initialEligibleBookings[0]?.id || "");
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState("");
+  const [reviewPending, setReviewPending] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+
   const profile = trainer.publicProfile;
   const photo = profile.photoFileId ? `/api/media/${profile.photoFileId}` : null;
+  const cover = profile.coverFileId ? `/api/media/${profile.coverFileId}` : null;
   const average = reviews.length
     ? (reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length).toFixed(1)
     : null;
+
+  async function handleSubmitReview(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedBookingId) {
+      setReviewError("Please select an eligible completed session.");
+      return;
+    }
+    const cleanComment = reviewComment.trim();
+    if (cleanComment.length < 10 || cleanComment.length > 1000) {
+      setReviewError("Written feedback must be between 10 and 1000 characters.");
+      return;
+    }
+    setReviewError("");
+    setReviewPending(true);
+    try {
+      const created = await api<{ id: string; rating: number; comment: string; createdAt: string }>(
+        "/api/fitness/member/reviews",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            bookingId: selectedBookingId,
+            rating: reviewRating,
+            comment: cleanComment,
+          }),
+        }
+      );
+      setReviews((prev) => [
+        {
+          id: created.id,
+          rating: created.rating,
+          comment: created.comment,
+          createdAt: created.createdAt || new Date().toISOString(),
+          author: { name: "You" },
+        },
+        ...prev,
+      ]);
+      const remaining = eligibleBookings.filter((b) => b.id !== selectedBookingId);
+      setEligibleBookings(remaining);
+      setSelectedBookingId(remaining[0]?.id || "");
+      setHasReviewed(true);
+      setReviewComment("");
+      setReviewModalOpen(false);
+      push("Review submitted successfully.", "ok");
+      router.refresh();
+    } catch (err: unknown) {
+      setReviewError((err instanceof Error ? err.message : null) || "Failed to submit review.");
+    } finally {
+      setReviewPending(false);
+    }
+  }
 
   // Drawer state
   const [drawerOpen, setDrawerOpen] = useState(Boolean(initialBookPackageId));
@@ -67,7 +163,7 @@ export function PremiumTrainerProfileClient({
     setDrawerOpen(true);
   }
 
-  const packages: PackageItem[] = trainer.packages.map((p: any) => ({
+  const packages: PackageItem[] = trainer.packages.map((p) => ({
     id: p.id,
     name: p.name,
     category: p.category,
@@ -81,7 +177,7 @@ export function PremiumTrainerProfileClient({
     refundPolicy: p.refundPolicy,
   }));
 
-  const sessions: SessionItem[] = trainer.sessions.map((s: any) => ({
+  const sessions: SessionItem[] = trainer.sessions.map((s) => ({
     id: s.id,
     title: s.title,
     startsAt: s.startsAt?.toISOString ? s.startsAt.toISOString() : String(s.startsAt),
@@ -90,7 +186,7 @@ export function PremiumTrainerProfileClient({
     priceMinor: s.priceMinor,
   }));
 
-  const classes: ClassItem[] = trainer.classes.map((c: any) => ({
+  const classes: ClassItem[] = trainer.classes.map((c) => ({
     id: c.id,
     title: c.title,
     startsAt: c.startsAt?.toISOString ? c.startsAt.toISOString() : String(c.startsAt),
@@ -122,26 +218,48 @@ export function PremiumTrainerProfileClient({
           <span className="text-[#64748b] truncate">{profile.fullName}</span>
         </div>
 
-        {/* 1. PROFILE HEADER CARD */}
-        <section className="relative overflow-hidden rounded-3xl border border-[#fecdd3] bg-gradient-to-br from-white via-white to-[#fff1f2]/40 p-6 sm:p-8 shadow-xs">
-          {/* Subtle SVG ring decor */}
-          <div className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full border border-[#f43f5e]/15 animate-pulse" />
+        {/* 1. PROFILE HEADER CARD WITH COVER BANNER */}
+        <section className="overflow-hidden rounded-3xl border border-[#fecdd3] bg-white shadow-xs">
+          {/* Wide Landscape Cover Banner */}
+          <div className="relative h-44 sm:h-56 md:h-64 w-full overflow-hidden bg-gradient-to-br from-[#fff1f2] via-[#ffe4e6] to-[#fecdd3]">
+            {cover ? (
+              <img
+                src={cover}
+                alt={`${profile.fullName} studio cover`}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="relative flex h-full w-full items-center justify-center">
+                <div
+                  className="absolute inset-0 opacity-30"
+                  style={{
+                    backgroundImage: "radial-gradient(#f43f5e 1.2px, transparent 1.2px)",
+                    backgroundSize: "18px 18px",
+                  }}
+                />
+                <div className="relative flex items-center gap-2.5 rounded-full border border-[#fecdd3] bg-white/80 px-4 py-2 text-xs font-bold text-[#e11d48] shadow-2xs backdrop-blur-xs">
+                  <Dumbbell className="h-4 w-4" />
+                  <span>Fight D Fear Coach Studio</span>
+                </div>
+              </div>
+            )}
+          </div>
 
-          <div className="relative z-10 flex flex-col md:flex-row md:items-start justify-between gap-6">
+          <div className="relative px-6 pb-6 sm:px-8 sm:pb-8 flex flex-col md:flex-row md:items-start justify-between gap-6">
             <div className="flex flex-col sm:flex-row items-start gap-5">
               {photo ? (
                 <img
                   src={photo}
                   alt={profile.fullName}
-                  className="h-28 w-28 sm:h-32 sm:w-32 shrink-0 rounded-2xl border border-[#e2e8f0] object-cover shadow-xs"
+                  className="-mt-12 sm:-mt-14 h-24 w-24 sm:h-28 sm:w-28 shrink-0 rounded-2xl border-4 border-white bg-white object-cover shadow-md"
                 />
               ) : (
-                <div className="grid h-28 w-28 sm:h-32 sm:w-32 shrink-0 place-items-center rounded-2xl bg-[#0f172a] text-2xl font-black text-white shadow-xs">
+                <div className="-mt-12 sm:-mt-14 grid h-24 w-24 sm:h-28 sm:w-28 shrink-0 place-items-center rounded-2xl border-4 border-white bg-[#0f172a] text-2xl font-black text-white shadow-md">
                   {profile.fullName.slice(0, 2).toUpperCase()}
                 </div>
               )}
 
-              <div>
+              <div className="pt-2 sm:pt-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 flex items-center gap-1">
                     <CheckCircle2 className="h-3 w-3" /> Approved Coach
@@ -297,7 +415,7 @@ export function PremiumTrainerProfileClient({
                 <div className="rounded-2xl border border-[#e2e8f0] bg-white p-6 shadow-xs">
                   <h2 className="text-base font-bold text-[#0f172a]">Studio & Facilities Gallery</h2>
                   <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-3">
-                    {profile.gallery.map((img: any) => (
+                    {profile.gallery.map((img) => (
                       <img
                         key={img.fileId}
                         src={`/api/media/${img.fileId}`}
@@ -356,7 +474,7 @@ export function PremiumTrainerProfileClient({
                 </div>
                 {profile.certifications && profile.certifications.length > 0 ? (
                   <div className="space-y-2">
-                    {profile.certifications.map((c: any) => (
+                    {profile.certifications.map((c) => (
                       <div key={c.name} className="text-xs text-[#475569]">
                         <p className="font-bold text-[#0f172a]">{c.name}</p>
                         <p className="text-[11px] text-[#64748b]">{c.organization}</p>
@@ -501,10 +619,163 @@ export function PremiumTrainerProfileClient({
 
         {/* 6. TAB CONTENT: REVIEWS */}
         {activeTab === "reviews" && (
-          <div className="space-y-4">
-            <h2 className="text-lg font-bold text-[#0f172a]">Verified Trainee Reviews</h2>
+          <div className="space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-[#e2e8f0] bg-white p-5 shadow-2xs">
+              <div className="flex flex-wrap items-center gap-6">
+                <div>
+                  <h2 className="text-lg font-bold text-[#0f172a]">Verified Trainee Reviews</h2>
+                  <p className="text-xs text-[#64748b] mt-0.5">
+                    {reviews.length === 0
+                      ? "No reviews yet."
+                      : `${average} / 5 average from ${reviews.length} verified ${reviews.length === 1 ? "review" : "reviews"}`}
+                  </p>
+                </div>
+                {reviews.length > 0 && (
+                  <div className="space-y-1 min-w-[180px]">
+                    {[5, 4, 3, 2, 1].map((star) => {
+                      const count = reviews.filter((r) => r.rating === star).length;
+                      const pct = Math.round((count / reviews.length) * 100);
+                      return (
+                        <div key={star} className="flex items-center gap-2 text-[11px] text-[#64748b]">
+                          <span className="w-7 font-semibold">{star}★</span>
+                          <div className="h-1.5 flex-1 rounded-full bg-slate-100 overflow-hidden">
+                            <div className="h-full rounded-full bg-amber-400" style={{ width: `${pct}%` }} />
+                          </div>
+                          <span className="w-5 text-right">{count}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {eligibleBookings.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setReviewModalOpen(true)}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#f43f5e] px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#e11d48] transition"
+                >
+                  <Star className="h-3.5 w-3.5" />
+                  <span>Write a Review</span>
+                </button>
+              ) : (
+                <div className="text-xs text-[#64748b] max-w-xs">
+                  <p>
+                    {hasReviewed
+                      ? "You have already submitted a review for your completed training."
+                      : "You can review this Trainer after completing an eligible training session."}
+                  </p>
+                  <Link href="/fitness/my-bookings" className="text-[#f43f5e] font-bold hover:underline inline-block mt-1">
+                    View My Fitness Bookings
+                  </Link>
+                </div>
+              )}
+            </div>
+
+            {reviewModalOpen && eligibleBookings.length > 0 && (
+              <form
+                onSubmit={handleSubmitReview}
+                className="rounded-2xl border border-[#fecdd3] bg-[#fff1f2]/35 p-5 shadow-xs space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    {photo ? (
+                      <img src={photo} alt={profile.fullName} className="h-10 w-10 rounded-xl object-cover border border-[#e2e8f0]" />
+                    ) : (
+                      <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#0f172a] text-xs font-bold text-white">
+                        {profile.fullName.slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
+                    <div>
+                      <h3 className="text-sm font-bold text-[#0f172a]">Review {profile.fullName}</h3>
+                      <p className="text-[11px] text-[#64748b]">Share honest feedback from your completed session</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setReviewModalOpen(false)}
+                    className="text-xs font-semibold text-[#64748b] hover:text-[#0f172a]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+
+                {eligibleBookings.length > 1 && (
+                  <div>
+                    <label className="block text-xs font-bold text-[#0f172a] mb-1">Completed Session</label>
+                    <select
+                      value={selectedBookingId}
+                      onChange={(e) => setSelectedBookingId(e.target.value)}
+                      className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 text-xs font-medium"
+                    >
+                      {eligibleBookings.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.resourceType} · {formatWhen(b.startsAt)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-bold text-[#0f172a] mb-1.5">Overall Rating</label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        key={star}
+                        type="button"
+                        onClick={() => setReviewRating(star)}
+                        aria-label={`${star} stars`}
+                        className="rounded-lg p-1.5 border border-[#e2e8f0] bg-white hover:border-[#fecdd3] transition"
+                      >
+                        <Star className={`h-5 w-5 ${star <= reviewRating ? "fill-amber-400 text-amber-400" : "text-slate-300"}`} />
+                      </button>
+                    ))}
+                    <span className="text-xs font-semibold text-[#e11d48] ml-1">
+                      {RATING_LABELS[reviewRating]}
+                    </span>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-bold text-[#0f172a]">Your Review *</label>
+                    <span className="text-[11px] text-[#64748b]">{reviewComment.trim().length}/1000</span>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    placeholder="Describe your training experience, coach guidance, and studio environment (min 10 characters)..."
+                    className="w-full rounded-xl border border-[#e2e8f0] bg-white p-3 text-xs text-[#0f172a] focus:border-[#f43f5e] focus:outline-none"
+                  />
+                </div>
+
+                {reviewError && (
+                  <p className="text-xs font-semibold text-rose-600">{reviewError}</p>
+                )}
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReviewModalOpen(false)}
+                    className="rounded-xl border border-[#e2e8f0] bg-white px-4 py-2 text-xs font-bold text-[#334155]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={reviewPending}
+                    className="rounded-xl bg-[#f43f5e] px-5 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#e11d48] disabled:opacity-50"
+                  >
+                    {reviewPending ? "Submitting…" : "Submit Review"}
+                  </button>
+                </div>
+              </form>
+            )}
+
             {reviews.length === 0 ? (
-              <p className="text-xs text-[#64748b] italic">No reviews yet for this coach.</p>
+              <p className="text-xs text-[#64748b] italic">No reviews yet.</p>
             ) : (
               <div className="grid gap-3">
                 {reviews.map((r) => (
@@ -519,7 +790,7 @@ export function PremiumTrainerProfileClient({
                         </span>
                         <div>
                           <p className="text-xs font-bold text-[#0f172a]">{r.author.name}</p>
-                          <p className="text-[10px] text-[#94a3b8]">Verified Member</p>
+                          <p className="text-[10px] text-[#94a3b8]">Verified Member · {formatWhen(r.createdAt)}</p>
                         </div>
                       </div>
                       <span className="flex items-center gap-1 text-xs font-bold text-[#0f172a]">

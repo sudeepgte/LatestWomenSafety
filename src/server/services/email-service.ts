@@ -1,5 +1,6 @@
 import nodemailer from "nodemailer";
 import { prisma } from "@/server/database/prisma";
+import { renderBrandedEmail } from "@/server/email/branded-template";
 
 export interface SendEmailOptions {
   to: string;
@@ -40,6 +41,21 @@ export async function sendEmail(
     body = bodyParam || "";
     html = htmlParam;
     attachments = attachmentsParam;
+  }
+
+  if (!html) {
+    const paragraphs = body
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const rendered = renderBrandedEmail({
+      subject: subject || "Fight D Fear Notification",
+      heading: subject || "Fight D Fear Notification",
+      paragraphs: paragraphs.length > 0 ? paragraphs : [body],
+    });
+    html = rendered.html;
+    body = rendered.text;
+    attachments = attachments && attachments.length > 0 ? attachments : [rendered.attachment];
   }
 
   const host = process.env.SMTP_HOST?.trim();

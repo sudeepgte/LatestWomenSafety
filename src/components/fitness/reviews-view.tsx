@@ -69,8 +69,8 @@ export function ReviewsView({ initialReviews, average, count }: ReviewsViewProps
         );
         setActiveReplyId(null);
         push("Response published to client review.", "ok");
-      } catch (err: any) {
-        push(err.message || "Failed to publish response.", "err");
+      } catch (err: unknown) {
+        push((err instanceof Error ? err.message : null) || "Failed to publish response.", "err");
       }
     });
   };

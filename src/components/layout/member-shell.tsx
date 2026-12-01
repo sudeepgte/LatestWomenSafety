@@ -29,15 +29,20 @@ import {
   ChevronRight,
   CheckCircle2,
   Lock,
+  type LucideIcon,
 } from "lucide-react";
 import { BrandLogo } from "@/components/common/brand-logo";
 import { NotificationBell } from "@/components/navigation/notification-bell";
 import { LogoutButton } from "@/components/forms/logout-button";
+import {
+  ExploreServicesLink,
+  scrollToExploreServices,
+} from "@/components/navigation/explore-services-link";
 
 export type NavItem = {
   href: string;
   label: string;
-  icon: any;
+  icon: LucideIcon;
   badge?: number;
   exact?: boolean;
 };
@@ -53,7 +58,7 @@ export const MEMBER_NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/dashboard", label: "Overview", icon: LayoutDashboard, exact: true },
       { href: "/profile", label: "My Profile", icon: CircleUser, exact: true },
-      { href: "/doctors", label: "Explore Services", icon: Compass, exact: true },
+      { href: "/dashboard#explore-services", label: "Explore Services", icon: Compass, exact: true },
     ],
   },
   {
@@ -113,6 +118,7 @@ export function MemberShell({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState<"overview" | "explore-services">("overview");
 
   // Close menus on route change
   useEffect(() => {
@@ -120,9 +126,67 @@ export function MemberShell({
     setAccountMenuOpen(false);
   }, [pathname]);
 
+  // Synchronize dashboard Overview vs Explore Services active state and hash scrolling
+  useEffect(() => {
+    if (pathname !== "/dashboard") {
+      setActiveSection("overview");
+      return;
+    }
+
+    if (window.location.hash === "#explore-services") {
+      setActiveSection("explore-services");
+      const timer = window.setTimeout(() => {
+        scrollToExploreServices();
+      }, 60);
+      return () => window.clearTimeout(timer);
+    }
+
+    setActiveSection("overview");
+  }, [pathname]);
+
+  useEffect(() => {
+    if (pathname !== "/dashboard") return;
+
+    const target = document.getElementById("explore-services");
+    if (!target) return;
+
+    const handleExploreEvent = () => setActiveSection("explore-services");
+    const handleHashChange = () => {
+      setActiveSection(window.location.hash === "#explore-services" ? "explore-services" : "overview");
+    };
+
+    window.addEventListener("fdf:explore-services", handleExploreEvent);
+    window.addEventListener("hashchange", handleHashChange);
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setActiveSection(entry.isIntersecting ? "explore-services" : "overview");
+      },
+      { rootMargin: "-80px 0px -45% 0px", threshold: 0.05 }
+    );
+    observer.observe(target);
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("fdf:explore-services", handleExploreEvent);
+      window.removeEventListener("hashchange", handleHashChange);
+    };
+  }, [pathname]);
+
   // Find active item
   const allItems = MEMBER_NAV_GROUPS.flatMap((g) => g.items);
-  const activeItem = allItems.find((item) => isRouteActive(pathname, item.href, item.exact));
+  const isItemActive = (item: NavItem) => {
+    if (item.href === "/dashboard") {
+      return pathname === "/dashboard" && activeSection === "overview";
+    }
+    if (item.href === "/dashboard#explore-services") {
+      return pathname === "/dashboard" && activeSection === "explore-services";
+    }
+    return isRouteActive(pathname, item.href, item.exact);
+  };
+  const activeItem = allItems.find((item) => isItemActive(item));
   const currentTitle = activeItem ? activeItem.label : "Member Workspace";
 
   const initials = name
@@ -191,7 +255,7 @@ export function MemberShell({
               <div className="space-y-1">
                 {group.items.map((item) => {
                   const Icon = item.icon;
-                  const active = isRouteActive(pathname, item.href, item.exact);
+                  const active = isItemActive(item);
                   const badgeCount =
                     item.href === "/messages"
                       ? unreadMessages
@@ -205,6 +269,16 @@ export function MemberShell({
                       href={item.href}
                       title={collapsed ? item.label : undefined}
                       aria-current={active ? "page" : undefined}
+                      onClick={(e) => {
+                        setSidebarOpen(false);
+                        if (item.href === "/dashboard#explore-services" && pathname === "/dashboard") {
+                          e.preventDefault();
+                          setActiveSection("explore-services");
+                          scrollToExploreServices();
+                        } else if (item.href === "/dashboard" && pathname === "/dashboard") {
+                          setActiveSection("overview");
+                        }
+                      }}
                       className={`group relative flex min-h-[42px] items-center gap-3 rounded-xl px-3 py-2 text-xs font-semibold transition-all ${
                         active
                           ? "bg-[#fff1f2] text-[#f43f5e] shadow-xs font-bold"
@@ -343,13 +417,12 @@ export function MemberShell({
           {/* Right: Actions, Notification Bell, Profile Dropdown */}
           <div className="flex items-center gap-3">
             {/* Quick Explore Services CTA */}
-            <Link
-              href="/doctors"
+            <ExploreServicesLink
               className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 text-xs font-bold text-[#0f172a] shadow-2xs hover:bg-[#f8fafc] hover:border-[#cbd5e1] transition"
             >
               <Compass className="h-3.5 w-3.5 text-[#f43f5e]" />
               <span>Explore Services</span>
-            </Link>
+            </ExploreServicesLink>
 
             {/* Notification Bell */}
             <NotificationBell />

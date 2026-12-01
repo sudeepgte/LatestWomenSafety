@@ -121,8 +121,20 @@ export const ADMIN_NAVIGATION: AdminNavSection[] = [
         id: "martial-arts",
         label: "Martial Arts",
         icon: Shield,
+        badgeKey: "pendingCentres",
         children: [
-          { id: "martialManagement", label: "Centre Management", href: "/admin/martialManagement" },
+          { id: "martial-overview", label: "Overview", href: "/admin/martial-overview" },
+          { id: "martial-pending", label: "Pending Centres", href: "/admin/martial-pending", badgeKey: "pendingCentres" },
+          { id: "martial-verified", label: "Verified Centres", href: "/admin/martial-verified" },
+          { id: "martial-changes", label: "Changes Requested", href: "/admin/martial-changes" },
+          { id: "martial-rejected", label: "Rejected Centres", href: "/admin/martial-rejected" },
+          { id: "martial-suspended", label: "Suspended Centres", href: "/admin/martial-suspended" },
+          { id: "martial-enrollments", label: "Student Enrollments", href: "/admin/martial-enrollments" },
+          { id: "martial-batches", label: "Programs & Batches", href: "/admin/martial-batches" },
+          { id: "martial-attendance", label: "Attendance Oversight", href: "/admin/martial-attendance" },
+          { id: "martial-grading", label: "Belt Grading & Certificates", href: "/admin/martial-grading" },
+          { id: "martial-complaints", label: "Safety & Complaints", href: "/admin/martial-complaints" },
+          { id: "martialManagement", label: "Centre Directory", href: "/admin/martialManagement" },
         ],
       },
       {
@@ -174,6 +186,7 @@ export const ADMIN_NAVIGATION: AdminNavSection[] = [
         icon: Wallet,
         children: [
           { id: "transactions", label: "Transactions", href: "/admin/transactions" },
+          { id: "commission-management", label: "Commission Management", href: "/admin/commission-management" },
         ],
       },
       {

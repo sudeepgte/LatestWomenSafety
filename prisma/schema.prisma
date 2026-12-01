@@ -78,6 +78,12 @@ enum PaymentProvider {
   SANDBOX
 }
 
+enum CommissionRuleStatus {
+  ACTIVE
+  INACTIVE
+  ARCHIVED
+}
+
 enum ProposalStatus {
   DRAFT
   SUBMITTED
@@ -192,6 +198,9 @@ model User {
   paymentOrders        PaymentOrder[]
   packagePurchases     PackagePurchase[]
   enrollments          Enrollment[]
+  martialAttendanceMarks MartialAttendanceMark[]
+  martialExams           MartialExam[]
+  martialCertificates    MartialCertificate[]
   eventRegistrations   EventRegistration[]
   interests            InvestorInterest[]
   questionsAsked       ProposalQuestion[]
@@ -207,6 +216,7 @@ model User {
   fitnessAttendanceMarks FitnessAttendanceMark[]
   fitnessMetrics       FitnessMetric[]
   trainerMemberships   PackagePurchase[] @relation("TrainerMemberships")
+  commissionRulesCreated CommissionRule[] @relation("CommissionRuleAuthor")
 
   @@index([role, status])
 }
@@ -341,6 +351,7 @@ model AuditLog {
   @@index([resourceType, resourceId])
   @@index([actorId])
   @@index([createdAt])
+  @@index([action, createdAt])
 }
 
 model Notification {
@@ -854,21 +865,56 @@ model SalonPackage {
 }
 
 model MartialCentre {
-  id           String   @id @default(cuid())
-  ownerId      String   @unique
-  owner        User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  name         String
-  philosophy   String
-  methodology  String
-  address      String
-  city         String
-  facilities   String
-  bio          String
-  isDemo       Boolean  @default(false)
-  programs     MartialProgram[]
-  instructors  Instructor[]
+  id               String   @id @default(cuid())
+  ownerId          String   @unique
+  owner            User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name             String
+  philosophy       String
+  methodology      String
+  address          String
+  city             String
+  facilities       String
+  bio              String
+  isDemo           Boolean  @default(false)
+  phone            String?
+  whatsapp         String?
+  centreType       String?
+  designation      String?
+  yearStarted      Int?
+  affiliation      String?
+  country          String?  @default("India")
+  state            String?
+  district         String?
+  pincode          String?
+  latitude         Float?
+  longitude        Float?
+  logoFileId       String?
+  coverFileId      String?
+  profileData      Json?
+  womenOnly        Boolean  @default(false)
+  femaleInstructor Boolean  @default(false)
+  timezone         String   @default("Asia/Kolkata")
+  programs         MartialProgram[]
+  instructors      Instructor[]
+  blockedDates     MartialBlockedDate[]
+  qrSessions       MartialQrSession[]
+  attendanceMarks  MartialAttendanceMark[]
+  exams            MartialExam[]
+  certificates     MartialCertificate[]
 
   @@index([city])
+}
+
+model MartialBlockedDate {
+  id        String        @id @default(cuid())
+  centreId  String
+  centre    MartialCentre @relation(fields: [centreId], references: [id], onDelete: Cascade)
+  date      String
+  reason    String?
+  createdAt DateTime      @default(now())
+
+  @@unique([centreId, date])
+  @@index([centreId])
 }
 
 model MartialProgram {
@@ -886,44 +932,84 @@ model MartialProgram {
 }
 
 model Instructor {
-  id          String        @id @default(cuid())
-  centreId    String
-  centre      MartialCentre @relation(fields: [centreId], references: [id], onDelete: Cascade)
-  name        String
-  credentials String
-  bio         String
+  id             String        @id @default(cuid())
+  centreId       String
+  centre         MartialCentre @relation(fields: [centreId], references: [id], onDelete: Cascade)
+  name           String
+  credentials    String
+  bio            String
+  designation    String        @default("Instructor")
+  experience     String?
+  specialization String?
+  phone          String?
+  email          String?
+  active         Boolean       @default(true)
+  archivedAt     DateTime?
+  batches        Batch[]
+
+  @@index([centreId, active])
 }
 
 model Batch {
-  id            String         @id @default(cuid())
-  programId     String
-  program       MartialProgram @relation(fields: [programId], references: [id], onDelete: Cascade)
-  name          String
-  days          String
-  startMinute   Int
-  endMinute     Int
-  capacity      Int
-  enrolledCount Int            @default(0)
-  active        Boolean        @default(true)
-  enrollments   Enrollment[]
+  id                String         @id @default(cuid())
+  programId         String
+  program           MartialProgram @relation(fields: [programId], references: [id], onDelete: Cascade)
+  name              String
+  days              String
+  startMinute       Int
+  endMinute         Int
+  capacity          Int
+  enrolledCount     Int            @default(0)
+  active            Boolean        @default(true)
+  instructorId      String?
+  instructor        Instructor?    @relation(fields: [instructorId], references: [id])
+  skillLevel        String         @default("ALL_LEVELS")
+  ageGroup          String         @default("ADULT_WOMEN")
+  trainingMode      String         @default("OFFLINE")
+  monthlyFeeMinor   Int?
+  admissionFeeMinor Int            @default(0)
+  location          String?
+  meetingLink       String?
+  freeTrial         Boolean        @default(false)
+  status            String         @default("ACTIVE")
+  startDate         DateTime?
+  closedAt          DateTime?
+  enrollments       Enrollment[]
+  qrSessions        MartialQrSession[]
+  attendanceMarks   MartialAttendanceMark[]
+
+  @@index([status, active])
 }
 
 model Enrollment {
-  id           String        @id @default(cuid())
-  batchId      String
-  batch        Batch         @relation(fields: [batchId], references: [id])
-  memberId     String
-  member       User          @relation(fields: [memberId], references: [id])
-  status       BookingStatus @default(PENDING_PAYMENT)
-  amountMinor  Int
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
-  beltProgress BeltProgress[]
-  attendance   Attendance[]
-  paymentOrder PaymentOrder?
+  id                String        @id @default(cuid())
+  batchId           String
+  batch             Batch         @relation(fields: [batchId], references: [id])
+  memberId          String
+  member            User          @relation(fields: [memberId], references: [id])
+  status            BookingStatus @default(PENDING_PAYMENT)
+  amountMinor       Int
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  applicationStatus String        @default("PENDING_REVIEW")
+  reference         String?       @unique
+  snapshot          Json?
+  proposedStart     DateTime?
+  rejectionReason   String?
+  approvedAt        DateTime?
+  paidAt            DateTime?
+  currentRank       String        @default("White")
+  trial             Boolean       @default(false)
+  beltProgress      BeltProgress[]
+  attendance        Attendance[]
+  attendanceMarks   MartialAttendanceMark[]
+  exams             MartialExam[]
+  certificates      MartialCertificate[]
+  paymentOrder      PaymentOrder?
 
   @@unique([batchId, memberId])
   @@index([memberId, status])
+  @@index([applicationStatus, status])
 }
 
 model BeltProgress {
@@ -933,6 +1019,106 @@ model BeltProgress {
   belt         String
   notes        String?
   awardedAt    DateTime   @default(now())
+}
+
+model MartialAttendanceMark {
+  id             String                  @id @default(cuid())
+  centreId       String
+  centre         MartialCentre           @relation(fields: [centreId], references: [id], onDelete: Cascade)
+  batchId        String
+  batch          Batch                   @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  enrollmentId   String
+  enrollment     Enrollment              @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  memberId       String
+  member         User                    @relation(fields: [memberId], references: [id])
+  occurrenceDate String
+  status         String
+  notes          String?
+  method         String                  @default("MANUAL")
+  recordedBy     String
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+  audits         MartialAttendanceAudit[]
+
+  @@unique([enrollmentId, occurrenceDate])
+  @@index([centreId, occurrenceDate])
+  @@index([batchId, occurrenceDate])
+}
+
+model MartialAttendanceAudit {
+  id         String               @id @default(cuid())
+  markId     String
+  mark       MartialAttendanceMark @relation(fields: [markId], references: [id], onDelete: Cascade)
+  actorId    String
+  fromStatus String
+  toStatus   String
+  createdAt  DateTime             @default(now())
+}
+
+model MartialQrSession {
+  id             String        @id @default(cuid())
+  centreId       String
+  centre         MartialCentre @relation(fields: [centreId], references: [id], onDelete: Cascade)
+  batchId        String
+  batch          Batch         @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  occurrenceDate String
+  tokenHash      String        @unique
+  token          String
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  createdAt      DateTime      @default(now())
+
+  @@index([centreId, batchId, occurrenceDate])
+}
+
+model MartialExam {
+  id                String              @id @default(cuid())
+  centreId          String
+  centre            MartialCentre       @relation(fields: [centreId], references: [id], onDelete: Cascade)
+  enrollmentId      String
+  enrollment        Enrollment          @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  memberId          String
+  member            User                @relation(fields: [memberId], references: [id])
+  discipline        String
+  currentRank       String
+  targetRank        String
+  examDate          DateTime
+  examinerName      String?
+  status            String              @default("SCHEDULED")
+  scores            Json?
+  overallScore      Int?
+  feedback          String?
+  instantPromotion  Boolean             @default(false)
+  promoted          Boolean             @default(false)
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  certificate       MartialCertificate?
+
+  @@index([centreId, status])
+  @@index([memberId])
+}
+
+model MartialCertificate {
+  id           String        @id @default(cuid())
+  examId       String        @unique
+  exam         MartialExam   @relation(fields: [examId], references: [id], onDelete: Cascade)
+  enrollmentId String
+  enrollment   Enrollment    @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  memberId     String
+  member       User          @relation(fields: [memberId], references: [id])
+  centreId     String
+  centre       MartialCentre @relation(fields: [centreId], references: [id], onDelete: Cascade)
+  reference    String        @unique
+  discipline   String
+  rank         String
+  studentName  String
+  centreName   String
+  examinerName String?
+  fileId       String?
+  issuedAt     DateTime      @default(now())
+
+  @@index([memberId])
+  @@index([centreId])
 }
 
 model EventHostProfile {
@@ -1166,6 +1352,12 @@ model PaymentOrder {
   idempotencyKey  String?         @unique
   failureReason   String?
   paidAt          DateTime?
+  appliedCommissionRuleId   String?
+  appliedCommissionRule     CommissionRule? @relation(fields: [appliedCommissionRuleId], references: [id], onDelete: SetNull)
+  appliedCommissionRateBps  Int?
+  appliedCommissionMinor    Int?
+  appliedProviderShareMinor Int?
+  commissionSnapshotAt      DateTime?
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
   events          PaymentEvent[]
@@ -1174,6 +1366,8 @@ model PaymentOrder {
 
   @@index([userId, status])
   @@index([providerOrderId])
+  @@index([module, status, createdAt])
+  @@index([createdAt])
 }
 
 model PaymentEvent {
@@ -1207,6 +1401,27 @@ model Commission {
   createdAt   DateTime     @default(now())
 
   @@index([providerId, module])
+}
+
+model CommissionRule {
+  id                String               @id @default(cuid())
+  module            ModuleKey
+  serviceType       String               @default("ALL")
+  commissionRateBps Int
+  version           Int                  @default(1)
+  status            CommissionRuleStatus @default(ACTIVE)
+  isCommissionable  Boolean              @default(true)
+  effectiveFrom     DateTime             @default(now())
+  effectiveTo       DateTime?
+  notes             String?
+  createdById       String?
+  createdBy         User?                @relation("CommissionRuleAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  paymentOrders     PaymentOrder[]
+
+  @@unique([module, serviceType, version])
+  @@index([module, serviceType, status, effectiveFrom])
 }
 
 model Payout {

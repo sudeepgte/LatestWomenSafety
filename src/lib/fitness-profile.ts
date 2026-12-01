@@ -13,6 +13,7 @@ export const DESIGNATIONS = [
 ] as const;
 
 export const COACHING_CATEGORIES = [
+  "Gym Training",
   "Yoga",
   "Pilates",
   "HIIT",
@@ -22,12 +23,19 @@ export const COACHING_CATEGORIES = [
   "CrossFit",
   "Weight Management",
   "Post-Natal Fitness",
-  "Self-Defense & Kickboxing",
   "Functional Training",
   "Flexibility and Mobility",
+  "Personal Fitness Coaching",
   "General Fitness",
   "Other",
 ] as const;
+
+const EXCLUDED_MARTIAL_ARTS_PATTERN = /\b(self[\s-]?defen[cs]e|kick[\s-]?boxing)\b/i;
+
+export function isExcludedMartialArtsCategory(value?: string | null): boolean {
+  if (!value) return false;
+  return EXCLUDED_MARTIAL_ARTS_PATTERN.test(value.trim());
+}
 
 export const AUDIENCES = ["Women Only", "Unisex", "Kids / Teens", "Adults", "Other"] as const;
 
@@ -262,8 +270,9 @@ export function isPersonName(value: string) {
 export function isPhone(value: string) {
   const compact = value.replace(/[\s()-]/g, "");
   if (!/^\+?[0-9]{8,15}$/.test(compact)) return false;
-  const local = compact.replace(/^\+?91/, "");
-  if (compact.startsWith("+91") || compact.startsWith("91")) return /^[6-9][0-9]{9}$/.test(local);
+  if (compact.startsWith("+91")) return /^[6-9][0-9]{9}$/.test(compact.slice(3));
+  if (compact.startsWith("91") && compact.length > 10) return /^[6-9][0-9]{9}$/.test(compact.slice(2));
+  if (/^[0-9]{10}$/.test(compact)) return /^[6-9][0-9]{9}$/.test(compact);
   return true;
 }
 
@@ -629,11 +638,14 @@ export function scrubIncomingPayout(raw: unknown, current: TrainerProfessionalDa
 
 export function publicTrainerView(data: TrainerProfessionalData) {
   const source = data.publicSnapshot ? mergeTrainerProfile(data.publicSnapshot) : data;
+  const authorizedGallery = source.gallery.images.filter((image) => image.authorized);
+  const coverImage = authorizedGallery.find((image) => image.cover);
   return {
     fullName: source.identity.fullName,
     designation: designationLabel(source),
     experienceYears: source.identity.experienceYears,
     photoFileId: source.identity.photoFileId,
+    coverFileId: coverImage?.fileId ?? null,
     location: needsStudio(source)
       ? {
           studioName: source.location.studioName,
@@ -657,7 +669,7 @@ export function publicTrainerView(data: TrainerProfessionalData) {
       organization: cert.organization,
       registrationId: cert.registrationId,
     })),
-    gallery: source.gallery.images.filter((image) => image.authorized),
+    gallery: authorizedGallery,
   };
 }
 
