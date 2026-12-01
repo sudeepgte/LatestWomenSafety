@@ -119,7 +119,8 @@ export const ADMIN_NAVIGATION: AdminNavSection[] = [
         icon: CalendarDays,
         badgeKey: "pendingEvents",
         children: [
-          { id: "pending-event-hosts", label: "Host Applications", href: "/admin/pending-event-hosts", badgeKey: "pendingEventHosts" },
+          { id: "event-hosts", label: "Event Host Verification", href: "/admin/event-hosts", badgeKey: "pendingEventHosts" },
+          { id: "pending-event-hosts", label: "Pending Hosts", href: "/admin/pending-event-hosts", badgeKey: "pendingEventHosts" },
           { id: "events", label: "Event Approvals", href: "/admin/events", badgeKey: "pendingEvents" },
           { id: "published-events", label: "Published Events", href: "/admin/published-events" },
         ],

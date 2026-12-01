@@ -164,12 +164,17 @@ function CheckoutForm() {
     }
   }
 
+  const isEventOrder = order?.module === "EVENTS";
   const isLawyerOrder = order?.module === "LAWYERS" || Boolean(order?.booking?.provider.lawyerProfile);
   const providerTitle = isLawyerOrder ? "Advocate" : "Doctor";
   const specialtyLabel = isLawyerOrder
     ? order?.booking?.provider.lawyerProfile?.practiceAreas
     : order?.booking?.provider.doctorProfile?.specialization;
-  const appointmentsHref = isLawyerOrder ? "/lawyers/consultations" : "/doctors/myAppointments";
+  const appointmentsHref = isEventOrder
+    ? "/women-events/my-registrations"
+    : isLawyerOrder
+      ? "/lawyers/consultations"
+      : "/doctors/myAppointments";
 
   return (
     <>
@@ -259,10 +264,12 @@ function CheckoutForm() {
               <CheckCircle2 className="h-7 w-7" />
             </div>
             <h2 id="appointment-booked-title" className="mt-4 text-center text-xl font-bold text-[var(--navy)]">
-              Appointment Booked Successfully!
+              {isEventOrder ? "Event Tickets Booked Successfully!" : "Appointment Booked Successfully!"}
             </h2>
             <p className="mt-2 text-center text-sm leading-6 text-[var(--text-gray)]">
-              Your appointment has been successfully booked and payment has been received. Your {providerTitle.toLowerCase()} has been notified about your appointment.
+              {isEventOrder
+                ? "Your event registration and payment are confirmed. Your QR ticket is now available in My Event Tickets."
+                : `Your appointment has been successfully booked and payment has been received. Your ${providerTitle.toLowerCase()} has been notified about your appointment.`}
             </p>
             <dl className="mt-4 space-y-1.5 rounded-xl border border-line bg-[#f8fafc] p-3.5 text-xs">
               {order.booking ? (
@@ -301,7 +308,7 @@ function CheckoutForm() {
                 href={appointmentsHref}
                 className="bg-brand inline-flex w-full min-h-[44px] items-center justify-center text-sm font-bold"
               >
-                View My Appointments
+                {isEventOrder ? "View My Event Tickets" : "View My Appointments"}
               </Link>
             </div>
           </div>

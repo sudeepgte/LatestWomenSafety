@@ -1,3 +1,5 @@
+import { Country, State, City } from "country-state-city";
+
 export const QUALIFICATION_OPTIONS = [
   "MBBS",
   "MD",
@@ -147,24 +149,132 @@ export const LOCATION_DATA: CountryLocationData[] = [
   },
 ];
 
+const KARNATAKA_DISTRICTS = [
+  "Bengaluru Urban",
+  "Bengaluru Rural",
+  "Mysuru",
+  "Mangaluru",
+  "Hubballi-Dharwad",
+  "Belagavi",
+  "Shivamogga",
+  "Tumakuru",
+  "Ballari",
+  "Vijayapura",
+  "Kalaburagi",
+  "Davanagere",
+  "Hassan",
+  "Udupi",
+  "Chikkamagaluru",
+  "Kodagu",
+  "Kolar",
+  "Mandya",
+  "Ramanagara",
+  "Chitradurga",
+  "Raichur",
+  "Yadgir",
+  "Bagalkot",
+  "Gadag",
+  "Haveri",
+  "Koppal",
+  "Uttara Kannada",
+  "Chamarajanagar",
+  "Bidar",
+];
+
+const PINCODE_PATTERNS: Record<string, { pattern: RegExp; hint: string }> = {
+  IN: { pattern: /^\d{6}$/, hint: "6-digit PIN code (e.g. 560001)" },
+  US: { pattern: /^\d{5}(-\d{4})?$/, hint: "5-digit ZIP code (e.g. 10001)" },
+  GB: { pattern: /^[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}$/i, hint: "UK postcode (e.g. SW1A 1AA)" },
+  CA: { pattern: /^[A-Z]\d[A-Z]\s?\d[A-Z]\d$/i, hint: "Canadian postal code (e.g. M5V 2T6)" },
+  AU: { pattern: /^\d{4}$/, hint: "4-digit postcode (e.g. 2000)" },
+  SG: { pattern: /^\d{6}$/, hint: "6-digit postal code (e.g. 238801)" },
+  AE: { pattern: /^[A-Za-z0-9\s-]{3,10}$/, hint: "Postal / PO Box code" },
+};
+
+function findCountryByName(countryName: string) {
+  const target = countryName.trim().toLowerCase();
+  if (!target) return undefined;
+  return Country.getAllCountries().find(
+    (c) => c.name.toLowerCase() === target || c.isoCode.toLowerCase() === target,
+  );
+}
+
+export function getAllCountries(): { name: string; isoCode: string; phonecode: string; pincodeHint: string }[] {
+  const all = Country.getAllCountries().map((c) => ({
+    name: c.name,
+    isoCode: c.isoCode,
+    phonecode: c.phonecode.startsWith("+") ? c.phonecode : `+${c.phonecode}`,
+    pincodeHint: PINCODE_PATTERNS[c.isoCode]?.hint ?? "Postal / ZIP code",
+  }));
+  // Keep India first, then alphabetical
+  return all.sort((a, b) => {
+    if (a.isoCode === "IN") return -1;
+    if (b.isoCode === "IN") return 1;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+export function getCountryPhoneMeta(countryName: string): {
+  isoCode: string;
+  phonecode: string;
+  isIndia: boolean;
+  minDigits: number;
+  maxDigits: number;
+} {
+  const c = findCountryByName(countryName);
+  const iso = c?.isoCode || "IN";
+  const rawCode = c?.phonecode || "91";
+  const phonecode = rawCode.startsWith("+") ? rawCode : `+${rawCode}`;
+  const isIndia = iso === "IN";
+  return {
+    isoCode: iso,
+    phonecode,
+    isIndia,
+    minDigits: isIndia ? 10 : 7,
+    maxDigits: isIndia ? 10 : 15,
+  };
+}
+
 export function getCountries(): { name: string; code: string; pincodeHint: string }[] {
-  return LOCATION_DATA.map(({ name, code, pincodeHint }) => ({ name, code, pincodeHint }));
+  return getAllCountries().map(({ name, isoCode, pincodeHint }) => ({ name, code: isoCode, pincodeHint }));
 }
 
 export function getStates(countryName: string): string[] {
-  const country = LOCATION_DATA.find((c) => c.name.toLowerCase() === countryName.toLowerCase());
-  return country ? Object.keys(country.states) : [];
+  const country = findCountryByName(countryName);
+  if (!country) return [];
+  return State.getStatesOfCountry(country.isoCode)
+    .map((s) => s.name)
+    .sort((a, b) => a.localeCompare(b));
 }
 
 export function getDistricts(countryName: string, stateName: string): string[] {
-  const country = LOCATION_DATA.find((c) => c.name.toLowerCase() === countryName.toLowerCase());
+  const country = findCountryByName(countryName);
   if (!country) return [];
-  const stateKey = Object.keys(country.states).find((s) => s.toLowerCase() === stateName.toLowerCase());
-  return stateKey ? country.states[stateKey] : [];
+  const states = State.getStatesOfCountry(country.isoCode);
+  const targetState = states.find(
+    (s) => s.name.toLowerCase() === stateName.trim().toLowerCase() || s.isoCode.toLowerCase() === stateName.trim().toLowerCase(),
+  );
+  if (!targetState) return [];
+  const cscCities = City.getCitiesOfState(country.isoCode, targetState.isoCode).map((c) => c.name);
+  if (country.isoCode === "IN" && targetState.isoCode === "KA") {
+    const merged = new Set([...KARNATAKA_DISTRICTS, ...cscCities]);
+    return Array.from(merged);
+  }
+  return Array.from(new Set(cscCities));
 }
 
 export function validatePincodeForCountry(countryName: string, pincode: string): boolean {
-  const country = LOCATION_DATA.find((c) => c.name.toLowerCase() === countryName.toLowerCase());
-  if (!country) return pincode.trim().length >= 3 && pincode.trim().length <= 12;
-  return country.pincodePattern.test(pincode.trim());
+  const trimmed = pincode.trim();
+  if (!trimmed) return false;
+  const country = findCountryByName(countryName);
+  if (!country) return trimmed.length >= 3 && trimmed.length <= 12;
+  const rule = PINCODE_PATTERNS[country.isoCode];
+  if (rule) return rule.pattern.test(trimmed);
+  return /^[A-Za-z0-9\s-]{3,12}$/.test(trimmed);
+}
+
+export function getPincodeHintForCountry(countryName: string): string {
+  const country = findCountryByName(countryName);
+  if (!country) return "Postal / ZIP code";
+  return PINCODE_PATTERNS[country.isoCode]?.hint ?? "Postal / ZIP code";
 }

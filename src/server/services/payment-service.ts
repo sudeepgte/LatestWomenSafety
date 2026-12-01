@@ -207,14 +207,35 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
         ? "/doctors/myAppointments"
         : order.module === "LAWYERS"
           ? "/lawyers/consultations"
-          : "/payments";
+          : order.module === "EVENTS"
+            ? "/women-events/my-registrations"
+            : "/payments";
     await notify({
       userId: order.userId,
       type: "PAYMENT_SUCCESS",
       title: "Payment confirmed",
-      body: `Your payment${order.bookingId ? ` for booking ${order.bookingId.slice(0, 10)}` : ""} was confirmed. Your consultation is now booked.`,
+      body:
+        order.module === "EVENTS"
+          ? "Your event ticket payment is confirmed. Your QR ticket is ready in My Event Tickets."
+          : `Your payment${order.bookingId ? ` for booking ${order.bookingId.slice(0, 10)}` : ""} was confirmed. Your consultation is now booked.`,
       href: memberHref,
     });
+
+    if (order.registrationId) {
+      const reg = await prisma.eventRegistration.findUnique({
+        where: { id: order.registrationId },
+        include: { event: { include: { host: true } }, member: { select: { name: true } } },
+      });
+      if (reg) {
+        await notify({
+          userId: reg.event.host.userId,
+          type: "EVENT_UPDATE",
+          title: "New Paid Ticket Booking",
+          body: `${reg.member.name} booked ${reg.quantity} paid pass(es) for "${reg.event.title}".`,
+          href: `/women-events/organizer/registrations?eventId=${reg.eventId}`,
+        });
+      }
+    }
 
     if (order.bookingId) {
       const booking = await prisma.booking.findUnique({
