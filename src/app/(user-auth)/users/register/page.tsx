@@ -1,3 +1,5 @@
+export const dynamic = "force-dynamic";
+
 import { UserRegisterForm } from "@/components/forms/user-register-form";
 
 export default function UserRegisterPage() {

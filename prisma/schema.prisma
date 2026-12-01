@@ -204,6 +204,9 @@ model User {
   clientMatters         LegalMatter[]        @relation("ClientLegalMatters")
   progressNotes        FitnessProgress[]
   attendance           Attendance[]
+  fitnessAttendanceMarks FitnessAttendanceMark[]
+  fitnessMetrics       FitnessMetric[]
+  trainerMemberships   PackagePurchase[] @relation("TrainerMemberships")
 
   @@index([role, status])
 }
@@ -416,6 +419,9 @@ model Booking {
   notes          String?
   meetingLink    String?
   cancelReason   String?
+  proposedStartsAt DateTime?
+  proposedEndsAt   DateTime?
+  proposedBy       String?
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
   hold           SlotHold?
@@ -580,8 +586,11 @@ model FitnessTrainerProfile {
   sessionFeeMinor  Int
   modes            String
   isDemo           Boolean  @default(false)
+  professionalData Json?
+  onlineActive     Boolean  @default(false)
   classes          FitnessClass[]
   packages         FitnessPackage[]
+  sessions         CoachingSession[]
 
   @@index([city])
 }
@@ -599,8 +608,20 @@ model FitnessClass {
   startsAt     DateTime
   endsAt       DateTime
   active       Boolean               @default(true)
+  category     String                @default("General Fitness")
+  difficulty   String                @default("ALL_LEVELS")
+  audience     String                @default("ADULTS")
+  recurring    Boolean               @default(false)
+  weekdays     String                @default("")
+  seriesEnd    DateTime?
+  location     String                @default("")
+  meetingNote  String?
+  instructions String                @default("")
+  equipment    String                @default("")
+  status       String                @default("SCHEDULED")
 
   @@index([startsAt, active])
+  @@index([trainerId, status])
 }
 
 model FitnessPackage {
@@ -612,6 +633,17 @@ model FitnessPackage {
   sessions     Int
   priceMinor   Int
   active       Boolean               @default(true)
+  category     String                @default("General Fitness")
+  deliveryMode String                @default("IN_STUDIO")
+  validityDays Int                   @default(30)
+  reference    String?               @unique
+  benefits     String                @default("")
+  qrEnabled    Boolean               @default(false)
+  cancellationPolicy String          @default("")
+  refundPolicy String                @default("")
+  imageFileId  String?
+  maxEnrolment Int?
+  archivedAt   DateTime?
   purchases    PackagePurchase[]
 }
 
@@ -625,7 +657,112 @@ model PackagePurchase {
   sessionsUsed  Int            @default(0)
   status        String
   createdAt     DateTime       @default(now())
+  startsAt      DateTime?
+  expiresAt     DateTime?
+  trainerUserId String?
+  trainerUser   User?          @relation("TrainerMemberships", fields: [trainerUserId], references: [id])
+  snapshot      Json?
   paymentOrder  PaymentOrder?
+
+  @@index([memberId, status])
+  @@index([trainerUserId, status])
+}
+
+model CoachingSession {
+  id           String                @id @default(cuid())
+  trainerId    String
+  trainer      FitnessTrainerProfile @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  title        String
+  category     String
+  description  String
+  sessionType  String
+  deliveryMode String
+  startsAt     DateTime
+  endsAt       DateTime
+  capacity     Int
+  bookedCount  Int                   @default(0)
+  priceMinor   Int                   @default(0)
+  location     String                @default("")
+  meetingNote  String?
+  instructions String                @default("")
+  bookable     Boolean               @default(true)
+  status       String                @default("SCHEDULED")
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
+
+  @@index([trainerId, startsAt])
+  @@index([status, startsAt])
+}
+
+model FitnessAttendanceMark {
+  id                String   @id @default(cuid())
+  trainerUserId     String
+  memberId          String
+  member            User     @relation(fields: [memberId], references: [id])
+  occurrenceKey     String
+  resourceType      String
+  resourceId        String
+  packagePurchaseId String?
+  bookingId         String?
+  status            String
+  method            String
+  checkInAt         DateTime?
+  remarks           String?
+  creditApplied     Boolean  @default(false)
+  recordedBy        String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  audits            FitnessAttendanceAudit[]
+
+  @@unique([memberId, occurrenceKey])
+  @@index([trainerUserId, occurrenceKey])
+  @@index([memberId, createdAt])
+}
+
+model FitnessAttendanceAudit {
+  id          String               @id @default(cuid())
+  markId      String
+  mark        FitnessAttendanceMark @relation(fields: [markId], references: [id], onDelete: Cascade)
+  actorId     String
+  fromStatus  String
+  toStatus    String
+  creditDelta Int
+  reason      String?
+  createdAt   DateTime             @default(now())
+}
+
+model FitnessQrWindow {
+  id            String    @id @default(cuid())
+  trainerUserId String
+  resourceType  String
+  resourceId    String
+  occurrenceKey String
+  tokenHash     String    @unique
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([trainerUserId, occurrenceKey])
+}
+
+model FitnessMetric {
+  id              String   @id @default(cuid())
+  trainerUserId   String
+  memberId        String
+  member          User     @relation(fields: [memberId], references: [id])
+  assessedAt      DateTime
+  weightGrams     Int?
+  bodyFatBps      Int?
+  chestMm         Int?
+  waistMm         Int?
+  hipMm           Int?
+  muscleMassGrams Int?
+  notes           String   @default("")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([memberId, trainerUserId, assessedAt])
+  @@index([trainerUserId, assessedAt])
 }
 
 model FitnessProgress {

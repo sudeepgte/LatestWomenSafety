@@ -5,9 +5,9 @@ import { sandboxProof } from "@/server/services/payment-service";
 import { requireAdmin, requireUser, toPublicUser } from "@/server/auth/session";
 import { clearSession } from "@/server/auth/session";
 import { readJson } from "@/server/validate";
-import { doctorOtpRequestSchema, doctorOtpVerifySchema, forgotSchema, lawyerOtpRequestSchema, lawyerOtpVerifySchema, lawyerRegisterSchema, loginSchema, otpRequestSchema, otpVerifySchema, profileSettingsSchema, registerSchema, resetSchema, userOtpRequestSchema, userOtpVerifySchema, userRegisterSchema } from "@/validations/auth";
+import { doctorOtpRequestSchema, doctorOtpVerifySchema, forgotSchema, lawyerOtpRequestSchema, lawyerOtpVerifySchema, lawyerRegisterSchema, loginSchema, otpRequestSchema, otpVerifySchema, profileSettingsSchema, registerSchema, resetSchema, trainerOtpRequestSchema, trainerOtpVerifySchema, trainerRegisterSchema, userOtpRequestSchema, userOtpVerifySchema, userRegisterSchema } from "@/validations/auth";
 import { availabilitySchema, centreProfileSchema, doctorAvailabilitySchema, doctorDraftProfileSchema, doctorProfileSchema, entrepreneurProfileSchema, hostProfileSchema, investorProfileSchema, lawyerDraftProfileSchema, lawyerProfileSchema, salonProfileSchema, trainerProfileSchema } from "@/validations/profiles";
-import { forgotPassword, loginAccount, registerAccount, registerEventHostAccount, registerLawyerAccount, registerUserAccount, requestDoctorRegistrationOtp, requestEventHostRegistrationOtp, requestLawyerRegistrationOtp, requestOtp, requestUserRegistrationOtp, resetPassword, verifyDoctorRegistrationOtp, verifyEventHostRegistrationOtp, verifyLawyerRegistrationOtp, verifyOtp, verifyUserRegistrationOtp } from "@/server/services/auth-service";
+import { forgotPassword, loginAccount, registerAccount, registerEventHostAccount, registerLawyerAccount, registerTrainerAccount, registerUserAccount, requestDoctorRegistrationOtp, requestEventHostRegistrationOtp, requestLawyerRegistrationOtp, requestOtp, requestTrainerRegistrationOtp, requestUserRegistrationOtp, resetPassword, verifyDoctorRegistrationOtp, verifyEventHostRegistrationOtp, verifyLawyerRegistrationOtp, verifyOtp, verifyTrainerRegistrationOtp, verifyUserRegistrationOtp } from "@/server/services/auth-service";
 import { computeEventHostCompletion, eventHostOtpRequestSchema, eventHostOtpVerifySchema, eventHostRegisterSchema, type EventHostProfessionalData } from "@/lib/event-host-profile";
 import { listDoctors, getPublicDoctor, doctorSlots, bookDoctor, saveDoctorProfile, getDoctorOnboardingDraft, saveDoctorAvailability, memberAppointments, providerAppointments, addPrescription, updatePrescription, readPrescription, doctorPracticeSummary, assertDoctorApproved, assertDoctorProfileComplete, acknowledgeDoctorApprovalPopup } from "@/server/services/doctor-service";
 import { acknowledgeLawyerPopup, assertLawyerProfileComplete, getLawyerOnboardingDraft, lawyerAppointmentAction, listLawyers, getPublicLawyer, lawyerSlots, bookLawyer, saveLawyerProfile, saveLawyerAvailability, myConsultations } from "@/server/services/lawyer-service";
@@ -33,6 +33,7 @@ import {
 } from "@/server/services/event-service";
 import { eventHostProfileSaveSchema, eventWizardPayloadSchema } from "@/validations/event-host";
 import * as venture from "@/server/services/venture-service";
+import { handleFitnessApi } from "@/server/api/fitness-routes";
 import { issueCheckInCode, redeemCheckIn } from "@/server/services/checkin-service";
 import { getConversation, listConversations, sendMessage, setBlocked } from "@/server/services/chat-service";
 import { createReview, doctorReviewsQuery, lawyerReviewsQuery, myReviews, replyToReview } from "@/server/services/review-service";
@@ -73,9 +74,22 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   const method = request.method;
   const [a, b, c, d] = path;
   const key = `${method} ${path.join("/")}`;
+  const fitnessResult = await handleFitnessApi(request, path, method);
+  if (fitnessResult !== undefined) return fitnessResult;
 
   if (key === "GET health") {
     return { status: "ok", service: "fight-d-fear" };
+  }
+  if (a === "media" && b && method === "GET") {
+    const file = await prisma.uploadedFile.findFirst({ where: { id: b, visibility: "PUBLIC" } });
+    if (!file || !file.mimeType.startsWith("image/")) throw new AppError("Image not found.", 404, "NOT_FOUND");
+    const bytes = await readStoredFile(file.storageKey);
+    return new NextResponse(new Uint8Array(bytes), {
+      headers: {
+        "Content-Type": file.mimeType,
+        "Cache-Control": "public, max-age=3600",
+      },
+    });
   }
   if (key === "GET ready") {
     await prisma.$queryRaw`SELECT 1`;
@@ -241,6 +255,18 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (key === "POST auth/lawyer/register") {
     const body = await readJson(request, lawyerRegisterSchema);
     return registerLawyerAccount({ ...body, clientIp: clientIp(request) });
+  }
+  if (key === "POST auth/trainer-otp/request") {
+    const body = await readJson(request, trainerOtpRequestSchema);
+    return requestTrainerRegistrationOtp(body.email, clientIp(request));
+  }
+  if (key === "POST auth/trainer-otp/verify") {
+    const body = await readJson(request, trainerOtpVerifySchema);
+    return verifyTrainerRegistrationOtp(body.email, body.code);
+  }
+  if (key === "POST auth/trainer/register") {
+    const body = await readJson(request, trainerRegisterSchema);
+    return registerTrainerAccount({ ...body, clientIp: clientIp(request) });
   }
   if (key === "POST auth/doctor-otp/request") {
     const body = await readJson(request, doctorOtpRequestSchema);
@@ -655,6 +681,16 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       ...resolvedOrder,
       sandboxProof: resolvedOrder.provider === "SANDBOX" ? sandboxProof(resolvedOrder.id) : null,
       razorpayKeyId: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || process.env.RAZORPAY_KEY_ID || null,
+      fitnessSummary: order.module === "FITNESS"
+        ? {
+            referenceType: order.referenceType,
+            acceptanceRequired: order.booking?.resourceType === "TRAINER_SESSION" || order.booking?.resourceType === "COACHING_SESSION",
+            providerName: order.booking?.provider.name || null,
+            service: order.booking?.resourceType || order.referenceType,
+            startsAt: order.booking?.startsAt || null,
+            mode: order.booking?.mode || null,
+          }
+        : null,
     };
   }
   if (key === "POST payments/sandbox/confirm") {

@@ -1,6 +1,7 @@
 import type { NotificationType, Prisma } from "@prisma/client";
 import { prisma } from "@/server/database/prisma";
 import { enqueue } from "@/server/services/job-service";
+import { publishUserEvent } from "@/server/redis/pubsub";
 
 const ALWAYS_IN_APP = new Set<NotificationType>([
   "REGISTRATION",
@@ -34,6 +35,12 @@ export async function notify(input: {
         body: input.body.slice(0, 240),
         href: input.href,
       },
+    });
+    await publishUserEvent(input.userId, {
+      kind: "notification",
+      notificationType: input.type,
+      title: input.title,
+      href: input.href,
     });
   }
   const emailEnabled = input.email !== false && (preference?.emailEnabled ?? true);

@@ -1,4 +1,5 @@
 import { prisma } from "@/server/database/prisma";
+import { CACHE_PREFIX, cacheTtl, withCache } from "@/server/redis/cache";
 
 export async function memberSummary(userId: string) {
   const now = new Date();
@@ -20,6 +21,10 @@ export async function memberSummary(userId: string) {
 }
 
 export async function platformCounts() {
+  return withCache(`${CACHE_PREFIX}:dash:platform`, cacheTtl.dashboard, () => loadPlatformCounts());
+}
+
+async function loadPlatformCounts() {
   const [doctors, lawyers, trainers, salons, centres, events, proposals, investors] = await Promise.all([
     prisma.verificationRequest.count({ where: { module: "DOCTORS", status: "APPROVED" } }),
     prisma.verificationRequest.count({ where: { module: "LAWYERS", status: "APPROVED" } }),

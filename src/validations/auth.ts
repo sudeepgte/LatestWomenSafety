@@ -1,6 +1,15 @@
 import { z } from "zod";
 import { SELF_SERVE_ROLES } from "@/lib/rbac";
 
+// Name regex supporting legitimate Unicode letters, accented characters, spaces, hyphens, periods, and apostrophes
+export const NAME_REGEX = /^[\p{L}\p{M}]+(?:\.|\. )?(?:['\.\-\s][\p{L}\p{M}]+)*\.?$/u;
+
+// Indian mobile regex: starts with +91 (optional) followed by 6, 7, 8, or 9 and 9 digits (total 10 digits)
+export const INDIAN_PHONE_REGEX = /^(?:\+91|91)?[6789]\d{9}$/;
+
+// International mobile regex: +country_code followed by 6 to 14 digits
+export const INTERNATIONAL_PHONE_REGEX = /^\+[1-9]\d{6,14}$/;
+
 const DOCTOR_PASSWORD_SPECIAL_REGEX = /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>/?`~]/;
 
 export const registerSchema = z
@@ -33,7 +42,7 @@ export const registerSchema = z
   })
   .superRefine((data, ctx) => {
     if (data.role === "DOCTOR") {
-      if (!/^[\p{L}\s.'-]+$/u.test(data.name)) {
+      if (!/^[\p{L}\s.'-]+$/u.test(data.name) && !NAME_REGEX.test(data.name)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["name"],
@@ -81,12 +90,22 @@ export const registerSchema = z
         });
       }
     } else {
-      if (data.phone && data.phone.length > 0 && !/^\+?[0-9]{10,15}$/.test(data.phone)) {
+      if (!NAME_REGEX.test(data.name)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          path: ["phone"],
-          message: "Enter a valid phone number.",
+          path: ["name"],
+          message: "Please enter a valid name. Numbers and special characters are not allowed.",
         });
+      }
+      if (data.phone && data.phone.length > 0) {
+        const clean = data.phone.replace(/\s+/g, "");
+        if (!INDIAN_PHONE_REGEX.test(clean) && !INTERNATIONAL_PHONE_REGEX.test(clean) && !/^\+?[0-9]{10,15}$/.test(clean)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["phone"],
+            message: "Enter a valid mobile number (e.g. 10 digits starting with 6-9 for India).",
+          });
+        }
       }
       if (data.password.length < 10) {
         ctx.addIssue({
@@ -99,8 +118,8 @@ export const registerSchema = z
   });
 
 export const loginSchema = z.object({
-  email: z.string().trim().email(),
-  password: z.string().min(1),
+  email: z.string().trim().min(1, "Enter your email or registered phone number."),
+  password: z.string().min(1, "Enter your password."),
 });
 
 export const otpRequestSchema = z.object({
@@ -127,8 +146,52 @@ export const userOtpRequestSchema = doctorOtpRequestSchema;
 export const userOtpVerifySchema = doctorOtpVerifySchema;
 export const lawyerOtpRequestSchema = doctorOtpRequestSchema;
 export const lawyerOtpVerifySchema = doctorOtpVerifySchema;
+export const trainerOtpRequestSchema = doctorOtpRequestSchema;
+export const trainerOtpVerifySchema = doctorOtpVerifySchema;
 
 export const BAR_COUNCIL_ID_REGEX = /^[A-Z]{1,6}\/\d{1,6}\/\d{4}$/i;
+
+export const trainerRegisterSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Trainer Name is required.")
+      .min(2, "Trainer Name must be at least 2 characters.")
+      .max(80, "Trainer Name must be 80 characters or fewer.")
+      .regex(/^[\p{L}\s.'-]+$/u, "Please enter a valid name."),
+    email: z
+      .string()
+      .trim()
+      .min(1, "Email Address is required.")
+      .email("Enter a valid email address.")
+      .max(160),
+    phone: z
+      .string()
+      .trim()
+      .transform((val) => val.replace(/[\s()-]/g, ""))
+      .refine((val) => /^\d{10}$/.test(val), "Enter a valid 10-digit mobile number."),
+    password: z
+      .string()
+      .min(6, "At least 6 characters, including a number and a special character (!@#$%^&*)")
+      .max(72, "Password must be 72 characters or fewer.")
+      .refine(
+        (val) => /\d/.test(val) && /[!@#$%^&*]/.test(val),
+        "At least 6 characters, including a number and a special character (!@#$%^&*)",
+      ),
+    confirmPassword: z.string().min(1, "Confirm Password is required."),
+    emailVerificationToken: z.string().min(1, "Please verify your email address with OTP before creating your account."),
+    acceptTerms: z.literal(true, { errorMap: () => ({ message: "You must agree to the Terms & Conditions and Privacy Policy." }) }),
+  })
+  .superRefine((data, ctx) => {
+    if (data.confirmPassword !== data.password) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["confirmPassword"],
+        message: "Password and Confirm Password do not match.",
+      });
+    }
+  });
 
 export const lawyerRegisterSchema = z
   .object({

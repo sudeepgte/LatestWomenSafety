@@ -3,10 +3,11 @@ import { UserLoginForm } from "@/components/forms/user-login-form";
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ email?: string; next?: string }>;
+  searchParams: Promise<{ email?: string; next?: string; returnTo?: string }>;
 }) {
   const params = await searchParams;
   const prefilledEmail = typeof params.email === "string" ? params.email.trim() : "";
+  const destination = params.returnTo || params.next;
 
   return (
     <div className="space-y-5">
@@ -20,7 +21,7 @@ export default async function LoginPage({
       </div>
 
       <div className="rounded-2xl border border-slate-200/85 bg-white p-6 shadow-[var(--shadow-card)] sm:p-8">
-        <UserLoginForm defaultEmail={prefilledEmail} next={params.next} />
+        <UserLoginForm defaultEmail={prefilledEmail} next={destination} />
       </div>
     </div>
   );

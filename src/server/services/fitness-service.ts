@@ -1,6 +1,9 @@
+import { mergeTrainerProfile, publicTrainerView } from "@/lib/fitness-profile";
 import { AppError } from "@/lib/errors";
 import { pageMeta, pageParams } from "@/lib/pagination";
 import { prisma } from "@/server/database/prisma";
+import { CACHE_PREFIX, cacheTtl, stableQuery, withCache } from "@/server/redis/cache";
+import { invalidateMarketplace } from "@/server/redis/invalidate";
 import { requireMember } from "@/server/services/booking-service";
 import { attachProviderOrder, createPaymentOrder } from "@/server/services/payment-service";
 import { bookFixedSlot, openSlots, parseFee, replaceAvailability } from "@/server/services/schedule-service";
@@ -13,14 +16,20 @@ const approved = {
 };
 
 export async function listTrainers(search: URLSearchParams) {
+  return withCache(`${CACHE_PREFIX}:fitness:list:${stableQuery(search)}`, cacheTtl.list, () => loadTrainers(search));
+}
+
+async function loadTrainers(search: URLSearchParams) {
   const paging = pageParams(search.get("page"));
   const q = search.get("q")?.trim();
+  const experienceMin = Number(search.get("experienceMin") || "");
   const where = {
     ...approved,
     ...(search.get("city") ? { city: { contains: search.get("city")!, mode: "insensitive" as const } } : {}),
     ...(search.get("specialization") ? { specializations: { contains: search.get("specialization")!, mode: "insensitive" as const } } : {}),
     ...(search.get("mode") ? { modes: { in: [search.get("mode")!, "BOTH"] } } : {}),
     ...(search.get("feeMax") ? { sessionFeeMinor: { lte: Number(search.get("feeMax")) } } : {}),
+    ...(Number.isInteger(experienceMin) && experienceMin > 0 ? { experienceYears: { gte: experienceMin } } : {}),
     ...(q
       ? {
           OR: [
@@ -31,29 +40,52 @@ export async function listTrainers(search: URLSearchParams) {
         }
       : {}),
   };
-  const [total, items] = await prisma.$transaction([
+  const sort = search.get("sort");
+  const orderBy = sort === "price" ? { sessionFeeMinor: "asc" as const } : sort === "experience" ? { experienceYears: "desc" as const } : { user: { name: "asc" as const } };
+  const [total, rows] = await prisma.$transaction([
     prisma.fitnessTrainerProfile.count({ where }),
     prisma.fitnessTrainerProfile.findMany({
       where,
-      include: { user: { select: { id: true, name: true, isDemo: true } } },
+      include: { user: { select: { id: true, name: true, isDemo: true } }, packages: { where: { active: true, archivedAt: null }, orderBy: { priceMinor: "asc" }, take: 1 } },
+      orderBy,
       skip: paging.skip,
       take: paging.take,
     }),
   ]);
+  const items = rows.map((trainer) => {
+    const view = publicTrainerView(mergeTrainerProfile(trainer.professionalData, { name: trainer.user.name }));
+    return {
+      ...trainer,
+      publicProfile: view,
+      startingPriceMinor: trainer.packages[0]?.priceMinor ?? trainer.sessionFeeMinor,
+    };
+  });
   return { items, ...pageMeta(total, paging.page, paging.pageSize) };
 }
 
 export async function getTrainer(userId: string) {
+  return withCache(`${CACHE_PREFIX}:fitness:profile:${userId}`, cacheTtl.profile, () => loadTrainer(userId));
+}
+
+async function loadTrainer(userId: string) {
   const trainer = await prisma.fitnessTrainerProfile.findFirst({
     where: { userId, ...approved },
     include: {
       user: { select: { id: true, name: true, isDemo: true } },
-      classes: { where: { active: true, startsAt: { gt: new Date() } }, orderBy: { startsAt: "asc" } },
-      packages: { where: { active: true } },
+      classes: { where: { active: true, startsAt: { gt: new Date() }, status: "SCHEDULED" }, orderBy: { startsAt: "asc" } },
+      packages: { where: { active: true, archivedAt: null } },
+      sessions: { where: { bookable: true, status: "SCHEDULED", startsAt: { gt: new Date() } }, orderBy: { startsAt: "asc" } },
     },
   });
   if (!trainer) throw new AppError("Trainer not found.", 404, "NOT_FOUND");
-  return trainer;
+  const data = mergeTrainerProfile(trainer.professionalData, { name: trainer.user.name });
+  return {
+    ...trainer,
+    professionalData: undefined,
+    publicProfile: publicTrainerView(data),
+    classes: trainer.classes.map((item) => ({ ...item, meetingNote: null })),
+    sessions: trainer.sessions.map((item) => ({ ...item, meetingNote: null })),
+  };
 }
 
 export async function trainerSlots(userId: string) {
@@ -69,6 +101,9 @@ export async function bookTrainerSession(input: {
   idempotencyKey?: string;
 }) {
   const trainer = await getTrainer(input.trainerUserId);
+  if (!trainer.onlineActive) {
+    throw new AppError("This coach is offline and is not accepting new personal-session requests. Existing bookings stay in place.", 409, "COACH_OFFLINE");
+  }
   return bookFixedSlot({
     module: "FITNESS",
     member: input.member,
@@ -84,11 +119,13 @@ export async function bookTrainerSession(input: {
 }
 
 export async function listClasses() {
-  return prisma.fitnessClass.findMany({
-    where: { active: true, startsAt: { gt: new Date() }, trainer: approved },
-    include: { trainer: { include: { user: { select: { name: true, id: true, isDemo: true } } } } },
-    orderBy: { startsAt: "asc" },
-  });
+  return withCache(`${CACHE_PREFIX}:fitness:list:classes`, cacheTtl.list, () =>
+    prisma.fitnessClass.findMany({
+      where: { active: true, startsAt: { gt: new Date() }, trainer: approved },
+      include: { trainer: { include: { user: { select: { name: true, id: true, isDemo: true } } } } },
+      orderBy: { startsAt: "asc" },
+    }),
+  );
 }
 
 export async function bookClass(member: { id: string; role: string; status: string }, classId: string, idempotencyKey?: string) {
@@ -129,6 +166,7 @@ export async function bookClass(member: { id: string; role: string; status: stri
     return { booking, payment };
   });
   if (created.payment) created.payment = await attachProviderOrder(created.payment);
+  await invalidateMarketplace("fitness", created.booking.providerId);
   return created;
 }
 
@@ -143,6 +181,14 @@ export async function purchasePackage(member: { id: string; role: string; status
         memberId: member.id,
         sessionsTotal: pack.sessions,
         status: "PENDING_PAYMENT",
+        snapshot: {
+          name: pack.name,
+          category: pack.category,
+          sessions: pack.sessions,
+          priceMinor: pack.priceMinor,
+          validityDays: pack.validityDays,
+          deliveryMode: pack.deliveryMode,
+        },
       },
     });
     const payment = await createPaymentOrder(tx, {
@@ -174,6 +220,7 @@ export async function saveTrainerProfile(userId: string, input: z.infer<typeof t
     update: data,
   });
   await ensureDraft(userId, "FITNESS");
+  await invalidateMarketplace("fitness", userId);
   return profile;
 }
 
@@ -181,6 +228,7 @@ export async function saveTrainerAvailability(userId: string, rules: Parameters<
   const profile = await prisma.fitnessTrainerProfile.findUnique({ where: { userId } });
   if (!profile) throw new AppError("Complete your profile first.", 400, "INCOMPLETE");
   await replaceAvailability(userId, profile.id, rules);
+  await invalidateMarketplace("fitness", userId);
 }
 
 export async function myFitness(memberId: string) {
@@ -228,9 +276,13 @@ export async function upsertClass(trainerUserId: string, input: {
   if (input.id) {
     const existing = await prisma.fitnessClass.findFirst({ where: { id: input.id, trainerId: trainer.id } });
     if (!existing) throw new AppError("Class not found.", 404, "NOT_FOUND");
-    return prisma.fitnessClass.update({ where: { id: existing.id }, data });
+    const saved = await prisma.fitnessClass.update({ where: { id: existing.id }, data });
+    await invalidateMarketplace("fitness", trainerUserId);
+    return saved;
   }
-  return prisma.fitnessClass.create({ data: { ...data, trainerId: trainer.id } });
+  const created = await prisma.fitnessClass.create({ data: { ...data, trainerId: trainer.id } });
+  await invalidateMarketplace("fitness", trainerUserId);
+  return created;
 }
 
 export async function upsertPackage(trainerUserId: string, input: { id?: string; name: string; description: string; sessions: number; price: string }) {
@@ -240,14 +292,20 @@ export async function upsertPackage(trainerUserId: string, input: { id?: string;
   if (input.id) {
     const existing = await prisma.fitnessPackage.findFirst({ where: { id: input.id, trainerId: trainer.id } });
     if (!existing) throw new AppError("Package not found.", 404, "NOT_FOUND");
-    return prisma.fitnessPackage.update({ where: { id: existing.id }, data });
+    const saved = await prisma.fitnessPackage.update({ where: { id: existing.id }, data });
+    await invalidateMarketplace("fitness", trainerUserId);
+    return saved;
   }
-  return prisma.fitnessPackage.create({ data: { ...data, trainerId: trainer.id } });
+  const created = await prisma.fitnessPackage.create({ data: { ...data, trainerId: trainer.id } });
+  await invalidateMarketplace("fitness", trainerUserId);
+  return created;
 }
 
 export async function deactivatePackage(trainerUserId: string, packageId: string) {
   const trainer = await prisma.fitnessTrainerProfile.findUnique({ where: { userId: trainerUserId } });
   const pack = await prisma.fitnessPackage.findFirst({ where: { id: packageId, trainerId: trainer?.id || "" } });
   if (!pack) throw new AppError("Package not found.", 404, "NOT_FOUND");
-  return prisma.fitnessPackage.update({ where: { id: pack.id }, data: { active: false } });
+  const saved = await prisma.fitnessPackage.update({ where: { id: pack.id }, data: { active: false } });
+  await invalidateMarketplace("fitness", trainerUserId);
+  return saved;
 }

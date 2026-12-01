@@ -1,0 +1,445 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useState, useEffect } from "react";
+import {
+  LayoutDashboard,
+  CircleUser,
+  Compass,
+  CalendarDays,
+  Scale,
+  Dumbbell,
+  Sparkles,
+  Shield,
+  Ticket,
+  MessageSquare,
+  Bell,
+  CreditCard,
+  Star,
+  Settings,
+  HelpCircle,
+  PanelLeft,
+  Menu,
+  X,
+  ChevronDown,
+  ShieldAlert,
+  ArrowRight,
+  LogOut,
+  ChevronRight,
+  CheckCircle2,
+  Lock,
+} from "lucide-react";
+import { BrandLogo } from "@/components/common/brand-logo";
+import { NotificationBell } from "@/components/navigation/notification-bell";
+import { LogoutButton } from "@/components/forms/logout-button";
+
+export type NavItem = {
+  href: string;
+  label: string;
+  icon: any;
+  badge?: number;
+  exact?: boolean;
+};
+
+export type NavGroup = {
+  label: string;
+  items: NavItem[];
+};
+
+export const MEMBER_NAV_GROUPS: NavGroup[] = [
+  {
+    label: "MY WORKSPACE",
+    items: [
+      { href: "/dashboard", label: "Overview", icon: LayoutDashboard, exact: true },
+      { href: "/profile", label: "My Profile", icon: CircleUser, exact: true },
+      { href: "/doctors", label: "Explore Services", icon: Compass, exact: true },
+    ],
+  },
+  {
+    label: "MY BOOKINGS & SERVICES",
+    items: [
+      { href: "/doctors/myAppointments", label: "Doctor Appointments", icon: CalendarDays },
+      { href: "/lawyers/consultations", label: "Legal Consultations", icon: Scale },
+      { href: "/fitness/my-bookings", label: "Fitness & Memberships", icon: Dumbbell },
+      { href: "/user/bookings", label: "Glow Space Bookings", icon: Sparkles },
+      { href: "/centres/my-enrollments", label: "Martial Arts Enrollments", icon: Shield },
+      { href: "/women-events/my-registrations", label: "Event Registrations", icon: Ticket },
+    ],
+  },
+  {
+    label: "COMMUNICATION",
+    items: [
+      { href: "/messages", label: "Messages", icon: MessageSquare },
+      { href: "/notifications", label: "Notifications", icon: Bell },
+    ],
+  },
+  {
+    label: "ACCOUNT & SUPPORT",
+    items: [
+      { href: "/payments", label: "Payment History", icon: CreditCard },
+      { href: "/reviews", label: "My Reviews", icon: Star },
+      { href: "/settings", label: "Settings", icon: Settings },
+      { href: "/support", label: "Help & Support", icon: HelpCircle },
+    ],
+  },
+];
+
+function isRouteActive(pathname: string, href: string, exact?: boolean): boolean {
+  if (exact || href === "/dashboard" || href === "/profile" || href === "/doctors") {
+    return pathname === href;
+  }
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+export function MemberShell({
+  name,
+  email,
+  avatarUrl,
+  profileCompletion = 100,
+  unreadMessages = 0,
+  unreadNotifications = 0,
+  children,
+}: {
+  name: string;
+  email: string;
+  avatarUrl?: string | null;
+  profileCompletion?: number;
+  unreadMessages?: number;
+  unreadNotifications?: number;
+  children: React.ReactNode;
+}) {
+  const pathname = usePathname();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+
+  // Close menus on route change
+  useEffect(() => {
+    setSidebarOpen(false);
+    setAccountMenuOpen(false);
+  }, [pathname]);
+
+  // Find active item
+  const allItems = MEMBER_NAV_GROUPS.flatMap((g) => g.items);
+  const activeItem = allItems.find((item) => isRouteActive(pathname, item.href, item.exact));
+  const currentTitle = activeItem ? activeItem.label : "Member Workspace";
+
+  const initials = name
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join("") || "M";
+
+  return (
+    <div className="min-h-screen bg-[#f8fafc] text-[#0f172a] lg:flex">
+      {/* Mobile Backdrop */}
+      {sidebarOpen ? (
+        <button
+          className="fixed inset-0 z-40 bg-[#0f172a]/50 backdrop-blur-xs lg:hidden"
+          type="button"
+          aria-label="Close menu"
+          onClick={() => setSidebarOpen(false)}
+        />
+      ) : null}
+
+      {/* Grouped Sidebar */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r border-[#e2e8f0] bg-white transition-all duration-200 lg:sticky lg:top-0 lg:h-screen lg:shrink-0 ${
+          sidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
+        } ${collapsed ? "w-72 lg:w-[74px]" : "w-72 lg:w-[264px]"}`}
+      >
+        {/* Sidebar Header */}
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-[#e2e8f0] px-4">
+          <BrandLogo
+            variant={collapsed ? "icon" : "sidebar"}
+            iconSize={26}
+            href="/dashboard"
+            subtitle="Member Portal"
+          />
+          <button
+            className="hidden h-8 w-8 place-items-center rounded-lg text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#0f172a] transition lg:grid"
+            type="button"
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            onClick={() => setCollapsed((v) => !v)}
+          >
+            <PanelLeft className="h-4 w-4" />
+          </button>
+          <button
+            className="grid h-8 w-8 place-items-center rounded-lg text-[#64748b] hover:bg-[#f1f5f9] lg:hidden"
+            type="button"
+            aria-label="Close sidebar"
+            onClick={() => setSidebarOpen(false)}
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Navigation Area */}
+        <nav
+          className="flex-1 overflow-y-auto px-3 py-4 space-y-6 scrollbar-thin scrollbar-thumb-slate-200"
+          aria-label="Member Workspace Navigation"
+        >
+          {MEMBER_NAV_GROUPS.map((group) => (
+            <div key={group.label}>
+              {!collapsed && (
+                <p className="px-3 pb-1.5 text-[10px] font-bold tracking-[0.14em] text-[#94a3b8] uppercase">
+                  {group.label}
+                </p>
+              )}
+              <div className="space-y-1">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = isRouteActive(pathname, item.href, item.exact);
+                  const badgeCount =
+                    item.href === "/messages"
+                      ? unreadMessages
+                      : item.href === "/notifications"
+                      ? unreadNotifications
+                      : item.badge;
+
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      title={collapsed ? item.label : undefined}
+                      aria-current={active ? "page" : undefined}
+                      className={`group relative flex min-h-[42px] items-center gap-3 rounded-xl px-3 py-2 text-xs font-semibold transition-all ${
+                        active
+                          ? "bg-[#fff1f2] text-[#f43f5e] shadow-xs font-bold"
+                          : "text-[#334155] hover:bg-[#f8fafc] hover:text-[#0f172a]"
+                      } ${collapsed ? "justify-center px-0" : ""}`}
+                    >
+                      {/* Active indicator bar */}
+                      {active && (
+                        <span className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-md bg-[#f43f5e]" />
+                      )}
+
+                      <Icon
+                        className={`h-4 w-4 shrink-0 transition-transform group-hover:scale-105 ${
+                          active ? "text-[#f43f5e]" : "text-[#64748b] group-hover:text-[#0f172a]"
+                        }`}
+                      />
+
+                      {!collapsed && <span className="truncate">{item.label}</span>}
+
+                      {!collapsed && badgeCount && badgeCount > 0 ? (
+                        <span className="ml-auto rounded-full bg-[#f43f5e] px-2 py-0.5 text-[10px] font-bold text-white shadow-2xs">
+                          {badgeCount}
+                        </span>
+                      ) : null}
+
+                      {/* Tooltip on collapsed desktop view */}
+                      {collapsed && (
+                        <div className="pointer-events-none absolute left-full ml-2 hidden whitespace-nowrap rounded-lg bg-[#0f172a] px-2.5 py-1 text-[11px] font-medium text-white shadow-md group-hover:block z-50">
+                          {item.label}
+                          {badgeCount && badgeCount > 0 ? ` (${badgeCount})` : ""}
+                        </div>
+                      )}
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+
+          {/* Compact Safety Shortcut Card (shown when expanded) */}
+          {!collapsed && (
+            <div className="rounded-2xl border border-[#fecdd3] bg-gradient-to-br from-[#fff1f2] to-white p-3.5 shadow-2xs mt-4">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#f43f5e]">
+                <ShieldAlert className="h-4 w-4" />
+                <span>Emergency Ready</span>
+              </div>
+              <p className="mt-1 text-[11px] text-[#64748b] leading-tight">
+                Quick dial 112 (Police) or 1091 (Women Helpline) anytime.
+              </p>
+              <div className="mt-2.5 flex items-center justify-between border-t border-[#fecdd3]/60 pt-2">
+                <a
+                  href="tel:112"
+                  className="rounded-lg bg-[#f43f5e] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#e11d48] transition"
+                >
+                  Call 112
+                </a>
+                <Link
+                  href="/profile#emergency-contact"
+                  className="text-[10px] font-semibold text-[#f43f5e] hover:underline"
+                >
+                  Manage SOS Contacts →
+                </Link>
+              </div>
+            </div>
+          )}
+        </nav>
+
+        {/* Sticky Account Footer */}
+        <div className="shrink-0 border-t border-[#e2e8f0] p-3 bg-white">
+          <div
+            className={`flex items-center gap-3 rounded-xl p-2 transition ${
+              collapsed ? "justify-center" : "bg-[#f8fafc] border border-[#e2e8f0]/80"
+            }`}
+          >
+            {avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt={name}
+                className="h-9 w-9 shrink-0 rounded-full border border-[#cbd5e1] object-cover"
+              />
+            ) : (
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#0f172a] text-xs font-bold text-white shadow-2xs">
+                {initials}
+              </span>
+            )}
+
+            {!collapsed && (
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-bold text-[#0f172a]">{name}</p>
+                <p className="truncate text-[11px] text-[#64748b]">{email}</p>
+              </div>
+            )}
+          </div>
+
+          {!collapsed && (
+            <div className="mt-2">
+              <LogoutButton
+                className="w-full text-xs font-bold py-2 justify-center"
+                redirectTo="/"
+              />
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* Main Workspace Frame */}
+      <div className="min-w-0 flex-1 flex flex-col">
+        {/* Shared Member Navbar */}
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-[#e2e8f0] bg-white/95 px-4 backdrop-blur-md lg:px-8">
+          {/* Left: Hamburger & Page Title / Breadcrumb */}
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-[#e2e8f0] text-[#0f172a] hover:bg-[#f8fafc] lg:hidden"
+              type="button"
+              aria-expanded={sidebarOpen}
+              aria-label="Open navigation drawer"
+              onClick={() => setSidebarOpen(true)}
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#94a3b8]">
+                <Link href="/dashboard" className="hover:text-[#0f172a] transition">
+                  Member Portal
+                </Link>
+                <span>/</span>
+                <span className="text-[#64748b] truncate">{currentTitle}</span>
+              </div>
+              <h1 className="truncate text-base font-extrabold text-[#0f172a] tracking-tight">
+                {currentTitle}
+              </h1>
+            </div>
+          </div>
+
+          {/* Right: Actions, Notification Bell, Profile Dropdown */}
+          <div className="flex items-center gap-3">
+            {/* Quick Explore Services CTA */}
+            <Link
+              href="/doctors"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 text-xs font-bold text-[#0f172a] shadow-2xs hover:bg-[#f8fafc] hover:border-[#cbd5e1] transition"
+            >
+              <Compass className="h-3.5 w-3.5 text-[#f43f5e]" />
+              <span>Explore Services</span>
+            </Link>
+
+            {/* Notification Bell */}
+            <NotificationBell />
+
+            {/* User Profile Dropdown */}
+            <div className="relative">
+              <button
+                type="button"
+                className="flex items-center gap-2 rounded-xl p-1.5 hover:bg-[#f8fafc] transition border border-transparent hover:border-[#e2e8f0]"
+                aria-expanded={accountMenuOpen}
+                aria-haspopup="true"
+                onClick={() => setAccountMenuOpen((v) => !v)}
+              >
+                {avatarUrl ? (
+                  <img
+                    src={avatarUrl}
+                    alt={name}
+                    className="h-8 w-8 rounded-full border border-[#cbd5e1] object-cover"
+                  />
+                ) : (
+                  <span className="grid h-8 w-8 place-items-center rounded-full bg-[#0f172a] text-xs font-bold text-white shadow-2xs">
+                    {initials}
+                  </span>
+                )}
+                <span className="hidden md:block text-xs font-bold text-[#0f172a] max-w-[120px] truncate">
+                  {name}
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 text-[#64748b] hidden md:block" />
+              </button>
+
+              {accountMenuOpen && (
+                <div
+                  className="absolute right-0 top-full mt-2 w-56 rounded-2xl border border-[#e2e8f0] bg-white p-2 shadow-xl z-50 animate-in fade-in zoom-in-95 duration-100"
+                  role="menu"
+                >
+                  <div className="px-3 py-2 border-b border-[#f1f5f9] mb-1">
+                    <p className="text-xs font-bold text-[#0f172a] truncate">{name}</p>
+                    <p className="text-[11px] text-[#64748b] truncate">{email}</p>
+                    <span className="inline-block mt-1 rounded-full bg-[#fff1f2] px-2 py-0.5 text-[9px] font-bold text-[#f43f5e]">
+                      Verified Member
+                    </span>
+                  </div>
+
+                  <Link
+                    href="/profile"
+                    role="menuitem"
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#334155] hover:bg-[#f8fafc] hover:text-[#0f172a] transition"
+                    onClick={() => setAccountMenuOpen(false)}
+                  >
+                    <CircleUser className="h-4 w-4 text-[#64748b]" />
+                    <span>My Profile</span>
+                  </Link>
+
+                  <Link
+                    href="/settings"
+                    role="menuitem"
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#334155] hover:bg-[#f8fafc] hover:text-[#0f172a] transition"
+                    onClick={() => setAccountMenuOpen(false)}
+                  >
+                    <Settings className="h-4 w-4 text-[#64748b]" />
+                    <span>Settings</span>
+                  </Link>
+
+                  <Link
+                    href="/support"
+                    role="menuitem"
+                    className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-[#334155] hover:bg-[#f8fafc] hover:text-[#0f172a] transition"
+                    onClick={() => setAccountMenuOpen(false)}
+                  >
+                    <HelpCircle className="h-4 w-4 text-[#64748b]" />
+                    <span>Help & Support</span>
+                  </Link>
+
+                  <div className="border-t border-[#f1f5f9] my-1 pt-1">
+                    <LogoutButton
+                      className="w-full text-xs font-bold text-rose-600 hover:bg-rose-50 hover:text-rose-700 py-1.5 px-3 rounded-xl justify-start"
+                      redirectTo="/"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Content Workspace */}
+        <main className="flex-1 p-4 md:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}

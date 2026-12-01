@@ -13,6 +13,9 @@ import { pageMeta, pageParams } from "@/lib/pagination";
 import { encryptSensitive, maskAccountNumber } from "@/lib/secrets";
 import { hmacSha256, signaturesMatch } from "@/lib/signatures";
 import { prisma } from "@/server/database/prisma";
+import { CACHE_PREFIX, cacheTtl, stableQuery, withCache } from "@/server/redis/cache";
+import { invalidateMarketplace } from "@/server/redis/invalidate";
+import { enqueue } from "@/server/services/job-service";
 import { requireMember } from "@/server/services/booking-service";
 import { attachProviderOrder, createPaymentOrder } from "@/server/services/payment-service";
 import { parseFee } from "@/server/services/schedule-service";
@@ -24,6 +27,10 @@ import type { hostProfileSchema } from "@/validations/profiles";
 import type { z } from "zod";
 
 export async function listEvents(search: URLSearchParams) {
+  return withCache(`${CACHE_PREFIX}:events:list:${stableQuery(search)}`, cacheTtl.list, () => loadEvents(search));
+}
+
+async function loadEvents(search: URLSearchParams) {
   const paging = pageParams(search.get("page"));
   const q = search.get("q")?.trim();
   const sort = search.get("sort");
@@ -50,6 +57,10 @@ export async function listEvents(search: URLSearchParams) {
 }
 
 export async function getEvent(id: string) {
+  return withCache(`${CACHE_PREFIX}:events:profile:${id}`, cacheTtl.profile, () => loadEvent(id));
+}
+
+async function loadEvent(id: string) {
   const event = await prisma.event.findFirst({
     where: {
       id,
@@ -119,8 +130,20 @@ export async function registerForEvent(member: { id: string; role: string; statu
   });
   if (created.payment) {
     created.payment = await attachProviderOrder(created.payment);
+    await invalidateMarketplace("events", eventId);
     return { registration: created.registration, payment: created.payment, ticketToken: null, qrDataUrl: null };
   }
+
+  const event = await prisma.event.findUnique({ where: { id: eventId }, select: { startsAt: true } });
+  if (event) {
+    await enqueue(
+      "REMINDER",
+      { kind: "event", registrationId: created.registration.id },
+      new Date(event.startsAt.getTime() - 24 * 60 * 60 * 1000),
+      { jobId: `reminder-event-${created.registration.id}` },
+    ).catch((error) => console.error(`Event reminder was not queued: ${error instanceof Error ? error.message : "unknown error"}`));
+  }
+  await invalidateMarketplace("events", eventId);
 
   const ticketToken = buildEventTicketToken(created.registration.id, member.id);
   const qrDataUrl = await QRCode.toDataURL(ticketToken, { margin: 1, width: 240 });
@@ -308,6 +331,7 @@ export async function cancelRegistration(memberId: string, registrationId: strin
     });
   });
   await notify({ userId: memberId, type: "BOOKING_CANCELLED", title: "Registration cancelled", body: "Your event registration was cancelled.", href: "/women-events/my-registrations" });
+  await invalidateMarketplace("events", registration.eventId);
   return { cancelled: true, refundEligible: decision.refundEligible && registration.amountMinor > 0 };
 }
 
@@ -968,5 +992,6 @@ export async function reviewEvent(actorId: string, eventId: string, decision: "P
       : note?.trim() || "Your event was not approved.",
     href: "/women-events/organizer/events",
   });
+  await invalidateMarketplace("events", event.id);
   return updated;
 }

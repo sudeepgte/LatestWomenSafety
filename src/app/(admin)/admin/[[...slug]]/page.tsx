@@ -12,13 +12,15 @@ import { AdminDashboardShell } from "@/components/layout/admin-dashboard-shell";
 import { StatusBadge } from "@/components/common/status-badge";
 import type { DoctorProfessionalData } from "@/lib/doctor-profile";
 import type { EventHostProfessionalData } from "@/lib/event-host-profile";
+import { FitnessAdminOverview, FitnessAttendanceAdmin, FitnessBookingsAdmin, FitnessClassesAdmin, FitnessFeedbackAdmin, FitnessPackagesAdmin, FitnessSessionsAdmin, FitnessTrainerQueue, FitnessTransactionsAdmin, TrainerApplication } from "@/components/admin/fitness-admin-panels";
+import { EnterpriseAdminDashboardView } from "@/components/admin/enterprise-admin-dashboard-view";
+import { getPlatformEnterpriseOverview, checkInfrastructureHealth } from "@/server/services/platform-overview-service";
 
 export const dynamic = "force-dynamic";
 
 const moduleFor: Record<string, string> = {
   "lawyer-verification": "LAWYERS",
   "pending-lawyers": "LAWYERS",
-  "pending-trainers": "FITNESS",
   "pending-providers": "GLOW_SPACE",
   martialManagement: "MARTIAL_ARTS",
   "pending-event-hosts": "EVENTS",
@@ -31,27 +33,50 @@ export default async function AdminPage({
   searchParams,
 }: {
   params: Promise<{ slug?: string[] }>;
-  searchParams: Promise<{ q?: string; status?: string }>;
+  searchParams?: Promise<Record<string, string | undefined>>;
 }) {
   const user = await requirePageUser(["ADMIN", "SUPER_ADMIN"]);
   if (!isAdmin(user.role)) redirect("/");
   const slug = (await params).slug ?? ["dashboard"];
-  const sp = await searchParams;
+  const query = searchParams ? await searchParams : {};
   const key = slug[0];
 
-  // Fetch pending review counts across modules
-  const [pendingDoctors, pendingLawyers, pendingEventHosts, pendingEvents] = await Promise.all([
+  // Fetch pending review counts across all modules
+  const [
+    pendingDoctors,
+    pendingLawyers,
+    pendingTrainers,
+    pendingSalons,
+    pendingCentres,
+    pendingEventHosts,
+    pendingEvents,
+    pendingEntrepreneurs,
+    pendingProposals,
+    pendingInvestors,
+  ] = await Promise.all([
     prisma.verificationRequest.count({ where: { module: "DOCTORS", status: "PENDING_REVIEW" } }),
     prisma.verificationRequest.count({ where: { module: "LAWYERS", status: "PENDING_REVIEW" } }),
+    prisma.verificationRequest.count({ where: { module: "FITNESS", status: "PENDING_REVIEW" } }),
+    prisma.verificationRequest.count({ where: { module: "GLOW_SPACE", status: "PENDING_REVIEW" } }),
+    prisma.verificationRequest.count({ where: { module: "MARTIAL_ARTS", status: "PENDING_REVIEW" } }),
     prisma.verificationRequest.count({ where: { module: "EVENTS", status: "PENDING_REVIEW" } }),
     prisma.event.count({ where: { status: "PENDING_REVIEW" } }),
+    prisma.verificationRequest.count({ where: { module: "ENTREPRENEURS", status: "PENDING_REVIEW" } }),
+    prisma.proposal.count({ where: { status: { in: ["SUBMITTED", "UNDER_REVIEW"] } } }),
+    prisma.verificationRequest.count({ where: { module: "INVESTORS", status: "PENDING_REVIEW" } }),
   ]);
 
   const badges: Record<string, number> = {
     pendingDoctors,
     pendingLawyers,
+    pendingTrainers,
+    pendingSalons,
+    pendingCentres,
     pendingEventHosts,
     pendingEvents,
+    pendingEntrepreneurs,
+    pendingProposals,
+    pendingInvestors,
   };
 
   return (
@@ -61,15 +86,23 @@ export default async function AdminPage({
       badges={badges}
     >
       <section className="space-y-6">
-        <div>
-          <h1 className="text-3xl font-black text-[var(--navy)] capitalize tracking-tight">
-            {key.replaceAll("-", " ")}
-          </h1>
-          <p className="mt-1 text-xs text-muted">
-            Fight D Fear Enterprise Console · Multi-Module Administration
-          </p>
-        </div>
-        {key === "dashboard" ? <AdminHome /> : null}
+        {key !== "dashboard" && (
+          <div>
+            <h1 className="text-3xl font-black text-[var(--navy)] capitalize tracking-tight">
+              {key.replaceAll("-", " ")}
+            </h1>
+            <p className="mt-1 text-xs text-muted">
+              Fight D Fear Enterprise Console · Multi-Module Administration
+            </p>
+          </div>
+        )}
+        {key === "dashboard" ? (
+          <EnterpriseDashboardWrapper
+            range={query.range}
+            startDate={query.startDate}
+            endDate={query.endDate}
+          />
+        ) : null}
         {key === "doctor-overview" ? <DoctorOverview /> : null}
         {key === "pending-doctors" ? <VerificationQueue moduleName="DOCTORS" status="PENDING_REVIEW" /> : null}
         {key === "verified-doctors" ? <VerificationQueue moduleName="DOCTORS" status="APPROVED" /> : null}
@@ -89,7 +122,21 @@ export default async function AdminPage({
         {key === "lawyer-consultations" ? <LawyerConsultationsAdmin /> : null}
         {key === "lawyer-matters" ? <LawyerMattersAdmin /> : null}
         {key === "lawyer-application" && slug[1] ? <LawyerApplication userId={slug[1]} /> : null}
-        {key === "event-hosts" ? <EventHostsOverview q={sp.q} status={sp.status} /> : null}
+        {key === "event-hosts" ? <EventHostsOverview q={query.q} status={query.status} /> : null}
+        {key === "fitness-overview" ? <FitnessAdminOverview /> : null}
+        {key === "pending-trainers" ? <FitnessTrainerQueue status="PENDING_REVIEW" /> : null}
+        {key === "verified-trainers" ? <FitnessTrainerQueue status="APPROVED" /> : null}
+        {key === "changes-requested-trainers" ? <FitnessTrainerQueue status="CHANGES_REQUESTED" /> : null}
+        {key === "rejected-trainers" ? <FitnessTrainerQueue status="REJECTED" /> : null}
+        {key === "suspended-trainers" ? <FitnessTrainerQueue status="SUSPENDED" /> : null}
+        {key === "trainer-application" && slug[1] ? <TrainerApplication userId={slug[1]} /> : null}
+        {key === "fitness-bookings" ? <FitnessBookingsAdmin /> : null}
+        {key === "fitness-sessions" ? <FitnessSessionsAdmin /> : null}
+        {key === "fitness-classes" ? <FitnessClassesAdmin /> : null}
+        {key === "fitness-packages" ? <FitnessPackagesAdmin /> : null}
+        {key === "fitness-attendance" ? <FitnessAttendanceAdmin /> : null}
+        {key === "fitness-transactions" ? <FitnessTransactionsAdmin /> : null}
+        {key === "fitness-feedback" ? <FitnessFeedbackAdmin /> : null}
         {key === "event-host-application" && slug[1] ? <EventHostApplication userId={slug[1]} /> : null}
         {key === "event-detail" && slug[1] ? <EventDetailAdmin eventId={slug[1]} /> : null}
         {moduleFor[key] && !["pending-lawyers"].includes(key) ? <VerificationQueue moduleName={moduleFor[key]} /> : null}
@@ -104,15 +151,30 @@ export default async function AdminPage({
   );
 }
 
-async function AdminHome() {
-  const stats = await adminOverview();
+async function EnterpriseDashboardWrapper({
+  range,
+  startDate,
+  endDate,
+}: {
+  range?: string;
+  startDate?: string;
+  endDate?: string;
+}) {
+  const [initialData, healthData] = await Promise.all([
+    getPlatformEnterpriseOverview({
+      range: (range as any) || "all",
+      startDate,
+      endDate,
+    }),
+    checkInfrastructureHealth(),
+  ]);
+
   return (
-    <div className="mt-4 grid gap-3 md:grid-cols-2">
-      <div className="surface p-5 text-sm"><p className="text-muted">Users</p><p className="mt-2 font-semibold text-[var(--navy)]">{stats.users.map((row) => `${row.role} ${row._count}`).join(", ") || "none"}</p></div>
-      <div className="surface p-5 text-sm"><p className="text-muted">Pending reviews</p><p className="mt-2 font-semibold text-[var(--navy)]">{stats.pending.map((row) => `${row.module} ${row._count}`).join(", ") || "none"}</p></div>
-      <div className="surface p-5 text-sm"><p className="text-muted">Paid orders</p><p className="mt-2 text-2xl font-bold text-[var(--navy)]">{stats.paid._count}</p><p>{formatPaise(stats.paid._sum.amountMinor || 0)}</p></div>
-      <div className="surface p-5 text-sm"><p className="text-muted">Open support tickets</p><p className="mt-2 text-2xl font-bold text-[var(--navy)]">{stats.openTickets}</p></div>
-    </div>
+    <EnterpriseAdminDashboardView
+      initialData={initialData}
+      healthData={healthData}
+      currentRange={range || "all"}
+    />
   );
 }
 
@@ -141,6 +203,7 @@ async function VerificationQueue({ moduleName, status }: { moduleName: string; s
                 {moduleName === "DOCTORS" ? <Link className="font-semibold text-[var(--primary-button)] mr-3" href={`/admin/doctor-application/${row.userId}`}>Review application</Link> : null}
                 {moduleName === "LAWYERS" ? <Link className="font-semibold text-[var(--primary-button)] mr-3" href={`/admin/lawyer-application/${row.userId}`}>Review credentials</Link> : null}
                 {moduleName === "EVENTS" ? <Link className="font-semibold text-[var(--primary-button)] mr-3" href={`/admin/event-host-application/${row.userId}`}>Review host details</Link> : null}
+                {moduleName === "FITNESS" ? <Link className="font-semibold text-[var(--primary-button)] mr-3" href={`/admin/trainer-application/${row.userId}`}>Review profile</Link> : null}
                 <ReviewButtons requestId={row.id} />
               </td>
             </tr>

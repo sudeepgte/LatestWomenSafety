@@ -1,24 +1,16 @@
-import { JsonForm } from "@/components/forms/json-form";
-import { PartnerFrame } from "@/components/layout/partner-frame";
-import { requirePageUser } from "@/server/auth/page-guard";
+import { TrainerProfileEditor } from "@/components/fitness/trainer-profile-editor";
 
-export default async function Page() {
-  await requirePageUser(["FITNESS_TRAINER"]);
+export const metadata = { title: "Trainer Profile Completion | Coach Studio" };
+
+export default function TrainerProfileCompletionPage() {
   return (
-    <PartnerFrame title="Trainer profile">
-      <JsonForm
-        endpoint="/api/fitness/trainer/profile"
-        submitEndpoint="/api/fitness/trainer/submit"
-        fields={[
-          { name: "specializations", label: "Specializations" },
-          { name: "certifications", label: "Certifications" },
-          { name: "experienceYears", label: "Years of experience", type: "number" },
-          { name: "city", label: "City" },
-          { name: "bio", label: "Biography", type: "textarea" },
-          { name: "sessionFee", label: "Session fee (INR)" },
-          { name: "modes", label: "Training mode", options: ["ONLINE", "IN_PERSON", "BOTH"] },
-        ]}
-      />
-    </PartnerFrame>
+    <section className="space-y-4">
+      <div>
+        <p className="text-xs font-bold tracking-[0.14em] text-[var(--primary-button)]">COACH STUDIO ONBOARDING</p>
+        <h1 className="page-title mt-1">Complete Coach Profile</h1>
+        <p className="mt-1 max-w-2xl text-sm text-muted">Save a draft at any time. Final submission is checked on the server and stays pending until an administrator reviews it.</p>
+      </div>
+      <TrainerProfileEditor mode="wizard" />
+    </section>
   );
 }

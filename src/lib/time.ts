@@ -37,12 +37,15 @@ export function eachLocalDay(from: Date, days: number, offset = PLATFORM_OFFSET_
   );
 }
 
-export function formatWhen(date: Date, timeZone = "Asia/Kolkata"): string {
+export function formatWhen(date: Date | string | number | null | undefined, timeZone = "Asia/Kolkata"): string {
+  if (!date) return "—";
+  const d = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(d.getTime())) return "—";
   return new Intl.DateTimeFormat("en-IN", {
     dateStyle: "medium",
     timeStyle: "short",
     timeZone,
-  }).format(date);
+  }).format(d);
 }
 
 export function formatDay(date: Date, timeZone = "Asia/Kolkata"): string {
