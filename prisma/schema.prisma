@@ -1122,15 +1122,16 @@ model MartialCertificate {
 }
 
 model EventHostProfile {
-  id               String   @id @default(cuid())
-  userId           String   @unique
-  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  organization     String
-  city             String
-  bio              String
-  professionalData Json?
-  isDemo           Boolean  @default(false)
-  events           Event[]
+  id                     String    @id @default(cuid())
+  userId                 String    @unique
+  user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization           String
+  city                   String
+  bio                    String
+  professionalData       Json?
+  approvalAcknowledgedAt DateTime?
+  isDemo                 Boolean   @default(false)
+  events                 Event[]
 }
 
 model Event {
@@ -1152,6 +1153,7 @@ model Event {
   agendaJson           Json?
   speakersJson         Json?
   faqJson              Json?
+  detailsJson          Json?
   safetyInfo           String?
   status               EventStatus         @default(DRAFT)
   reviewNote           String?

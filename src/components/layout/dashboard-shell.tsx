@@ -12,12 +12,14 @@ import {
   CircleUser,
   ClipboardList,
   Clock3,
+  FileEdit,
   LayoutDashboard,
   LifeBuoy,
   Lock,
   Menu,
   MessageSquare,
   PanelLeft,
+  PlusSquare,
   Receipt,
   Shield,
   ShieldCheck,
@@ -51,6 +53,8 @@ const ICONS: Record<string, LucideIcon> = {
   reviews: Star,
   notifications: Bell,
   support: LifeBuoy,
+  createEvent: PlusSquare,
+  drafts: FileEdit,
   sessions: CalendarDays,
   classes: Dumbbell,
   packages: Wallet,
@@ -62,7 +66,15 @@ const ICONS: Record<string, LucideIcon> = {
 };
 
 function isActive(pathname: string, href: string) {
-  if (href === "/doctors/dashboard" || href === "/admin/dashboard" || href === "/dashboard" || href === "/partner" || href === "/fitness/trainer/dashboard" || href === "/centres/dashboard") {
+  if (
+    href === "/doctors/dashboard" ||
+    href === "/admin/dashboard" ||
+    href === "/dashboard" ||
+    href === "/partner" ||
+    href === "/women-events/organizer/dashboard" ||
+    href === "/fitness/trainer/dashboard" ||
+    href === "/centres/dashboard"
+  ) {
     return pathname === href;
   }
   return pathname === href || pathname.startsWith(`${href}/`);
@@ -113,7 +125,7 @@ export function DashboardShell({
     <div className="min-h-screen bg-[var(--bg-page)] lg:flex">
       {open ? <button className="fixed inset-0 z-30 bg-[#0f172a]/40 lg:hidden" type="button" aria-label="Close menu" onClick={() => setOpen(false)} /> : null}
       <aside
-        className={`${open ? "translate-x-0" : "-translate-x-full"} fixed inset-y-0 left-0 z-40 flex w-[232px] flex-col border-r border-line bg-white transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:shrink-0 lg:translate-x-0 ${collapsed ? "lg:w-[72px]" : "lg:w-[232px]"}`}
+        className={`${open ? "translate-x-0" : "-translate-x-full"} fixed inset-y-0 left-0 z-40 flex w-[232px] flex-col border-r border-line bg-white transition-transform duration-200 lg:sticky lg:top-0 lg:shrink-0 lg:translate-x-0 ${collapsed ? "lg:w-[72px]" : "lg:w-[232px]"}`}
       >
         <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
           <BrandLogo
@@ -126,7 +138,7 @@ export function DashboardShell({
             <PanelLeft className="h-4 w-4" />
           </button>
         </div>
-        <nav className="flex-1 overflow-y-auto px-2.5 py-2" aria-label="Workspace">
+        <nav className="overflow-y-auto px-2.5 py-2" aria-label="Workspace">
           {sections.map((section) => (
             <div key={section.label || "menu"} className="mb-2">
               {section.label && !collapsed ? <p className="px-2.5 pb-0.5 text-[10px] font-bold tracking-[0.14em] text-[var(--text-muted)] uppercase">{section.label}</p> : null}

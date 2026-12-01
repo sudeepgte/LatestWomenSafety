@@ -3,11 +3,20 @@
 import { useState } from "react";
 import { MapPin, Search, X, Crosshair, ExternalLink } from "lucide-react";
 
+type AddressComponents = {
+  country?: string;
+  state?: string;
+  city?: string;
+  pincode?: string;
+  streetAddress?: string;
+};
+
 type MapSelection = {
   latitude: number;
   longitude: number;
   mapAddress: string;
   googleMapsUrl: string;
+  components?: AddressComponents;
 };
 
 type GeoResult = {
@@ -15,6 +24,7 @@ type GeoResult = {
   display_name: string;
   lat: string;
   lon: string;
+  components?: AddressComponents;
 };
 
 const GOOGLE_MAPS_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY || "";
@@ -44,11 +54,13 @@ export function ClinicMapPicker({
   const [draftLat, setDraftLat] = useState<string>(latitude !== null ? String(latitude) : "");
   const [draftLng, setDraftLng] = useState<string>(longitude !== null ? String(longitude) : "");
   const [draftAddress, setDraftAddress] = useState<string>(mapAddress || "");
+  const [draftComponents, setDraftComponents] = useState<AddressComponents | undefined>(undefined);
 
   function openModal() {
     setDraftLat(latitude !== null ? String(latitude) : "");
     setDraftLng(longitude !== null ? String(longitude) : "");
     setDraftAddress(mapAddress || "");
+    setDraftComponents(undefined);
     setSearchError(null);
     setOpen(true);
   }
@@ -92,6 +104,7 @@ export function ClinicMapPicker({
           const first = Array.isArray(json.data) ? json.data[0] : undefined;
           if (first?.display_name) {
             setDraftAddress(first.display_name);
+            setDraftComponents(first.components);
             return;
           }
         } catch {
@@ -116,13 +129,14 @@ export function ClinicMapPicker({
       setSearchError("Please select a valid longitude (-180 to 180).");
       return;
     }
-    const cleanAddr = draftAddress.trim() || `Clinic Location (${latNum}, ${lngNum})`;
+    const cleanAddr = draftAddress.trim() || `Pinned Location (${latNum}, ${lngNum})`;
     const url = `https://www.google.com/maps?q=${latNum},${lngNum}`;
     onSelect({
       latitude: latNum,
       longitude: lngNum,
       mapAddress: cleanAddr,
       googleMapsUrl: url,
+      components: draftComponents,
     });
     setOpen(false);
   }
@@ -245,6 +259,7 @@ export function ClinicMapPicker({
                         setDraftLat(Number(item.lat).toFixed(6));
                         setDraftLng(Number(item.lon).toFixed(6));
                         setDraftAddress(item.display_name);
+                        setDraftComponents(item.components);
                       }}
                       className="w-full px-3 py-2 text-left text-xs hover:bg-[var(--rose-soft)]/50"
                     >

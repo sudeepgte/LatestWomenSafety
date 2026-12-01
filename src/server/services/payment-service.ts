@@ -337,11 +337,13 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
         ? "/doctors/myAppointments"
         : order.module === "LAWYERS"
           ? "/lawyers/consultations"
-          : order.module === "FITNESS"
-            ? "/fitness/my-bookings"
-            : order.module === "MARTIAL_ARTS"
-              ? "/centres/my-enrollments"
-              : "/payments";
+          : order.module === "EVENTS"
+            ? "/women-events/my-registrations"
+            : order.module === "FITNESS"
+              ? "/fitness/my-bookings"
+              : order.module === "MARTIAL_ARTS"
+                ? "/centres/my-enrollments"
+                : "/payments";
     const isFitnessPackage = order.module === "FITNESS" && Boolean(order.packagePurchaseId);
     const isMartialEnrollment = order.module === "MARTIAL_ARTS" && Boolean(order.enrollmentId);
     await notify({
@@ -352,7 +354,9 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
         ? "Your fitness package payment was confirmed. Your booking is awaiting trainer acceptance."
         : isMartialEnrollment
           ? "Your martial arts enrollment payment was verified. The enrollment is now active."
-          : `Your payment${order.bookingId ? ` for booking ${order.bookingId.slice(0, 10)}` : ""} was confirmed. Your consultation is now booked.`,
+          : order.module === "EVENTS"
+            ? "Your event ticket payment is confirmed. Your QR ticket is ready in My Event Tickets."
+            : `Your payment${order.bookingId ? ` for booking ${order.bookingId.slice(0, 10)}` : ""} was confirmed. Your consultation is now booked.`,
       href: memberHref,
       email: !isFitnessPackage && !isMartialEnrollment,
     });
@@ -415,6 +419,22 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
         }
       } catch (err) {
         console.error("Failed to generate/queue fitness package invoice email:", err);
+      }
+    }
+
+    if (order.registrationId) {
+      const reg = await prisma.eventRegistration.findUnique({
+        where: { id: order.registrationId },
+        include: { event: { include: { host: true } }, member: { select: { name: true } } },
+      });
+      if (reg) {
+        await notify({
+          userId: reg.event.host.userId,
+          type: "EVENT_UPDATE",
+          title: "New Paid Ticket Booking",
+          body: `${reg.member.name} booked ${reg.quantity} paid pass(es) for "${reg.event.title}".`,
+          href: `/women-events/organizer/registrations?eventId=${reg.eventId}`,
+        });
       }
     }
 

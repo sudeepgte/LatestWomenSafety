@@ -185,9 +185,10 @@ function CheckoutForm() {
     }
   }
 
-  const isFitnessOrder = order?.module === "FITNESS" || Boolean(order?.fitnessSummary);
-  const isMartialOrder = order?.module === "MARTIAL_ARTS" || Boolean(order?.martialSummary);
-  const isLawyerOrder = !isFitnessOrder && !isMartialOrder && (order?.module === "LAWYERS" || Boolean(order?.booking?.provider.lawyerProfile));
+  const isEventOrder = order?.module === "EVENTS";
+  const isFitnessOrder = !isEventOrder && (order?.module === "FITNESS" || Boolean(order?.fitnessSummary));
+  const isMartialOrder = !isEventOrder && (order?.module === "MARTIAL_ARTS" || Boolean(order?.martialSummary));
+  const isLawyerOrder = !isEventOrder && !isFitnessOrder && !isMartialOrder && (order?.module === "LAWYERS" || Boolean(order?.booking?.provider.lawyerProfile));
   const providerTitle = isMartialOrder ? "Centre" : isFitnessOrder ? "Coach" : isLawyerOrder ? "Advocate" : "Doctor";
   const specialtyLabel = isMartialOrder
     ? order?.martialSummary?.discipline
@@ -196,27 +197,33 @@ function CheckoutForm() {
       : isLawyerOrder
         ? order?.booking?.provider.lawyerProfile?.practiceAreas
         : order?.booking?.provider.doctorProfile?.specialization;
-  const appointmentsHref = isMartialOrder
-    ? "/centres/my-enrollments"
-    : isFitnessOrder
-      ? "/fitness/my-bookings"
-      : isLawyerOrder
-        ? "/lawyers/consultations"
-        : "/doctors/myAppointments";
-  const successTitle = isMartialOrder
-    ? "Enrollment Confirmed Successfully!"
-    : isFitnessOrder
-      ? order?.fitnessSummary?.acceptanceRequired
-        ? "Payment recorded"
-        : "Fitness purchase recorded"
-      : "Appointment Booked Successfully!";
-  const successBody = isMartialOrder
-    ? `Your martial arts enrollment payment for ${order?.martialSummary?.batchName || "your batch"} at ${order?.martialSummary?.centreName || "the centre"} is verified and your seat is active.`
-    : isFitnessOrder
-      ? order?.fitnessSummary?.acceptanceRequired
-        ? "Payment is confirmed. This session stays pending until the coach accepts it."
-        : "Payment is confirmed and your fitness purchase was updated."
-      : `Your appointment has been successfully booked and payment has been received. Your ${providerTitle.toLowerCase()} has been notified about your appointment.`;
+  const appointmentsHref = isEventOrder
+    ? "/women-events/my-registrations"
+    : isMartialOrder
+      ? "/centres/my-enrollments"
+      : isFitnessOrder
+        ? "/fitness/my-bookings"
+        : isLawyerOrder
+          ? "/lawyers/consultations"
+          : "/doctors/myAppointments";
+  const successTitle = isEventOrder
+    ? "Event Tickets Booked Successfully!"
+    : isMartialOrder
+      ? "Enrollment Confirmed Successfully!"
+      : isFitnessOrder
+        ? order?.fitnessSummary?.acceptanceRequired
+          ? "Payment recorded"
+          : "Fitness purchase recorded"
+        : "Appointment Booked Successfully!";
+  const successBody = isEventOrder
+    ? "Your event registration and payment are confirmed. Your QR ticket is now available in My Event Tickets."
+    : isMartialOrder
+      ? `Your martial arts enrollment payment for ${order?.martialSummary?.batchName || "your batch"} at ${order?.martialSummary?.centreName || "the centre"} is verified and your seat is active.`
+      : isFitnessOrder
+        ? order?.fitnessSummary?.acceptanceRequired
+          ? "Payment is confirmed. This session stays pending until the coach accepts it."
+          : "Payment is confirmed and your fitness purchase was updated."
+        : `Your appointment has been successfully booked and payment has been received. Your ${providerTitle.toLowerCase()} has been notified about your appointment.`;
 
   return (
     <>
@@ -381,7 +388,13 @@ function CheckoutForm() {
                 href={appointmentsHref}
                 className="bg-brand inline-flex w-full min-h-[44px] items-center justify-center text-sm font-bold"
               >
-                {isMartialOrder ? "View My Enrollments" : isFitnessOrder ? "View fitness bookings" : "View My Appointments"}
+                {isEventOrder
+                  ? "View My Event Tickets"
+                  : isMartialOrder
+                    ? "View My Enrollments"
+                    : isFitnessOrder
+                      ? "View fitness bookings"
+                      : "View My Appointments"}
               </Link>
             </div>
           </div>

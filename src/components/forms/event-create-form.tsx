@@ -1,355 +1,869 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Plus, Trash2, CalendarDays, MapPin, Ticket, ShieldCheck, Save, Send, Loader2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import {
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Circle,
+  Eye,
+  Lightbulb,
+  Save,
+  Send,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
+import { ClinicMapPicker } from "@/components/doctors/clinic-map-picker";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { getDistricts, getStates } from "@/lib/locations";
+import { EVENT_CATEGORIES_MASTER, EVENT_HOST_ORG_TYPES } from "@/lib/event-host-profile";
+import { parseIstDateTime, parseIstDateTimeLocal } from "@/validations/event-host";
 
-const EVENT_CATEGORIES = [
-  "Women Empowerment",
-  "Professional Networking",
-  "Entrepreneurship",
-  "Career Development",
-  "Leadership",
-  "Health & Wellness",
-  "Self-Defence",
-  "Financial Literacy",
-  "Arts & Culture",
+const WIZARD_STEPS = [
+  { num: 1, title: "Basic Info" },
+  { num: 2, title: "Date & Location" },
+  { num: 3, title: "Fee & Capacity" },
+  { num: 4, title: "Banner & Submit" },
 ];
 
-export function EventCreateForm() {
+export type InitialEventDraft = {
+  id?: string;
+  currentStep?: number;
+  title?: string;
+  category?: string;
+  organizerType?: string;
+  organizerName?: string;
+  description?: string;
+  eventDate?: string;
+  startTime?: string;
+  endDate?: string;
+  endTime?: string;
+  registrationCloses?: string;
+  mode?: "OFFLINE" | "ONLINE" | "HYBRID";
+  meetingLink?: string;
+  virtualInstructions?: string;
+  streetAddress?: string;
+  country?: string;
+  state?: string;
+  city?: string;
+  customCity?: string;
+  pincode?: string;
+  area?: string;
+  googleMapsUrl?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  entryFeeType?: "FREE" | "PAID";
+  ticketPriceInr?: string;
+  boothFeeInr?: string;
+  maxParticipants?: string;
+  cancellationPolicy?: string;
+  refundPolicy?: string;
+  ageRestriction?: string;
+  whatToBring?: string;
+  participantRequirements?: string;
+  contactInfo?: string;
+  bannerFileId?: string;
+};
+
+export function EventCreateForm({
+  defaultOrganizerName,
+  defaultOrganizerType,
+  defaultContactInfo,
+  organizerCategories,
+  initialDraft,
+}: {
+  defaultOrganizerName: string;
+  defaultOrganizerType?: string;
+  defaultContactInfo?: string;
+  organizerCategories?: string[];
+  initialDraft?: InitialEventDraft | null;
+}) {
   const router = useRouter();
-  const push = useToasts((state) => state.push);
-  const [pending, setPending] = useState(false);
+  const push = useToasts((s) => s.push);
+  const availableCategories =
+    organizerCategories && organizerCategories.length > 0 ? organizerCategories : [...EVENT_CATEGORIES_MASTER];
 
-  // Event State
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState("Women Empowerment");
-  const [description, setDescription] = useState("");
-  const [organizerName, setOrganizerName] = useState("");
-  const [startsAt, setStartsAt] = useState("");
-  const [endsAt, setEndsAt] = useState("");
-  const [mode, setMode] = useState<"IN_PERSON" | "ONLINE" | "HYBRID">("IN_PERSON");
-  const [venue, setVenue] = useState("");
-  const [meetingLink, setMeetingLink] = useState("");
-  const [registrationDeadline, setRegistrationDeadline] = useState("");
-  const [cancellationPolicy, setCancellationPolicy] = useState("Free cancellation up to 24 hours prior to event start.");
+  const [step, setStep] = useState<number>(initialDraft?.currentStep || 1);
+  const [draftId, setDraftId] = useState<string | undefined>(initialDraft?.id);
+  const [saving, setSaving] = useState(false);
+  const [uploadingBanner, setUploadingBanner] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+  const [stepError, setStepError] = useState<string | null>(null);
 
-  // Multiple Ticket Categories
-  const [tickets, setTickets] = useState([
-    { name: "General Admission", price: "0", capacity: 100 },
-  ]);
+  // Step 1
+  const [title, setTitle] = useState(initialDraft?.title || "");
+  const [category, setCategory] = useState(
+    initialDraft?.category && availableCategories.includes(initialDraft.category)
+      ? initialDraft.category
+      : availableCategories[0] || "",
+  );
+  const [organizerType, setOrganizerType] = useState(initialDraft?.organizerType || defaultOrganizerType || "NGO / Non-Profit");
+  const [organizerName, setOrganizerName] = useState(initialDraft?.organizerName || defaultOrganizerName || "");
+  const [description, setDescription] = useState(initialDraft?.description || "");
 
-  const addTicket = () => {
-    setTickets([...tickets, { name: "VIP / Workshop Pass", price: "500", capacity: 30 }]);
-  };
+  // Step 2
+  const [eventDate, setEventDate] = useState(initialDraft?.eventDate || "");
+  const [startTime, setStartTime] = useState(initialDraft?.startTime || "10:00");
+  const [endDate, setEndDate] = useState(initialDraft?.endDate || "");
+  const [endTime, setEndTime] = useState(initialDraft?.endTime || "13:00");
+  const [registrationCloses, setRegistrationCloses] = useState(initialDraft?.registrationCloses || "");
+  const [mode, setMode] = useState<"OFFLINE" | "ONLINE" | "HYBRID">(initialDraft?.mode || "OFFLINE");
+  const [meetingLink, setMeetingLink] = useState(initialDraft?.meetingLink || "");
+  const [virtualInstructions, setVirtualInstructions] = useState(initialDraft?.virtualInstructions || "");
+  const [streetAddress, setStreetAddress] = useState(initialDraft?.streetAddress || "");
+  const [country] = useState(initialDraft?.country || "India");
+  const [state, setState] = useState(initialDraft?.state || "");
+  const [city, setCity] = useState(initialDraft?.city || "");
+  const [customCity, setCustomCity] = useState(initialDraft?.customCity || "");
+  const [pincode, setPincode] = useState(initialDraft?.pincode || "");
+  const [area, setArea] = useState(initialDraft?.area || "");
+  const [googleMapsUrl, setGoogleMapsUrl] = useState(initialDraft?.googleMapsUrl || "");
+  const [latitude, setLatitude] = useState<number | null>(initialDraft?.latitude ?? null);
+  const [longitude, setLongitude] = useState<number | null>(initialDraft?.longitude ?? null);
 
-  const removeTicket = (idx: number) => {
-    if (tickets.length <= 1) return;
-    setTickets(tickets.filter((_, i) => i !== idx));
-  };
+  // Step 3
+  const [entryFeeType, setEntryFeeType] = useState<"FREE" | "PAID">(initialDraft?.entryFeeType || "FREE");
+  const [ticketPriceInr, setTicketPriceInr] = useState(initialDraft?.ticketPriceInr || "0");
+  const [boothFeeInr, setBoothFeeInr] = useState(initialDraft?.boothFeeInr || "0");
+  const [maxParticipants, setMaxParticipants] = useState(initialDraft?.maxParticipants || "");
+  const [cancellationPolicy, setCancellationPolicy] = useState(
+    initialDraft?.cancellationPolicy || "Free cancellation up to 24 hours prior to event start.",
+  );
+  const [refundPolicy, setRefundPolicy] = useState(
+    initialDraft?.refundPolicy || "Full refund for cancellations made at least 24 hours before event start.",
+  );
+  const [ageRestriction, setAgeRestriction] = useState(initialDraft?.ageRestriction || "18+");
+  const [whatToBring, setWhatToBring] = useState(initialDraft?.whatToBring || "");
+  const [participantRequirements, setParticipantRequirements] = useState(initialDraft?.participantRequirements || "");
 
-  const updateTicket = (idx: number, field: string, val: string | number) => {
-    const updated = [...tickets];
-    updated[idx] = { ...updated[idx], [field]: val };
-    setTickets(updated);
-  };
+  // Step 4
+  const [contactInfo, setContactInfo] = useState(initialDraft?.contactInfo || defaultContactInfo || "");
+  const [bannerFileId, setBannerFileId] = useState(initialDraft?.bannerFileId || "");
 
-  const handleSubmit = async (submitForReview: boolean) => {
-    if (!title || !category || !organizerName || !startsAt || !endsAt || !description) {
-      push("Please fill in all mandatory event details.", "err");
+  const stateList = getStates("India");
+  const cityList = state ? getDistricts("India", state) : [];
+
+  function validateStep(targetStep: number): string | null {
+    if (targetStep === 1) {
+      if (!title.trim() || title.trim().length < 3) return "Event Name is required (min 3 characters).";
+      if (!category) return "Category is required.";
+      if (!organizerType) return "Organizer Type is required.";
+      if (!organizerName.trim()) return "Organizer / Organization Name is required.";
+      if (description.trim().length < 20) return "Event Description must be at least 20 characters.";
+    }
+    if (targetStep === 2) {
+      if (!eventDate) return "Event Date is required.";
+      if (!startTime) return "Start Time is required.";
+      if (!endTime) return "End Time is required.";
+      const startDt = parseIstDateTime(eventDate, startTime);
+      const endDt = parseIstDateTime(endDate || eventDate, endTime);
+      if (!startDt || !endDt) return "Invalid date or time.";
+      const now = new Date();
+      if (startDt.getTime() < now.getTime()) return "Event date/time cannot be in the past (Asia/Kolkata).";
+      if (endDt <= startDt) return "End date/time cannot precede start date/time.";
+      if (registrationCloses) {
+        const regDt = parseIstDateTimeLocal(registrationCloses);
+        if (!regDt) return "Invalid registration closing date/time.";
+        if (regDt.getTime() < now.getTime()) return "Registration closing cannot be in the past.";
+        if (regDt > startDt) return "Registration closing cannot be after event start.";
+      }
+      if ((mode === "ONLINE" || mode === "HYBRID") && !meetingLink.trim()) {
+        return "Virtual event meeting link is required for Online/Hybrid events.";
+      }
+      if (mode === "OFFLINE" || mode === "HYBRID") {
+        if (!streetAddress.trim()) return "Street Address / Venue Name is required.";
+        if (!state) return "State / UT is required.";
+        if (!city) return "City / District is required.";
+        if (city === "Other" && !customCity.trim()) return "Custom City / Town Name is required.";
+      }
+    }
+    if (targetStep === 3) {
+      if (entryFeeType === "PAID" && (!ticketPriceInr || Number(ticketPriceInr) <= 0)) {
+        return "Enter a valid ticket price greater than 0 for a Paid Event.";
+      }
+      if (maxParticipants.trim() && Number(maxParticipants) <= 0) {
+        return "Maximum Participants must be positive or left blank for unlimited.";
+      }
+    }
+    if (targetStep === 4) {
+      const c = contactInfo.trim();
+      if (!/^\d{10}$/.test(c) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c)) {
+        return "Contact Info must be a valid 10-digit phone number or email address.";
+      }
+    }
+    return null;
+  }
+
+  async function persistEvent(submit: boolean) {
+    if (submit) {
+      for (let s = 1; s <= 4; s++) {
+        const err = validateStep(s);
+        if (err) {
+          setStep(s);
+          setStepError(err);
+          push(err, "err");
+          return;
+        }
+      }
+    }
+
+    setSaving(true);
+    setStepError(null);
+    try {
+      const res = await api<{ id: string }>("/api/women-events/host/events/wizard", {
+        method: "POST",
+        body: JSON.stringify({
+          id: draftId,
+          submit,
+          currentStep: step,
+          title,
+          category,
+          organizerType,
+          organizerName,
+          description,
+          eventDate,
+          startTime,
+          endDate: endDate || eventDate,
+          endTime,
+          registrationCloses,
+          mode,
+          meetingLink,
+          virtualInstructions,
+          streetAddress,
+          country,
+          state,
+          city,
+          customCity,
+          pincode,
+          area,
+          googleMapsUrl,
+          latitude,
+          longitude,
+          entryFeeType,
+          ticketPriceInr,
+          boothFeeInr,
+          maxParticipants: maxParticipants.trim() || null,
+          cancellationPolicy,
+          refundPolicy,
+          ageRestriction,
+          whatToBring,
+          participantRequirements,
+          contactInfo,
+          bannerFileId,
+        }),
+      });
+      setDraftId(res.id);
+      if (submit) {
+        push("Event published successfully!", "ok");
+        router.push("/women-events/organizer/events");
+        router.refresh();
+      } else {
+        push("Event saved as draft.", "ok");
+        router.push("/women-events/organizer/drafts");
+        router.refresh();
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to save event.";
+      setStepError(msg);
+      push(msg, "err");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleBannerUpload(file: File) {
+    if (!["image/jpeg", "image/png"].includes(file.type)) {
+      push("Event banner must be JPG or PNG.", "err");
       return;
     }
-
-    const payload = {
-      title,
-      category,
-      description,
-      organizerName,
-      startsAt: new Date(startsAt).toISOString(),
-      endsAt: new Date(endsAt).toISOString(),
-      mode,
-      venue: mode !== "ONLINE" ? venue : undefined,
-      meetingLink: mode !== "IN_PERSON" ? meetingLink : undefined,
-      registrationDeadline: new Date(registrationDeadline || startsAt).toISOString(),
-      cancellationPolicy,
-      tickets: tickets.map((t) => ({
-        name: t.name,
-        price: t.price,
-        capacity: Number(t.capacity) || 1,
-      })),
-      submit: submitForReview,
-    };
-
-    setPending(true);
-    try {
-      await api("/api/women-events/host/events", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-      push(submitForReview ? "Event submitted for admin review." : "Event draft saved successfully.");
-      router.push("/women-events/organizer/dashboard");
-      router.refresh();
-    } catch (error) {
-      push(error instanceof Error ? error.message : "Could not save the event.", "err");
-    } finally {
-      setPending(false);
+    if (file.size > 5 * 1024 * 1024) {
+      push("Event banner must be 5 MB or smaller.", "err");
+      return;
     }
-  };
+    setUploadingBanner(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("purpose", "event-banner");
+      form.append("visibility", "PUBLIC");
+      form.append("kind", "EVENT_BANNER");
+      const res = await fetch("/api/uploads", { method: "POST", body: form });
+      const json = (await res.json()) as { data?: { id: string }; error?: { message?: string } };
+      if (!res.ok || !json.data) throw new Error(json.error?.message || "Banner upload failed.");
+      setBannerFileId(json.data.id);
+      push("Banner uploaded.", "ok");
+    } catch (err) {
+      push(err instanceof Error ? err.message : "Banner upload failed.", "err");
+    } finally {
+      setUploadingBanner(false);
+    }
+  }
+
+  const checklist = [
+    { label: "Event name filled", ok: title.trim().length >= 3 },
+    { label: "Category selected", ok: Boolean(category) },
+    { label: "Description added (20+ chars)", ok: description.trim().length >= 20 },
+    { label: "Date & time set", ok: Boolean(eventDate && startTime && endTime) },
+    {
+      label: "Venue & city added",
+      ok: mode === "ONLINE" ? Boolean(meetingLink.trim()) : Boolean(streetAddress.trim() && city),
+    },
+    { label: "Contact info added", ok: Boolean(contactInfo.trim()) },
+  ];
 
   return (
-    <form
-      className="space-y-6 text-xs"
-      onSubmit={(e) => {
-        e.preventDefault();
-        handleSubmit(true);
-      }}
-    >
-      {/* Basic Event Information */}
-      <div className="surface rounded-2xl border border-line p-6 space-y-4">
-        <h2 className="text-base font-bold text-[var(--navy)] flex items-center gap-2">
-          <CalendarDays className="h-4 w-4 text-[var(--primary-button)]" /> Basic Event Information
-        </h2>
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className="block font-bold text-[var(--navy)] uppercase text-[10px]">Event Title *</label>
-            <input
-              required
-              className="mt-1.5 w-full rounded-xl border border-line p-2.5 text-xs"
-              placeholder="e.g. Women Founders & Leadership Conclave 2026"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </div>
-
-          <div>
-            <label className="block font-bold text-[var(--navy)] uppercase text-[10px]">Category *</label>
-            <select
-              required
-              className="mt-1.5 w-full rounded-xl border border-line p-2.5 text-xs bg-white"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-            >
-              {EVENT_CATEGORIES.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div>
-          <label className="block font-bold text-[var(--navy)] uppercase text-[10px]">Host / Organizer Display Name *</label>
-          <input
-            required
-            className="mt-1.5 w-full rounded-xl border border-line p-2.5 text-xs"
-            placeholder="e.g. Fight D Fear Empowerment Initiative"
-            value={organizerName}
-            onChange={(e) => setOrganizerName(e.target.value)}
-          />
-        </div>
-
-        <div>
-          <label className="block font-bold text-[var(--navy)] uppercase text-[10px]">About the Event / Description *</label>
-          <textarea
-            required
-            rows={4}
-            minLength={10}
-            className="mt-1.5 w-full rounded-xl border border-line p-2.5 text-xs"
-            placeholder="Provide comprehensive details about speakers, agenda, learning outcomes, and expectations..."
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
+    <div className="space-y-6">
+      {/* Progress Bar */}
+      <div className="surface rounded-2xl border border-line p-4 sm:p-5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {WIZARD_STEPS.map((s) => {
+            const active = step === s.num;
+            const done = step > s.num;
+            return (
+              <button
+                key={s.num}
+                type="button"
+                onClick={() => {
+                  setStepError(null);
+                  setStep(s.num);
+                }}
+                className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left text-xs font-bold transition ${
+                  active
+                    ? "border-[var(--primary-button)] bg-[var(--rose-soft)] text-[var(--primary-button)]"
+                    : done
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-line bg-white text-slate-600"
+                }`}
+              >
+                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white border border-current text-[11px]">
+                  {s.num}
+                </span>
+                <span className="truncate">{s.title}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Schedule & Location */}
-      <div className="surface rounded-2xl border border-line p-6 space-y-4">
-        <h2 className="text-base font-bold text-[var(--navy)] flex items-center gap-2">
-          <MapPin className="h-4 w-4 text-[var(--primary-button)]" /> Schedule & Format Configuration
-        </h2>
-
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div>
-            <label className="block font-bold text-[var(--navy)] uppercase text-[10px]">Event Format *</label>
-            <select
-              className="mt-1.5 w-full rounded-xl border border-line p-2.5 text-xs bg-white"
-              value={mode}
-              onChange={(e) => setMode(e.target.value as "IN_PERSON" | "ONLINE" | "HYBRID")}
-            >
-              <option value="IN_PERSON">In-Person Gathering</option>
-              <option value="ONLINE">Online Video Webinar</option>
-              <option value="HYBRID">Hybrid (In-Person + Online)</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block font-bold text-[var(--navy)] uppercase text-[10px]">Starts At *</label>
-            <input
-              type="datetime-local"
-              required
-              className="mt-1.5 w-full rounded-xl border border-line p-2.5 text-xs"
-              value={startsAt}
-              onChange={(e) => setStartsAt(e.target.value)}
-            />
-          </div>
-
-          <div>
-            <label className="block font-bold text-[var(--navy)] uppercase text-[10px]">Ends At *</label>
-            <input
-              type="datetime-local"
-              required
-              className="mt-1.5 w-full rounded-xl border border-line p-2.5 text-xs"
-              value={endsAt}
-              onChange={(e) => setEndsAt(e.target.value)}
-            />
-          </div>
+      {stepError ? (
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs font-medium text-red-700">
+          {stepError}
         </div>
+      ) : null}
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          {mode === "IN_PERSON" || mode === "HYBRID" ? (
-            <div>
-              <label className="block font-bold text-[var(--navy)] uppercase text-[10px]">Venue Location / Address *</label>
-              <input
-                required={mode === "IN_PERSON"}
-                className="mt-1.5 w-full rounded-xl border border-line p-2.5 text-xs"
-                placeholder="e.g. World Trade Centre, Cuffe Parade, Mumbai"
-                value={venue}
-                onChange={(e) => setVenue(e.target.value)}
-              />
-            </div>
-          ) : null}
-
-          {mode === "ONLINE" || mode === "HYBRID" ? (
-            <div>
-              <label className="block font-bold text-[var(--navy)] uppercase text-[10px]">Online Meeting Access Link</label>
-              <input
-                className="mt-1.5 w-full rounded-xl border border-line p-2.5 text-xs"
-                placeholder="e.g. https://meet.google.com/xyz-abc-def"
-                value={meetingLink}
-                onChange={(e) => setMeetingLink(e.target.value)}
-              />
-            </div>
-          ) : null}
-        </div>
-
-        <div>
-          <label className="block font-bold text-[var(--navy)] uppercase text-[10px]">Registration Deadline</label>
-          <input
-            type="datetime-local"
-            className="mt-1.5 w-full sm:w-1/2 rounded-xl border border-line p-2.5 text-xs"
-            value={registrationDeadline}
-            onChange={(e) => setRegistrationDeadline(e.target.value)}
-          />
-        </div>
-      </div>
-
-      {/* Tickets & Passes Configuration */}
-      <div className="surface rounded-2xl border border-line p-6 space-y-4">
-        <div className="flex items-center justify-between border-b border-line pb-3">
-          <div>
-            <h2 className="text-base font-bold text-[var(--navy)] flex items-center gap-2">
-              <Ticket className="h-4 w-4 text-[var(--primary-button)]" /> Multiple Ticket Categories & Pricing
-            </h2>
-            <p className="text-[11px] text-muted">Configure free entry passes or priced admission tiers.</p>
-          </div>
-          <button
-            type="button"
-            onClick={addTicket}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3 py-1.5 font-bold text-[var(--primary-button)] hover:bg-[var(--rose-soft)] transition"
-          >
-            <Plus className="h-3.5 w-3.5" /> Add Ticket Tier
-          </button>
-        </div>
-
-        <div className="space-y-3">
-          {tickets.map((t, idx) => (
-            <div key={idx} className="flex flex-col sm:flex-row items-center gap-3 rounded-xl border border-line p-3.5 bg-slate-50/50">
-              <div className="flex-1 w-full sm:w-auto">
-                <label className="block text-[10px] font-bold text-muted uppercase">Ticket Name</label>
+      {/* Main Form */}
+      <div className="surface rounded-2xl border border-line p-6 space-y-6">
+        {/* STEP 1 */}
+        {step === 1 ? (
+          <div className="space-y-4">
+            <h2 className="text-lg font-black text-[var(--navy)]">Step 1: Basic Information</h2>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-[var(--navy)]">1. Event Name *</label>
                 <input
-                  required
-                  className="mt-1 w-full rounded-lg border border-line bg-white p-2 text-xs"
-                  placeholder="General / VIP"
-                  value={t.name}
-                  onChange={(e) => updateTicket(idx, "name", e.target.value)}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. Urban Self-Defence & Situational Awareness Workshop"
+                  className="mt-1 w-full text-sm"
                 />
               </div>
-
-              <div className="w-full sm:w-36">
-                <label className="block text-[10px] font-bold text-muted uppercase">Price (₹ INR, 0 for free)</label>
+              <div>
+                <label className="block text-xs font-bold text-[var(--navy)]">2. Category *</label>
+                <select value={category} onChange={(e) => setCategory(e.target.value)} className="mt-1 w-full text-sm">
+                  {availableCategories.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[var(--navy)]">3. Organizer Type *</label>
+                <select value={organizerType} onChange={(e) => setOrganizerType(e.target.value)} className="mt-1 w-full text-sm">
+                  {EVENT_HOST_ORG_TYPES.map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-[var(--navy)]">4. Organizer / Organization Name *</label>
                 <input
-                  required
-                  className="mt-1 w-full rounded-lg border border-line bg-white p-2 text-xs"
-                  placeholder="0"
-                  value={t.price}
-                  onChange={(e) => updateTicket(idx, "price", e.target.value)}
+                  value={organizerName}
+                  onChange={(e) => setOrganizerName(e.target.value)}
+                  className="mt-1 w-full text-sm"
                 />
               </div>
+              <div className="sm:col-span-2">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-bold text-[var(--navy)]">5. Event Description * (min 20 characters)</label>
+                  <span className={`text-xs font-bold ${description.trim().length < 20 ? "text-amber-600" : "text-emerald-700"}`}>
+                    {description.trim().length} characters
+                  </span>
+                </div>
+                <textarea
+                  rows={5}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Explain what happens during the event, the target audience, and what participants will gain..."
+                  className="mt-1 w-full text-sm"
+                />
+              </div>
+            </div>
+          </div>
+        ) : null}
 
-              <div className="w-full sm:w-32">
-                <label className="block text-[10px] font-bold text-muted uppercase">Max Capacity</label>
+        {/* STEP 2 */}
+        {step === 2 ? (
+          <div className="space-y-5">
+            <h2 className="text-lg font-black text-[var(--navy)]">Step 2: Date, Time &amp; Location (Asia/Kolkata)</h2>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <label className="block text-xs font-bold text-[var(--navy)]">1. Event Date *</label>
+                <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} className="mt-1 w-full text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[var(--navy)]">2. Start Time *</label>
+                <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} className="mt-1 w-full text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[var(--navy)]">3. End Date</label>
+                <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="mt-1 w-full text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[var(--navy)]">4. End Time *</label>
+                <input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} className="mt-1 w-full text-sm" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-[var(--navy)]">5. Registration Closes</label>
+                <input
+                  type="datetime-local"
+                  value={registrationCloses}
+                  onChange={(e) => setRegistrationCloses(e.target.value)}
+                  className="mt-1 w-full text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)] mb-2">6. Event Format *</label>
+              <div className="flex flex-wrap gap-2">
+                {(["OFFLINE", "ONLINE", "HYBRID"] as const).map((fmt) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => setMode(fmt)}
+                    className={`rounded-xl border px-4 py-2 text-xs font-bold transition ${
+                      mode === fmt
+                        ? "border-[var(--primary-button)] bg-[var(--primary-button)] text-white"
+                        : "border-line bg-white text-slate-700"
+                    }`}
+                  >
+                    {fmt === "OFFLINE" ? "Offline" : fmt === "ONLINE" ? "Online" : "Hybrid"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {mode === "ONLINE" || mode === "HYBRID" ? (
+              <div className="rounded-xl border border-line bg-slate-50 p-4 space-y-3">
+                <p className="text-xs font-bold text-[var(--navy)]">Virtual Event Details</p>
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--navy)]">Meeting / Stream Link *</label>
+                  <input
+                    value={meetingLink}
+                    onChange={(e) => setMeetingLink(e.target.value)}
+                    placeholder="https://meet.google.com/..."
+                    className="mt-1 w-full text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--navy)]">Virtual Joining Instructions</label>
+                  <input
+                    value={virtualInstructions}
+                    onChange={(e) => setVirtualInstructions(e.target.value)}
+                    placeholder="Join 10 minutes early with camera on..."
+                    className="mt-1 w-full text-sm bg-white"
+                  />
+                </div>
+              </div>
+            ) : null}
+
+            {mode === "OFFLINE" || mode === "HYBRID" ? (
+              <div className="space-y-4 border-t border-line pt-4">
+                <p className="text-xs font-bold text-[var(--navy)]">Physical Venue &amp; Map Location</p>
+                <ClinicMapPicker
+                  title="Select Event Venue Location"
+                  emptyLabel="No event venue location selected yet."
+                  latitude={latitude}
+                  longitude={longitude}
+                  mapAddress={streetAddress}
+                  googleMapsUrl={googleMapsUrl}
+                  onSelect={(loc) => {
+                    setLatitude(loc.latitude);
+                    setLongitude(loc.longitude);
+                    setGoogleMapsUrl(loc.googleMapsUrl);
+                    if (!streetAddress.trim()) setStreetAddress(loc.mapAddress);
+                  }}
+                />
+                {latitude !== null && longitude !== null ? (
+                  <p className="text-xs font-mono text-slate-600">
+                    Coordinates: {latitude}, {longitude}
+                  </p>
+                ) : null}
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-[var(--navy)]">Street Address / Venue Name *</label>
+                    <input
+                      value={streetAddress}
+                      onChange={(e) => setStreetAddress(e.target.value)}
+                      placeholder="Auditorium, hall, or street address"
+                      className="mt-1 w-full text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[var(--navy)] mb-1">State / UT *</label>
+                    <SearchableSelect
+                      id="event-state"
+                      value={state}
+                      options={stateList.map((st) => ({ value: st, label: st }))}
+                      placeholder="Select State / UT"
+                      searchPlaceholder="Search state or UT..."
+                      onChange={(val) => {
+                        setState(val);
+                        setCity("");
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[var(--navy)] mb-1">City / District *</label>
+                    <SearchableSelect
+                      id="event-city"
+                      value={city}
+                      options={[...cityList.map((ct) => ({ value: ct, label: ct })), { value: "Other", label: "Other" }]}
+                      placeholder={state ? "Select City / District" : "Select State first"}
+                      searchPlaceholder="Search city or district..."
+                      disabled={!state}
+                      onChange={(val) => setCity(val)}
+                    />
+                  </div>
+                  {city === "Other" ? (
+                    <div>
+                      <label className="block text-xs font-bold text-[var(--navy)]">Custom City / Town Name *</label>
+                      <input value={customCity} onChange={(e) => setCustomCity(e.target.value)} className="mt-1 w-full text-sm" />
+                    </div>
+                  ) : null}
+                  <div>
+                    <label className="block text-xs font-bold text-[var(--navy)]">Postal Pincode</label>
+                    <input value={pincode} onChange={(e) => setPincode(e.target.value)} className="mt-1 w-full text-sm" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[var(--navy)]">Area / Neighborhood</label>
+                    <input value={area} onChange={(e) => setArea(e.target.value)} className="mt-1 w-full text-sm" />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-[var(--navy)]">Google Maps Link</label>
+                    <input
+                      value={googleMapsUrl}
+                      onChange={(e) => setGoogleMapsUrl(e.target.value)}
+                      placeholder="https://www.google.com/maps?q=..."
+                      className="mt-1 w-full text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* STEP 3 */}
+        {step === 3 ? (
+          <div className="space-y-5">
+            <h2 className="text-lg font-black text-[var(--navy)]">Step 3: Entry Fee, Booth &amp; Capacity</h2>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-bold text-[var(--navy)] mb-2">1. Entry Fee</label>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEntryFeeType("FREE");
+                      setTicketPriceInr("0");
+                    }}
+                    className={`rounded-xl border px-4 py-2 text-xs font-bold ${
+                      entryFeeType === "FREE" ? "border-[var(--primary-button)] bg-[var(--primary-button)] text-white" : "border-line bg-white"
+                    }`}
+                  >
+                    Free Event
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEntryFeeType("PAID")}
+                    className={`rounded-xl border px-4 py-2 text-xs font-bold ${
+                      entryFeeType === "PAID" ? "border-[var(--primary-button)] bg-[var(--primary-button)] text-white" : "border-line bg-white"
+                    }`}
+                  >
+                    Paid Event
+                  </button>
+                </div>
+              </div>
+
+              {entryFeeType === "PAID" ? (
+                <div>
+                  <label className="block text-xs font-bold text-[var(--navy)]">Ticket Price (₹) *</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={ticketPriceInr}
+                    onChange={(e) => setTicketPriceInr(e.target.value)}
+                    className="mt-1 w-full text-sm"
+                  />
+                </div>
+              ) : null}
+
+              <div>
+                <label className="block text-xs font-bold text-[var(--navy)]">2. Booth / Stall Booking Fee (₹)</label>
                 <input
                   type="number"
-                  required
-                  min={1}
-                  className="mt-1 w-full rounded-lg border border-line bg-white p-2 text-xs"
-                  value={t.capacity}
-                  onChange={(e) => updateTicket(idx, "capacity", Number(e.target.value))}
+                  min={0}
+                  value={boothFeeInr}
+                  onChange={(e) => setBoothFeeInr(e.target.value)}
+                  className="mt-1 w-full text-sm"
                 />
               </div>
 
-              {tickets.length > 1 && (
+              <div>
+                <label className="block text-xs font-bold text-[var(--navy)]">3. Maximum Participants (blank = unlimited)</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={maxParticipants}
+                  onChange={(e) => setMaxParticipants(e.target.value)}
+                  placeholder="Unlimited"
+                  className="mt-1 w-full text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="border-t border-line pt-4 space-y-4">
+              <p className="text-xs font-bold uppercase tracking-wider text-muted">Policies &amp; Participant Info</p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-bold text-[var(--navy)]">4. Cancellation Policy</label>
+                  <textarea rows={2} value={cancellationPolicy} onChange={(e) => setCancellationPolicy(e.target.value)} className="mt-1 w-full text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[var(--navy)]">5. Refund Policy</label>
+                  <textarea rows={2} value={refundPolicy} onChange={(e) => setRefundPolicy(e.target.value)} className="mt-1 w-full text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[var(--navy)]">6. Age Restriction</label>
+                  <input value={ageRestriction} onChange={(e) => setAgeRestriction(e.target.value)} placeholder="e.g. 18+" className="mt-1 w-full text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[var(--navy)]">7. What to Bring</label>
+                  <input value={whatToBring} onChange={(e) => setWhatToBring(e.target.value)} placeholder="e.g. ID, water bottle" className="mt-1 w-full text-sm" />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-[var(--navy)]">8. Participant Requirements</label>
+                  <input
+                    value={participantRequirements}
+                    onChange={(e) => setParticipantRequirements(e.target.value)}
+                    placeholder="e.g. Comfortable athletic attire"
+                    className="mt-1 w-full text-sm"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {/* STEP 4 */}
+        {step === 4 ? (
+          <div className="space-y-6">
+            <h2 className="text-lg font-black text-[var(--navy)]">Step 4: Banner &amp; Submit</h2>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--navy)]">Contact Info * (10-digit phone or email)</label>
+              <input
+                value={contactInfo}
+                onChange={(e) => setContactInfo(e.target.value)}
+                placeholder="9876543210 or events@organization.org"
+                className="mt-1 w-full text-sm"
+              />
+            </div>
+
+            <div className="rounded-xl border border-line p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-bold text-[var(--navy)]">Event Banner</p>
+                  <p className="text-[11px] text-muted">Recommended dimensions: 1200 × 600 px · JPG or PNG · Max 5 MB</p>
+                </div>
+                {bannerFileId ? (
+                  <button
+                    type="button"
+                    onClick={() => setBannerFileId("")}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-rose-600 hover:underline"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Remove
+                  </button>
+                ) : null}
+              </div>
+
+              {bannerFileId ? (
+                <img src={`/api/files/${bannerFileId}`} alt="Event banner" className="max-h-52 w-full rounded-xl border border-line object-cover" />
+              ) : null}
+
+              <label className="inline-flex items-center gap-1.5 cursor-pointer rounded-xl border border-dashed border-line bg-slate-50 px-4 py-2.5 text-xs font-bold text-[var(--navy)] hover:bg-slate-100">
+                <Upload className="h-4 w-4" />
+                {uploadingBanner ? "Uploading..." : bannerFileId ? "Replace Banner" : "Click to Upload Banner"}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) handleBannerUpload(file);
+                  }}
+                />
+              </label>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="rounded-xl border border-line bg-slate-50 p-4 space-y-2">
+                <p className="text-xs font-bold text-[var(--navy)]">Event Checklist</p>
+                <ul className="space-y-1.5 text-xs">
+                  {checklist.map((item) => (
+                    <li key={item.label} className="flex items-center gap-2">
+                      {item.ok ? (
+                        <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                      ) : (
+                        <Circle className="h-4 w-4 text-slate-300 shrink-0" />
+                      )}
+                      <span className={item.ok ? "text-emerald-800 font-medium" : "text-muted"}>{item.label}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4 space-y-2">
+                <p className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
+                  <Lightbulb className="h-4 w-4 text-amber-600" /> Tips for a Great Event
+                </p>
+                <ul className="list-disc pl-4 space-y-1 text-xs text-amber-800">
+                  <li>Upload a high-quality banner.</li>
+                  <li>Write a clear description.</li>
+                  <li>Publish at least two weeks before the event date.</li>
+                  <li>Add a maps link for easy navigation.</li>
+                </ul>
+              </div>
+            </div>
+
+            <p className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-3 text-xs font-semibold text-emerald-900">
+              Your event will be published immediately to the Fight D Fear Women Events listing.
+            </p>
+          </div>
+        ) : null}
+
+        {/* Wizard Footer */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={step === 1 || saving}
+              onClick={() => {
+                setStepError(null);
+                setStep((s) => Math.max(1, s - 1));
+              }}
+              className="inline-flex items-center gap-1 rounded-xl border border-line bg-white px-4 py-2 text-xs font-bold text-[var(--navy)] hover:bg-slate-50 disabled:opacity-40"
+            >
+              <ChevronLeft className="h-4 w-4" /> Previous
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => router.push("/women-events/organizer/dashboard")}
+              className="rounded-xl border border-line bg-white px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => persistEvent(false)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-4 py-2 text-xs font-bold text-[var(--navy)] hover:bg-slate-50"
+            >
+              <Save className="h-4 w-4" /> Save Draft
+            </button>
+
+            {step < 4 ? (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  const err = validateStep(step);
+                  if (err) {
+                    setStepError(err);
+                    push(err, "err");
+                    return;
+                  }
+                  setStepError(null);
+                  setStep((s) => Math.min(4, s + 1));
+                }}
+                className="inline-flex items-center gap-1 rounded-xl bg-[var(--primary-button)] px-5 py-2 text-xs font-bold text-white hover:bg-[var(--primary-button-hover)]"
+              >
+                Next <ChevronRight className="h-4 w-4" />
+              </button>
+            ) : (
+              <>
                 <button
                   type="button"
-                  onClick={() => removeTicket(idx)}
-                  className="mt-4 p-2 text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                  onClick={() => setShowPreview(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-4 py-2 text-xs font-bold text-[var(--navy)] hover:bg-slate-50"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Eye className="h-4 w-4" /> Review Event
                 </button>
-              )}
-            </div>
-          ))}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => persistEvent(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--primary-button)] px-5 py-2 text-xs font-bold text-white hover:bg-[var(--primary-button-hover)]"
+                >
+                  <Send className="h-4 w-4" />
+                  {saving ? "Publishing..." : "Publish Event"}
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Policies */}
-      <div className="surface rounded-2xl border border-line p-6 space-y-3">
-        <h2 className="text-base font-bold text-[var(--navy)] flex items-center gap-2">
-          <ShieldCheck className="h-4 w-4 text-emerald-600" /> Cancellation Policy & Terms
-        </h2>
-        <textarea
-          required
-          rows={3}
-          className="mt-1.5 w-full rounded-xl border border-line p-2.5 text-xs"
-          value={cancellationPolicy}
-          onChange={(e) => setCancellationPolicy(e.target.value)}
-        />
-      </div>
-
-      {/* Action Buttons */}
-      <div className="flex items-center justify-end gap-3 pt-2">
-        <button
-          type="button"
-          disabled={pending}
-          onClick={() => handleSubmit(false)}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-5 py-2.5 font-bold text-slate-700 hover:bg-slate-50 transition"
-        >
-          <Save className="h-4 w-4 text-muted" /> Save Draft
-        </button>
-
-        <button
-          type="submit"
-          disabled={pending}
-          className="inline-flex items-center gap-2 rounded-xl bg-[var(--primary-button)] px-6 py-2.5 font-bold text-white shadow-xs hover:bg-[var(--primary-button-hover)] disabled:opacity-50 transition"
-        >
-          {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-          Submit Event for Admin Review
-        </button>
-      </div>
-    </form>
+      {/* Review Event Modal */}
+      {showPreview ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f172a]/50 p-4 backdrop-blur-xs">
+          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-line bg-white p-6 shadow-2xl space-y-3 text-xs">
+            <div className="flex items-center justify-between border-b border-line pb-3">
+              <h3 className="text-base font-black text-[var(--navy)]">Review Event</h3>
+              <button type="button" onClick={() => setShowPreview(false)} className="font-bold text-slate-600">
+                Close
+              </button>
+            </div>
+            {bannerFileId ? (
+              <img src={`/api/files/${bannerFileId}`} alt="Banner preview" className="max-h-40 w-full rounded-xl object-cover" />
+            ) : null}
+            <p className="text-sm font-bold text-[var(--navy)]">{title || "Untitled Event"}</p>
+            <p className="text-muted">{category} · {organizerName} ({organizerType})</p>
+            <p>{description}</p>
+            <p><strong>Date &amp; Time:</strong> {eventDate} {startTime} – {endDate || eventDate} {endTime}</p>
+            <p><strong>Format:</strong> {mode} {mode !== "ONLINE" ? `· ${streetAddress}, ${city}` : `· ${meetingLink}`}</p>
+            <p><strong>Entry Fee:</strong> {entryFeeType === "FREE" ? "Free" : `₹${ticketPriceInr}`}</p>
+            <p><strong>Contact:</strong> {contactInfo}</p>
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }

@@ -665,6 +665,220 @@ export async function registerLawyerAccount(input: {
   };
 }
 
+const EVENT_HOST_OTP_PURPOSE = "event-host-register";
+const EVENT_HOST_OTP_TTL_MS = 10 * 60 * 1000;
+const EVENT_HOST_OTP_COOLDOWN_MS = 30 * 1000;
+
+export async function requestEventHostRegistrationOtp(rawEmail: string, clientIp = "unknown") {
+  const email = rawEmail.toLowerCase().trim();
+  await rateLimit(`event-host-otp-ip:${clientIp}`, 20, 15 * 60 * 1000);
+  await rateLimit(`event-host-otp:${email}`, 8, 15 * 60 * 1000);
+
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) {
+    throw new AppError("An account with this email already exists.", 409, "EMAIL_IN_USE");
+  }
+
+  const recentOtp = await prisma.otpCode.findFirst({
+    where: {
+      target: email,
+      purpose: EVENT_HOST_OTP_PURPOSE,
+      createdAt: { gt: new Date(Date.now() - EVENT_HOST_OTP_COOLDOWN_MS) },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  if (recentOtp) {
+    const elapsedMs = Date.now() - recentOtp.createdAt.getTime();
+    const waitSeconds = Math.max(1, Math.ceil((EVENT_HOST_OTP_COOLDOWN_MS - elapsedMs) / 1000));
+    throw new AppError(`Please wait ${waitSeconds} seconds before requesting a new OTP.`, 429, "OTP_COOLDOWN");
+  }
+
+  const now = new Date();
+  await prisma.otpCode.updateMany({
+    where: {
+      target: email,
+      purpose: EVENT_HOST_OTP_PURPOSE,
+      consumedAt: null,
+      expiresAt: { gt: now },
+    },
+    data: { expiresAt: now },
+  });
+
+  const code = randomOtp();
+  const otpRow = await prisma.otpCode.create({
+    data: {
+      userId: null,
+      target: email,
+      purpose: EVENT_HOST_OTP_PURPOSE,
+      codeHash: hashSecret(code),
+      expiresAt: new Date(Date.now() + EVENT_HOST_OTP_TTL_MS),
+    },
+  });
+
+  const subject = "Your Fight D Fear Event Host Registration OTP";
+  const body = [
+    "Hello,",
+    "",
+    `Your 6-digit verification OTP for Fight D Fear Event Host registration is: ${code}`,
+    "",
+    "This OTP is valid for 10 minutes. Do not share it with anyone.",
+    "",
+    "Best Regards,",
+    "Fight D Fear Team",
+  ].join("\n");
+
+  let delivered = false;
+  try {
+    const result = await sendEmail(email, subject, body);
+    delivered = result.delivered;
+    if (!result.delivered && process.env.APP_ENV === "production") {
+      await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+      throw new AppError("Email service is not configured. Please contact support.", 503, "SMTP_NOT_CONFIGURED");
+    }
+  } catch (error) {
+    await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+    if (error instanceof AppError) throw error;
+    throw new AppError(
+      "Failed to send OTP email. Please check your email address or try again later.",
+      502,
+      "EMAIL_DELIVERY_FAILED",
+    );
+  }
+
+  return {
+    sent: true,
+    email,
+    cooldownSeconds: 30,
+    expiresInSeconds: 600,
+    message: "OTP has been sent to your email address. Valid for 10 minutes.",
+    ...(!delivered && process.env.NODE_ENV !== "production" ? { devOtp: code } : {}),
+  };
+}
+
+export async function verifyEventHostRegistrationOtp(rawEmail: string, code: string) {
+  const email = rawEmail.toLowerCase().trim();
+  const otp = await prisma.otpCode.findFirst({
+    where: { target: email, purpose: EVENT_HOST_OTP_PURPOSE },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (!otp || otp.consumedAt || otp.expiresAt.getTime() <= Date.now()) {
+    throw new AppError("The OTP is invalid or has expired.", 400, "INVALID_OTP");
+  }
+  if (otp.attempts >= 5) {
+    throw new AppError("Too many incorrect OTP attempts. Please request a new OTP.", 429, "OTP_ATTEMPTS_EXCEEDED");
+  }
+  if (!secretsMatch(otp.codeHash, code)) {
+    await prisma.otpCode.update({ where: { id: otp.id }, data: { attempts: { increment: 1 } } });
+    throw new AppError("Incorrect OTP. Please try again.", 400, "INVALID_OTP");
+  }
+
+  await prisma.otpCode.update({
+    where: { id: otp.id },
+    data: { consumedAt: new Date() },
+  });
+
+  const emailVerificationToken = signDoctorEmailToken(email, otp.id);
+  return {
+    verified: true,
+    email,
+    emailVerificationToken,
+    message: "Email verified successfully.",
+  };
+}
+
+export async function registerEventHostAccount(input: {
+  name: string;
+  email: string;
+  phone: string;
+  password: string;
+  confirmPassword: string;
+  emailVerificationToken: string;
+  clientIp?: string;
+}) {
+  const email = input.email.toLowerCase().trim();
+  const ip = input.clientIp || "unknown";
+  await rateLimit(`register:${ip}`, 20, 15 * 60 * 1000);
+  await rateLimit(`register-email:${email}`, 5, 15 * 60 * 1000);
+
+  const parsedToken = parseDoctorEmailToken(email, input.emailVerificationToken);
+  if (!parsedToken) {
+    throw new AppError("Please verify your email address with OTP before creating your account.", 400, "EMAIL_NOT_VERIFIED");
+  }
+  const verifiedOtp = await prisma.otpCode.findUnique({ where: { id: parsedToken.otpId } });
+  if (
+    !verifiedOtp ||
+    verifiedOtp.target !== email ||
+    verifiedOtp.purpose !== EVENT_HOST_OTP_PURPOSE ||
+    !verifiedOtp.consumedAt ||
+    verifiedOtp.consumedAt.getTime() < Date.now() - 30 * 60 * 1000
+  ) {
+    throw new AppError("Email OTP verification has expired. Please verify your email again.", 400, "EMAIL_NOT_VERIFIED");
+  }
+
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) {
+    throw new AppError("An account with this email already exists.", 409, "EMAIL_IN_USE");
+  }
+  const cleanPhone = input.phone.trim().replace(/[\s()-]/g, "");
+  const existingPhone = await prisma.user.findUnique({ where: { phone: cleanPhone } });
+  if (existingPhone) {
+    throw new AppError("An account with this phone number already exists.", 409, "PHONE_IN_USE");
+  }
+
+  const passwordHash = await hashPassword(input.password);
+
+  const user = await prisma.$transaction(async (tx) => {
+    const newUser = await tx.user.create({
+      data: {
+        name: input.name.trim(),
+        email,
+        phone: cleanPhone,
+        passwordHash,
+        role: "EVENT_HOST",
+        status: "PENDING_VERIFICATION",
+        emailVerified: true,
+        eventHostProfile: {
+          create: {
+            organization: "",
+            city: "",
+            bio: "",
+            professionalData: {
+              lastSavedStep: 0,
+              identity: {
+                fullName: input.name.trim(),
+                officialPhone: cleanPhone,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    await tx.verificationRequest.create({
+      data: { userId: newUser.id, module: "EVENTS", status: "INCOMPLETE" },
+    });
+
+    return newUser;
+  });
+
+  await notify({
+    userId: user.id,
+    type: "REGISTRATION",
+    title: "Welcome to Fight D Fear Event Host Studio",
+    body: "Your Event Host account was created. Complete your 11-section organizer profile to submit for verification.",
+    href: "/women-events/organizer/profile-completion",
+  });
+
+  await audit({ actorId: user.id, action: "REGISTER", resourceType: "User", resourceId: user.id });
+
+  return {
+    userId: user.id,
+    email: user.email,
+    message: "Your Event Host account has been created successfully! Please sign in to continue.",
+  };
+}
+
 export async function requestTrainerRegistrationOtp(rawEmail: string, clientIp = "unknown") {
   const email = rawEmail.toLowerCase().trim();
   await rateLimit(`trainer-otp-ip:${clientIp}`, 20, 15 * 60 * 1000);

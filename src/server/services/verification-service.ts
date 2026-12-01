@@ -339,6 +339,12 @@ export async function reviewVerification(input: {
           });
         }
       }
+      if (request.module === "EVENTS") {
+        await tx.eventHostProfile.updateMany({
+          where: { userId: request.userId },
+          data: { approvalAcknowledgedAt: null },
+        });
+      }
     }
     if ((status === "REJECTED" || status === "CHANGES_REQUESTED") && request.module === "LAWYERS") {
       const lp = await tx.lawyerProfile.findUnique({ where: { userId: request.userId } });

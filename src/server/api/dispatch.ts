@@ -7,13 +7,31 @@ import { clearSession } from "@/server/auth/session";
 import { readJson } from "@/server/validate";
 import { centreOtpRequestSchema, centreOtpVerifySchema, centreRegisterSchema, doctorOtpRequestSchema, doctorOtpVerifySchema, forgotSchema, lawyerOtpRequestSchema, lawyerOtpVerifySchema, lawyerRegisterSchema, loginSchema, otpRequestSchema, otpVerifySchema, profileSettingsSchema, registerSchema, resetSchema, trainerOtpRequestSchema, trainerOtpVerifySchema, trainerRegisterSchema, userOtpRequestSchema, userOtpVerifySchema, userRegisterSchema } from "@/validations/auth";
 import { availabilitySchema, centreProfileSchema, doctorAvailabilitySchema, doctorDraftProfileSchema, doctorProfileSchema, entrepreneurProfileSchema, hostProfileSchema, investorProfileSchema, lawyerDraftProfileSchema, lawyerProfileSchema, salonProfileSchema, trainerProfileSchema } from "@/validations/profiles";
-import { forgotPassword, loginAccount, registerAccount, registerCentreAccount, registerLawyerAccount, registerTrainerAccount, registerUserAccount, requestCentreRegistrationOtp, requestDoctorRegistrationOtp, requestLawyerRegistrationOtp, requestOtp, requestTrainerRegistrationOtp, requestUserRegistrationOtp, resetPassword, verifyCentreRegistrationOtp, verifyDoctorRegistrationOtp, verifyLawyerRegistrationOtp, verifyOtp, verifyTrainerRegistrationOtp, verifyUserRegistrationOtp } from "@/server/services/auth-service";
+import { forgotPassword, loginAccount, registerAccount, registerCentreAccount, registerEventHostAccount, registerLawyerAccount, registerTrainerAccount, registerUserAccount, requestCentreRegistrationOtp, requestDoctorRegistrationOtp, requestEventHostRegistrationOtp, requestLawyerRegistrationOtp, requestOtp, requestTrainerRegistrationOtp, requestUserRegistrationOtp, resetPassword, verifyCentreRegistrationOtp, verifyDoctorRegistrationOtp, verifyEventHostRegistrationOtp, verifyLawyerRegistrationOtp, verifyOtp, verifyTrainerRegistrationOtp, verifyUserRegistrationOtp } from "@/server/services/auth-service";
+import { computeEventHostCompletion, eventHostOtpRequestSchema, eventHostOtpVerifySchema, eventHostRegisterSchema, type EventHostProfessionalData } from "@/lib/event-host-profile";
 import { listDoctors, getPublicDoctor, doctorSlots, bookDoctor, saveDoctorProfile, getDoctorOnboardingDraft, saveDoctorAvailability, memberAppointments, providerAppointments, addPrescription, updatePrescription, readPrescription, doctorPracticeSummary, assertDoctorApproved, assertDoctorProfileComplete, acknowledgeDoctorApprovalPopup } from "@/server/services/doctor-service";
 import { acknowledgeLawyerPopup, assertLawyerProfileComplete, getLawyerOnboardingDraft, lawyerAppointmentAction, listLawyers, getPublicLawyer, lawyerSlots, bookLawyer, saveLawyerProfile, saveLawyerAvailability, myConsultations } from "@/server/services/lawyer-service";
 import { listTrainers, getTrainer, trainerSlots, bookTrainerSession, listClasses, bookClass, purchasePackage, saveTrainerProfile, saveTrainerAvailability, myFitness, addProgress, upsertClass, upsertPackage, deactivatePackage } from "@/server/services/fitness-service";
 import { listSalons, listStylists, getSalon, salonSlots, bookSalon, saveSalonProfile, upsertService, upsertStylist, upsertOffer } from "@/server/services/glow-service";
 import { listCentres, getCentre, enroll, myEnrollments, saveCentre, addProgram, addBatch, addInstructor, awardBelt } from "@/server/services/martial-service";
-import { listEvents, getEvent, registerForEvent, myRegistrations, cancelRegistration, saveHost, saveEvent, reviewEvent } from "@/server/services/event-service";
+import {
+  acknowledgeHostApprovalPopup,
+  cancelRegistration,
+  deleteDraftEvent,
+  getEvent,
+  getHostEvent,
+  getHostOnboardingDraft,
+  hostDashboardData,
+  listEvents,
+  myRegistrations,
+  registerForEvent,
+  reviewEvent,
+  saveEvent,
+  saveEventWizard,
+  saveHostProfile,
+  scanEventTicket,
+} from "@/server/services/event-service";
+import { eventHostProfileSaveSchema, eventWizardPayloadSchema } from "@/validations/event-host";
 import * as venture from "@/server/services/venture-service";
 import { handleFitnessApi } from "@/server/api/fitness-routes";
 import { handleMartialApi } from "@/server/api/martial-routes";
@@ -117,8 +135,8 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   }
   if (key === "GET auth/me") {
     const user = await requireUser();
-    const [verification, doctorProfile, memberProfile, martialCentre] = await Promise.all([
-      prisma.verificationRequest.findFirst({ where: { userId: user.id } }),
+    const [verification, doctorProfile, memberProfile, martialCentre, eventHostProfile] = await Promise.all([
+      prisma.verificationRequest.findFirst({ where: { userId: user.id }, include: { documents: true } }),
       user.role === "DOCTOR"
         ? prisma.doctorProfile.findUnique({ where: { userId: user.id } })
         : Promise.resolve(null),
@@ -130,6 +148,9 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
           where: { ownerId: user.id },
           select: { id: true, name: true, centreType: true, address: true, city: true, pincode: true, philosophy: true, methodology: true },
         })
+        : Promise.resolve(null),
+      user.role === "EVENT_HOST"
+        ? prisma.eventHostProfile.findUnique({ where: { userId: user.id } })
         : Promise.resolve(null),
     ]);
     const doctorProfileComplete =
@@ -156,7 +177,22 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
           martialCentre.methodology,
         )
         : undefined;
-    return { user: toPublicUser(user), verification, doctorProfileComplete, centreProfileComplete, memberProfile };
+    const eventHostCompletion =
+      user.role === "EVENT_HOST"
+        ? computeEventHostCompletion(
+            (eventHostProfile?.professionalData as EventHostProfessionalData | null) ?? null,
+            verification?.documents?.map((d) => ({ kind: d.kind, fileId: d.fileId })),
+          )
+        : undefined;
+    return {
+      user: toPublicUser(user),
+      verification,
+      doctorProfileComplete,
+      centreProfileComplete,
+      memberProfile,
+      eventHostProfileComplete: eventHostCompletion?.isComplete,
+      eventHostCompletionPct: eventHostCompletion?.percentage,
+    };
   }
   if (key === "PUT auth/me") {
     const user = await requireUser();
@@ -285,6 +321,18 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (key === "POST auth/doctor-otp/verify") {
     const body = await readJson(request, doctorOtpVerifySchema);
     return verifyDoctorRegistrationOtp(body.email, body.code);
+  }
+  if (key === "POST auth/event-host-otp/request") {
+    const body = await readJson(request, eventHostOtpRequestSchema);
+    return requestEventHostRegistrationOtp(body.email, clientIp(request));
+  }
+  if (key === "POST auth/event-host-otp/verify") {
+    const body = await readJson(request, eventHostOtpVerifySchema);
+    return verifyEventHostRegistrationOtp(body.email, body.code);
+  }
+  if (key === "POST auth/event-host/register") {
+    const body = await readJson(request, eventHostRegisterSchema);
+    return registerEventHostAccount({ ...body, clientIp: clientIp(request) });
   }
   if (key === "POST auth/otp/request") {
     const body = await readJson(request, otpRequestSchema);
@@ -571,7 +619,30 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (a === "women-events" && b && !c && method === "GET" && !["registrations", "host"].includes(b)) return getEvent(b);
   if (key === "GET women-events/registrations/me") return myRegistrations((await requireUser(["MEMBER"])).id);
   if (a === "women-events" && b === "registrations" && c && d === "cancel") return cancelRegistration((await requireUser(["MEMBER"])).id, c);
-  if (key === "POST women-events/host/profile") return saveHost((await requireUser(["EVENT_HOST"])).id, await readJson(request, hostProfileSchema));
+  if (key === "GET women-events/host/profile") return getHostOnboardingDraft((await requireUser(["EVENT_HOST"])).id);
+  if (key === "POST women-events/host/profile") {
+    return saveHostProfile((await requireUser(["EVENT_HOST"])).id, await readJson(request, eventHostProfileSaveSchema));
+  }
+  if (key === "GET women-events/host/dashboard") return hostDashboardData((await requireUser(["EVENT_HOST"])).id);
+  if (key === "POST women-events/host/acknowledge-approval") {
+    return acknowledgeHostApprovalPopup((await requireUser(["EVENT_HOST"])).id);
+  }
+  if (key === "POST women-events/host/events/wizard") {
+    return saveEventWizard(
+      (await requireUser(["EVENT_HOST"])).id,
+      await readJson(request, eventWizardPayloadSchema),
+    );
+  }
+  if (a === "women-events" && b === "host" && c === "events" && d && method === "GET") {
+    return getHostEvent((await requireUser(["EVENT_HOST"])).id, d);
+  }
+  if (a === "women-events" && b === "host" && c === "events" && d && method === "DELETE") {
+    return deleteDraftEvent((await requireUser(["EVENT_HOST"])).id, d);
+  }
+  if (key === "POST women-events/host/scan") {
+    const body = await readJson(request, z.object({ eventId: z.string().min(1), token: z.string().min(1) }));
+    return scanEventTicket((await requireUser(["EVENT_HOST"])).id, body.eventId, body.token);
+  }
   if (key === "POST women-events/host/events") return saveEvent((await requireUser(["EVENT_HOST"])).id, await readJson(request, z.object({ id: z.string().optional(), title: z.string().min(3), category: z.string().min(2), description: z.string().min(10), organizerName: z.string().min(2), startsAt: z.string(), endsAt: z.string(), mode: z.string(), venue: z.string().optional(), meetingLink: z.string().optional(), registrationDeadline: z.string(), cancellationPolicy: z.string().min(5), tickets: z.array(z.object({ name: z.string(), price: z.string(), capacity: z.number().int().positive() })).min(1), submit: z.boolean().optional() })));
   if (key === "POST women-events/host/submit") return submitForReview((await requireUser(["EVENT_HOST"])).id, "EVENTS");
 
@@ -884,6 +955,10 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     return { id: saved.id, fileName: saved.fileName };
   }
   if (a === "files" && b && method === "GET") {
+    const publicCheck = await prisma.uploadedFile.findUnique({ where: { id: b }, select: { visibility: true } });
+    if (publicCheck?.visibility === "PUBLIC") {
+      return fileResponse(b, "", false);
+    }
     const user = await requireUser();
     return fileResponse(b, user.id, isAdmin(user.role));
   }
@@ -977,21 +1052,43 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
             place_id?: string;
             formatted_address?: string;
             geometry?: { location?: { lat?: number; lng?: number } };
+            address_components?: Array<{ long_name?: string; short_name?: string; types?: string[] }>;
           }>;
         };
         if (data.status === "OK" && Array.isArray(data.results)) {
-          return data.results.slice(0, 5).map((r, idx) => ({
-            place_id: r.place_id || String(idx),
-            display_name: r.formatted_address || "",
-            lat: String(r.geometry?.location?.lat ?? ""),
-            lon: String(r.geometry?.location?.lng ?? ""),
-          }));
+          return data.results.slice(0, 5).map((r, idx) => {
+            const comps = r.address_components || [];
+            const pick = (type: string) => comps.find((c) => c.types?.includes(type))?.long_name || "";
+            return {
+              place_id: r.place_id || String(idx),
+              display_name: r.formatted_address || "",
+              lat: String(r.geometry?.location?.lat ?? ""),
+              lon: String(r.geometry?.location?.lng ?? ""),
+              components: {
+                country: pick("country"),
+                state: pick("administrative_area_level_1"),
+                city: pick("locality") || pick("administrative_area_level_2") || pick("administrative_area_level_3"),
+                pincode: pick("postal_code"),
+                streetAddress: [pick("street_number"), pick("route"), pick("sublocality_level_1")].filter(Boolean).join(", ") || r.formatted_address || "",
+              },
+            };
+          });
         }
       }
     }
+    const mapNominatimAddress = (addr?: Record<string, string>, displayName?: string) => {
+      if (!addr) return undefined;
+      return {
+        country: addr.country || "",
+        state: addr.state || addr.region || "",
+        city: addr.city || addr.town || addr.state_district || addr.county || addr.village || "",
+        pincode: addr.postcode || "",
+        streetAddress: [addr.house_number, addr.road, addr.neighbourhood, addr.suburb].filter(Boolean).join(", ") || displayName || "",
+      };
+    };
     if (q) {
       const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(q)}`,
+        `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=5&q=${encodeURIComponent(q)}`,
         {
           headers: {
             Accept: "application/json",
@@ -1000,11 +1097,24 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
         },
       );
       if (!res.ok) throw new AppError("Location search failed.", 502, "GEOCODE_FAILED");
-      return res.json();
+      const items = (await res.json()) as Array<{
+        place_id?: number | string;
+        display_name?: string;
+        lat?: string;
+        lon?: string;
+        address?: Record<string, string>;
+      }>;
+      return items.map((item) => ({
+        place_id: item.place_id ?? "",
+        display_name: item.display_name ?? "",
+        lat: item.lat ?? "",
+        lon: item.lon ?? "",
+        components: mapNominatimAddress(item.address, item.display_name),
+      }));
     }
     if (lat && lng) {
       const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}`,
+        `https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}`,
         {
           headers: {
             Accept: "application/json",
@@ -1013,9 +1123,23 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
         },
       );
       if (res.ok) {
-        const item = (await res.json()) as { place_id?: number; display_name?: string; lat?: string; lon?: string };
+        const item = (await res.json()) as {
+          place_id?: number;
+          display_name?: string;
+          lat?: string;
+          lon?: string;
+          address?: Record<string, string>;
+        };
         if (item?.display_name) {
-          return [{ place_id: item.place_id || "gps", display_name: item.display_name, lat: item.lat || lat, lon: item.lon || lng }];
+          return [
+            {
+              place_id: item.place_id || "gps",
+              display_name: item.display_name,
+              lat: item.lat || lat,
+              lon: item.lon || lng,
+              components: mapNominatimAddress(item.address, item.display_name),
+            },
+          ];
         }
       }
     }
