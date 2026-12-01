@@ -41,13 +41,24 @@ import { api } from "@/lib/api-client";
 import {
   assessTrainerProfile,
   mergeTrainerProfile,
-  type TrainerProfessionalData,
 } from "@/lib/fitness-profile";
+import type { Prisma } from "@prisma/client";
+
+type ApplicationUser = Prisma.UserGetPayload<Record<string, never>>;
+type ApplicationProfile = Prisma.FitnessTrainerProfileGetPayload<{
+  include: { packages: true; classes: true; sessions: true };
+}>;
+type ApplicationVerification = Prisma.VerificationRequestGetPayload<{
+  include: {
+    documents: { include: { file: true } };
+    history: true;
+  };
+}>;
 
 interface TrainerApplicationProps {
-  user: any;
-  profile: any;
-  verification: any;
+  user: ApplicationUser;
+  profile: ApplicationProfile | null;
+  verification: ApplicationVerification;
 }
 
 export function TrainerApplicationClient({
@@ -122,8 +133,8 @@ export function TrainerApplicationClient({
       setModalAction(null);
       setDecisionNote("");
       router.refresh();
-    } catch (err: any) {
-      push(err?.message || "Failed to submit verification decision.", "err");
+    } catch (err: unknown) {
+      push((err instanceof Error ? err.message : null) || "Failed to submit verification decision.", "err");
     } finally {
       setPending(false);
     }
@@ -269,7 +280,11 @@ export function TrainerApplicationClient({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id as any)}
+                onClick={() =>
+                  setActiveTab(
+                    tab.id as "profile" | "location" | "services" | "schedule" | "documents" | "gallery" | "history"
+                  )
+                }
                 className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
                   activeTab === tab.id
                     ? "bg-[var(--navy)] text-white shadow-sm"
@@ -612,7 +627,7 @@ export function TrainerApplicationClient({
                     </p>
                   </div>
                 ) : (
-                  verification.documents.map((doc: any) => {
+                  verification.documents.map((doc) => {
                     const file = doc.file;
                     const isPdf = file.mimeType === "application/pdf";
                     const isImage = file.mimeType.startsWith("image/");
@@ -630,7 +645,7 @@ export function TrainerApplicationClient({
                             <p className="text-xs font-bold text-[var(--navy)] truncate">{file.fileName}</p>
                             <p className="text-[11px] text-slate-400">
                               Kind: <strong className="text-slate-600">{doc.kind.toUpperCase()}</strong> · Size:{" "}
-                              {file.fileSize ? `${Math.round(file.fileSize / 1024)} KB` : file.sizeBytes ? `${Math.round(file.sizeBytes / 1024)} KB` : "2.0 MB"} · Type: {file.mimeType || "application/pdf"}
+                              {file.sizeBytes ? `${Math.round(file.sizeBytes / 1024)} KB` : "2.0 MB"} · Type: {file.mimeType || "application/pdf"}
                             </p>
                           </div>
                         </div>
@@ -717,37 +732,74 @@ export function TrainerApplicationClient({
               </div>
 
               {pData?.gallery?.images?.length ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {pData.gallery.images.map((img, i) => (
-                    <div
-                      key={img.fileId || i}
-                      onClick={() =>
-                        setPreviewDoc({
-                          fileId: img.fileId,
-                          fileName: img.caption || `Gallery Image ${i + 1}`,
-                          mimeType: "image/jpeg",
-                          isPdf: false,
-                          isImage: true,
-                        })
-                      }
-                      className="group relative cursor-pointer overflow-hidden rounded-xl border border-slate-200 bg-slate-100 aspect-video shadow-xs transition hover:shadow-md"
-                    >
-                      <img
-                        src={`/api/files/${img.fileId}`}
-                        alt={img.caption || "Studio photograph"}
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity p-2 flex items-end justify-between">
-                        <span className="text-[10px] font-bold text-white truncate">{img.caption || "Click to inspect"}</span>
-                        <Maximize2 className="h-3.5 w-3.5 text-white shrink-0" />
+                <div className="space-y-4">
+                  {(() => {
+                    const coverImg = pData.gallery.images.find((i) => i.cover);
+                    return coverImg ? (
+                      <div className="rounded-xl border border-[#fecdd3] bg-[#fff1f2]/40 p-3 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--primary-button)]">
+                            Selected Marketplace Cover Photo
+                          </span>
+                          <span className="rounded-full bg-[var(--primary-button)] px-2 py-0.5 text-[10px] font-bold text-white">
+                            Active Cover
+                          </span>
+                        </div>
+                        <div
+                          onClick={() =>
+                            setPreviewDoc({
+                              fileId: coverImg.fileId,
+                              fileName: coverImg.caption || "Selected Cover Photo",
+                              mimeType: "image/jpeg",
+                              isPdf: false,
+                              isImage: true,
+                            })
+                          }
+                          className="cursor-pointer overflow-hidden rounded-lg border border-[#fecdd3] aspect-[21/9] bg-slate-100"
+                        >
+                          <img
+                            src={`/api/files/${coverImg.fileId}`}
+                            alt={coverImg.caption || "Selected Cover Photo"}
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
                       </div>
-                      {img.cover && (
-                        <span className="absolute top-2 left-2 rounded-md bg-[var(--primary-button)] px-1.5 py-0.5 text-[9px] font-bold text-white shadow-xs">
-                          Cover
-                        </span>
-                      )}
-                    </div>
-                  ))}
+                    ) : null;
+                  })()}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {pData.gallery.images.map((img, i) => (
+                      <div
+                        key={img.fileId || i}
+                        onClick={() =>
+                          setPreviewDoc({
+                            fileId: img.fileId,
+                            fileName: img.caption || `Gallery Image ${i + 1}`,
+                            mimeType: "image/jpeg",
+                            isPdf: false,
+                            isImage: true,
+                          })
+                        }
+                        className={`group relative cursor-pointer overflow-hidden rounded-xl border bg-slate-100 aspect-video shadow-xs transition hover:shadow-md ${
+                          img.cover ? "border-[#f43f5e] ring-2 ring-[#fecdd3]" : "border-slate-200"
+                        }`}
+                      >
+                        <img
+                          src={`/api/files/${img.fileId}`}
+                          alt={img.caption || "Studio photograph"}
+                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity p-2 flex items-end justify-between">
+                          <span className="text-[10px] font-bold text-white truncate">{img.caption || "Click to inspect"}</span>
+                          <Maximize2 className="h-3.5 w-3.5 text-white shrink-0" />
+                        </div>
+                        {img.cover && (
+                          <span className="absolute top-2 left-2 rounded-md bg-[var(--primary-button)] px-1.5 py-0.5 text-[9px] font-bold text-white shadow-xs">
+                            Cover Photo
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ) : (
                 <p className="text-xs text-slate-400 py-6 text-center">No studio gallery images uploaded.</p>
@@ -771,7 +823,7 @@ export function TrainerApplicationClient({
                 {verification.history?.length === 0 ? (
                   <p className="text-xs text-slate-400">No historical status transitions recorded.</p>
                 ) : (
-                  verification.history.map((item: any, idx: number) => (
+                  verification.history.map((item, idx: number) => (
                     <div key={item.id} className="relative flex items-start gap-3 text-xs">
                       {idx !== verification.history.length - 1 && (
                         <span className="absolute left-3.5 top-6 h-full w-0.5 bg-slate-100" />
@@ -841,20 +893,22 @@ export function TrainerApplicationClient({
             </div>
 
             <div className="space-y-2 text-xs">
-              {[
-                { key: "identityReviewed", label: "Trainer identity & contact verified" },
-                { key: "credentialsVerified", label: "Certifications & registrations inspected" },
-                { key: "experienceValid", label: "Coaching experience matches claims" },
-                { key: "studioLocationVerified", label: "Studio address / delivery mode confirmed" },
-                { key: "documentsChecked", label: "Attached files opened and validated" },
-                { key: "declarationsAccepted", label: "Code of conduct & terms verified" },
-              ].map((item) => {
-                const checked = (checklist as any)[item.key];
+              {(
+                [
+                  { key: "identityReviewed", label: "Trainer identity & contact verified" },
+                  { key: "credentialsVerified", label: "Certifications & registrations inspected" },
+                  { key: "experienceValid", label: "Coaching experience matches claims" },
+                  { key: "studioLocationVerified", label: "Studio address / delivery mode confirmed" },
+                  { key: "documentsChecked", label: "Attached files opened and validated" },
+                  { key: "declarationsAccepted", label: "Code of conduct & terms verified" },
+                ] as const
+              ).map((item) => {
+                const checked = checklist[item.key];
                 return (
                   <button
                     key={item.key}
                     type="button"
-                    onClick={() => toggleChecklistItem(item.key as any)}
+                    onClick={() => toggleChecklistItem(item.key)}
                     className={`w-full flex items-center justify-between p-2.5 rounded-xl border text-left transition-all ${
                       checked
                         ? "border-emerald-200 bg-emerald-50/50 text-emerald-950 font-medium"
@@ -1066,7 +1120,10 @@ export function TrainerApplicationClient({
               <button
                 type="button"
                 onClick={() => {
-                  const decisionMap: Record<string, any> = {
+                  const decisionMap: Record<
+                    "APPROVE" | "REQUEST_CHANGES" | "REJECT" | "SUSPEND",
+                    "APPROVED" | "CHANGES_REQUESTED" | "REJECTED" | "SUSPENDED"
+                  > = {
                     APPROVE: "APPROVED",
                     REQUEST_CHANGES: "CHANGES_REQUESTED",
                     REJECT: "REJECTED",

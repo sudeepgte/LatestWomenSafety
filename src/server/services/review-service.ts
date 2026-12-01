@@ -77,14 +77,21 @@ export async function createReview(
   await notify({
     userId: booking.providerId,
     type: "GENERAL",
-    title: booking.module === "LAWYERS" ? "New client review received" : "New patient review received",
-    body: `You received a ${rating}/5 rating for appointment ${booking.id.slice(0, 10)}.`,
+    title:
+      booking.module === "FITNESS"
+        ? "You have received a new fitness review."
+        : booking.module === "LAWYERS"
+          ? "New client review received"
+          : "New patient review received",
+    body: `You received a ${rating}/5 rating for ${booking.module === "FITNESS" ? "training session" : "appointment"} ${booking.id.slice(0, 10)}.`,
     href:
       booking.module === "DOCTORS"
         ? "/doctors/dashboard/reviews"
         : booking.module === "LAWYERS"
           ? "/lawyer/dashboard/reviews"
-          : "/partner",
+          : booking.module === "FITNESS"
+            ? "/fitness/trainer/reviews"
+            : "/partner",
   }).catch(() => {});
 
   return review;

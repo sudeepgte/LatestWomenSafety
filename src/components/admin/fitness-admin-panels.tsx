@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { VerificationStatus } from "@prisma/client";
 import { prisma } from "@/server/database/prisma";
 import { formatPaise } from "@/lib/money";
 import { formatWhen } from "@/lib/time";
@@ -16,7 +17,7 @@ export async function FitnessTrainerQueue({ status }: { status?: string }) {
   const targetStatus = status || "PENDING_REVIEW";
   const [rows, pending, approved, changesRequested, rejected, suspended, total] = await Promise.all([
     prisma.verificationRequest.findMany({
-      where: { module: "FITNESS", ...(status ? { status: status as any } : {}) },
+      where: { module: "FITNESS", ...(status ? { status: status as VerificationStatus } : {}) },
       include: {
         user: {
           include: {
@@ -39,7 +40,7 @@ export async function FitnessTrainerQueue({ status }: { status?: string }) {
 
   return (
     <TrainerVerificationQueueClient
-      initialRows={rows as any}
+      initialRows={rows}
       currentStatus={targetStatus}
       summaryCounts={{
         pending,

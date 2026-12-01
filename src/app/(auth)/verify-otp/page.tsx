@@ -1,8 +1,8 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
-import { KeyRound, Mail, AlertCircle } from "lucide-react";
+import { Suspense, useEffect, useState } from "react";
+import { KeyRound, Mail, AlertCircle, CheckCircle2, RefreshCw } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
 
@@ -11,8 +11,63 @@ function OtpForm() {
   const router = useRouter();
   const push = useToasts((state) => state.push);
   const [pending, setPending] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
   const emailParam = params.get("email") || "";
-  const devOtp = params.get("devOtp");
+  const nextParam = params.get("next");
+  const [email, setEmail] = useState(emailParam);
+  const [activeDevOtp, setActiveDevOtp] = useState(params.get("devOtp") || "");
+  const [code, setCode] = useState(params.get("devOtp") || "");
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = setTimeout(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [cooldown]);
+
+  async function handleResend() {
+    if (resending || cooldown > 0) return;
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      setError("Enter your registered email address before requesting a new code.");
+      return;
+    }
+    setResending(true);
+    setError("");
+    setInfo("");
+    try {
+      const res = await api<{ sent: boolean; cooldownSeconds?: number; devOtp?: string }>("/api/auth/otp/request", {
+        method: "POST",
+        body: JSON.stringify({ email: cleanEmail, purpose: "verify-email" }),
+      });
+      setCooldown(res.cooldownSeconds || 30);
+      if (res.devOtp) {
+        setActiveDevOtp(res.devOtp);
+        setCode(res.devOtp);
+      }
+      setInfo("A new 6-digit verification code has been sent to your email address.");
+      push("Verification code resent.");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not resend verification code.";
+      setError(msg);
+      push(msg, "err");
+    } finally {
+      setResending(false);
+    }
+  }
+
+  function resolveDestination(role: string) {
+    if (nextParam && nextParam.startsWith("/")) return nextParam;
+    if (role === "MEMBER") return "/dashboard";
+    if (role === "DOCTOR") return "/doctors/profile-completion";
+    if (role === "LAWYER") return "/lawyer/profile-completion";
+    if (role === "FITNESS_TRAINER") return "/fitness/trainer/profile-completion";
+    if (role === "MARTIAL_ARTS_CENTRE") return "/centres/profile-completion";
+    if (role === "EVENT_HOST") return "/women-events/organizer/profile-completion";
+    return "/partner";
+  }
 
   return (
     <div className="space-y-6">
@@ -24,18 +79,32 @@ function OtpForm() {
         <h1 className="mt-3 text-2xl font-black text-[var(--navy)] sm:text-3xl">Verify Your Account</h1>
         <p className="mt-2 text-xs leading-relaxed text-[var(--text-gray)]">
           We sent a 6-digit confirmation code to{" "}
-          <span className="font-semibold text-[var(--navy)]">{emailParam || "your email address"}</span>.
+          <span className="font-semibold text-[var(--navy)]">{email || "your email address"}</span>.
         </p>
       </div>
 
-      {devOtp ? (
+      {activeDevOtp ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
           <div className="flex items-center gap-2 font-bold">
             <AlertCircle className="h-4 w-4 text-amber-600" />
             <span>Development Verification Passcode</span>
           </div>
-          <p className="mt-1 font-mono text-base font-bold tracking-widest text-amber-950">{devOtp}</p>
+          <p className="mt-1 font-mono text-base font-bold tracking-widest text-amber-950">{activeDevOtp}</p>
           <p className="mt-1 text-[11px] text-amber-700">Autofilled for local staging. Hidden in production environments.</p>
+        </div>
+      ) : null}
+
+      {error ? (
+        <div role="alert" className="flex items-start gap-2 rounded-xl border border-[#fecdd3] bg-[#fff1f2] p-3 text-xs font-semibold text-[#e11d48]">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      ) : null}
+
+      {info ? (
+        <div role="status" className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{info}</span>
         </div>
       ) : null}
 
@@ -43,30 +112,22 @@ function OtpForm() {
         className="space-y-4"
         onSubmit={async (event) => {
           event.preventDefault();
-          const form = new FormData(event.currentTarget);
+          if (pending) return;
           setPending(true);
+          setError("");
+          setInfo("");
           try {
             const result = await api<{ user: { role: string } }>("/api/auth/otp/verify", {
               method: "POST",
-              body: JSON.stringify({ email: form.get("email"), code: form.get("code"), purpose: "verify-email" }),
+              body: JSON.stringify({ email: email.trim(), code: code.trim(), purpose: "verify-email" }),
             });
             push("Email verified successfully.");
-            router.push(
-              result.user.role === "MEMBER"
-                ? "/dashboard"
-                : result.user.role === "DOCTOR"
-                ? "/doctors/profile-completion"
-                : result.user.role === "LAWYER"
-                ? "/lawyer/profile-completion"
-                : result.user.role === "FITNESS_TRAINER"
-                ? "/fitness/trainer/profile-completion"
-                : result.user.role === "EVENT_HOST"
-                ? "/women-events/organizer/profile-completion"
-                : "/partner"
-            );
+            router.push(resolveDestination(result.user.role));
             router.refresh();
-          } catch (error) {
-            push(error instanceof Error ? error.message : "Invalid verification code.", "err");
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : "Invalid verification code.";
+            setError(msg);
+            push(msg, "err");
           } finally {
             setPending(false);
           }
@@ -82,7 +143,8 @@ function OtpForm() {
               name="email"
               type="email"
               required
-              defaultValue={emailParam}
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
               className="has-left-icon text-sm"
               placeholder="you@example.com"
             />
@@ -101,11 +163,25 @@ function OtpForm() {
               required
               pattern="\d{6}"
               maxLength={6}
-              defaultValue={devOtp || ""}
+              value={code}
+              onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
               placeholder="123456"
               className="has-left-icon font-mono text-base tracking-widest text-[var(--navy)]"
             />
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+          <span className="text-[var(--text-gray)]">Did not receive the code?</span>
+          <button
+            type="button"
+            disabled={resending || cooldown > 0}
+            onClick={handleResend}
+            className="inline-flex items-center gap-1.5 font-bold text-[var(--primary-button)] hover:underline disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${resending ? "animate-spin" : ""}`} />
+            <span>{cooldown > 0 ? `Resend in ${cooldown}s` : resending ? "Sending…" : "Resend verification code"}</span>
+          </button>
         </div>
 
         <div className="pt-2">

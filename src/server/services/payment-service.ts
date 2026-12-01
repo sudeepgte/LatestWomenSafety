@@ -5,6 +5,8 @@ import { commissionPaise } from "@/lib/money";
 import { hmacSha256, razorpayPaymentSignature, signaturesMatch } from "@/lib/signatures";
 import { prisma } from "@/server/database/prisma";
 import { audit } from "@/server/services/audit-service";
+import { isCommissionableModule } from "@/lib/commission";
+import { resolveCommissionForOrder } from "@/server/services/commission-service";
 import { notify } from "@/server/services/notification-service";
 import { enqueue } from "@/server/services/job-service";
 import { invalidateModuleRecord } from "@/server/redis/invalidate";
@@ -19,10 +21,13 @@ export function activePaymentProvider(): "RAZORPAY" | "SANDBOX" {
   return "SANDBOX";
 }
 
-export async function commissionRateBps() {
-  const row = await prisma.platformSetting.findUnique({ where: { key: "commission_bps" } });
-  const parsed = Number(row?.value ?? "1000");
-  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 10000 ? parsed : 1000;
+export async function commissionRateBps(module: ModuleKey = "DOCTORS", referenceType?: string | null) {
+  const resolved = await resolveCommissionForOrder(prisma, {
+    module,
+    referenceType,
+    amountMinor: 0,
+  });
+  return resolved.rateBps;
 }
 
 export async function createPaymentOrder(
@@ -52,13 +57,18 @@ export async function createPaymentOrder(
       return existing;
     }
   }
+  const snapshot = await resolveCommissionForOrder(tx, {
+    module: input.module,
+    referenceType: input.referenceType,
+    amountMinor: input.amountMinor,
+  });
   return tx.paymentOrder.create({
     data: {
       userId: input.userId,
       module: input.module,
       referenceType: input.referenceType,
       amountMinor: input.amountMinor,
-      provider: input.module === "FITNESS" ? "SANDBOX" : activePaymentProvider(),
+      provider: input.module === "FITNESS" || input.module === "MARTIAL_ARTS" ? "SANDBOX" : activePaymentProvider(),
       status: input.amountMinor === 0 ? "PAID" : "CREATED",
       paidAt: input.amountMinor === 0 ? new Date() : null,
       bookingId: input.bookingId,
@@ -67,6 +77,11 @@ export async function createPaymentOrder(
       packagePurchaseId: input.packagePurchaseId,
       proposalId: input.proposalId,
       idempotencyKey: input.idempotencyKey,
+      appliedCommissionRuleId: snapshot.ruleId,
+      appliedCommissionRateBps: snapshot.rateBps,
+      appliedCommissionMinor: snapshot.commissionMinor,
+      appliedProviderShareMinor: snapshot.providerShareMinor,
+      commissionSnapshotAt: new Date(),
     },
   });
 }
@@ -95,8 +110,28 @@ export async function attachProviderOrder(order: PaymentOrder) {
 }
 
 async function applyPaidEffects(tx: Tx, order: PaymentOrder) {
-  const rate = Number((await tx.platformSetting.findUnique({ where: { key: "commission_bps" } }))?.value ?? "1000");
-  const rateBps = Number.isInteger(rate) ? rate : 1000;
+  const hasSnapshot = typeof order.appliedCommissionRateBps === "number";
+  let rateBps: number;
+  let commissionMinor: number;
+  let commissionable = isCommissionableModule(order.module);
+
+  if (hasSnapshot) {
+    rateBps = order.appliedCommissionRateBps as number;
+    commissionMinor =
+      typeof order.appliedCommissionMinor === "number"
+        ? order.appliedCommissionMinor
+        : commissionPaise(order.amountMinor, rateBps);
+  } else {
+    const resolved = await resolveCommissionForOrder(tx, {
+      module: order.module,
+      referenceType: order.referenceType,
+      amountMinor: order.amountMinor,
+      asOf: order.createdAt,
+    });
+    commissionable = resolved.isCommissionable;
+    rateBps = resolved.rateBps;
+    commissionMinor = resolved.commissionMinor;
+  }
 
   let providerId: string | null = null;
   let conversationToEnsure: { bookingId: string; module: ModuleKey; memberId: string; providerId: string } | null = null;
@@ -114,7 +149,12 @@ async function applyPaidEffects(tx: Tx, order: PaymentOrder) {
             nextStatus = "PENDING";
           }
         }
-        if (booking.module === "FITNESS" && (booking.resourceType === "TRAINER_SESSION" || booking.resourceType === "COACHING_SESSION")) {
+        if (
+          booking.module === "FITNESS" &&
+          (booking.resourceType === "TRAINER_SESSION" ||
+            booking.resourceType === "COACHING_SESSION" ||
+            booking.resourceType === "FITNESS_PACKAGE")
+        ) {
           nextStatus = "PENDING";
         }
         await tx.booking.update({ where: { id: booking.id }, data: { status: nextStatus } });
@@ -130,16 +170,28 @@ async function applyPaidEffects(tx: Tx, order: PaymentOrder) {
     }
   }
   if (order.enrollmentId) {
-    await tx.enrollment.updateMany({
-      where: { id: order.enrollmentId, status: "PENDING_PAYMENT" },
-      data: { status: "CONFIRMED" },
+    const updated = await tx.enrollment.updateMany({
+      where: { id: order.enrollmentId, status: "PENDING_PAYMENT", applicationStatus: "APPROVED" },
+      data: { status: "CONFIRMED", paidAt: new Date(), applicationStatus: "APPROVED" },
     });
-    if (!providerId) {
-      const enrollment = await tx.enrollment.findUnique({
-        where: { id: order.enrollmentId },
-        include: { batch: { include: { program: { include: { centre: true } } } } },
+    const enrollment = await tx.enrollment.findUnique({
+      where: { id: order.enrollmentId },
+      include: { batch: { include: { program: { include: { centre: true } } } } },
+    });
+    providerId = enrollment?.batch.program.centre.ownerId ?? providerId;
+    if (updated.count === 1 && enrollment) {
+      const confirmed = await tx.enrollment.count({
+        where: { batchId: enrollment.batchId, status: { in: ["CONFIRMED", "IN_PROGRESS", "COMPLETED"] } },
       });
-      providerId = enrollment?.batch.program.centre.ownerId ?? null;
+      const nextStatus = confirmed >= enrollment.batch.capacity
+        ? "FULL"
+        : enrollment.batch.status === "FULL" || enrollment.batch.status === "CLOSED"
+          ? enrollment.batch.status === "CLOSED" ? "CLOSED" : "ACTIVE"
+          : enrollment.batch.status;
+      await tx.batch.update({
+        where: { id: enrollment.batchId },
+        data: { enrolledCount: confirmed, status: nextStatus, active: nextStatus !== "CLOSED" },
+      });
     }
   }
   if (order.registrationId) {
@@ -171,11 +223,18 @@ async function applyPaidEffects(tx: Tx, order: PaymentOrder) {
             trainerUserId: purchase.trainerUserId || purchase.package.trainer.userId,
           },
         });
-        // Also update linked booking if any
-        await tx.booking.updateMany({
-          where: { resourceType: "FITNESS_PACKAGE", resourceId: purchase.packageId, memberId: order.userId, status: "PENDING_PAYMENT" },
-          data: { status: "PENDING" },
-        });
+        // Keep linked package enrollment booking in PENDING awaiting explicit trainer acceptance
+        if (order.bookingId) {
+          await tx.booking.updateMany({
+            where: { id: order.bookingId, status: { in: ["PENDING_PAYMENT", "CONFIRMED"] } },
+            data: { status: "PENDING" },
+          });
+        } else {
+          await tx.booking.updateMany({
+            where: { resourceType: "FITNESS_PACKAGE", resourceId: purchase.packageId, memberId: order.userId, status: "PENDING_PAYMENT" },
+            data: { status: "PENDING" },
+          });
+        }
       }
     }
   }
@@ -186,7 +245,7 @@ async function applyPaidEffects(tx: Tx, order: PaymentOrder) {
       update: {},
     });
   }
-  if (order.amountMinor > 0) {
+  if (order.amountMinor > 0 && commissionable) {
     if (!providerId) {
       providerId = await providerForOrder(tx, order);
     }
@@ -198,7 +257,7 @@ async function applyPaidEffects(tx: Tx, order: PaymentOrder) {
           providerId,
           module: order.module,
           rateBps,
-          amountMinor: commissionPaise(order.amountMinor, rateBps),
+          amountMinor: commissionMinor,
         },
         update: {},
       });
@@ -282,17 +341,86 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
             ? "/women-events/my-registrations"
             : order.module === "FITNESS"
               ? "/fitness/my-bookings"
-              : "/payments";
+              : order.module === "MARTIAL_ARTS"
+                ? "/centres/my-enrollments"
+                : "/payments";
+    const isFitnessPackage = order.module === "FITNESS" && Boolean(order.packagePurchaseId);
+    const isMartialEnrollment = order.module === "MARTIAL_ARTS" && Boolean(order.enrollmentId);
     await notify({
       userId: order.userId,
       type: "PAYMENT_SUCCESS",
       title: "Payment confirmed",
-      body:
-        order.module === "EVENTS"
-          ? "Your event ticket payment is confirmed. Your QR ticket is ready in My Event Tickets."
-          : `Your payment${order.bookingId ? ` for booking ${order.bookingId.slice(0, 10)}` : ""} was confirmed. Your consultation is now booked.`,
+      body: isFitnessPackage
+        ? "Your fitness package payment was confirmed. Your booking is awaiting trainer acceptance."
+        : isMartialEnrollment
+          ? "Your martial arts enrollment payment was verified. The enrollment is now active."
+          : order.module === "EVENTS"
+            ? "Your event ticket payment is confirmed. Your QR ticket is ready in My Event Tickets."
+            : `Your payment${order.bookingId ? ` for booking ${order.bookingId.slice(0, 10)}` : ""} was confirmed. Your consultation is now booked.`,
       href: memberHref,
+      email: !isFitnessPackage && !isMartialEnrollment,
     });
+
+    if (isMartialEnrollment) {
+      try {
+        const { buildMartialPaymentConfirmationEmail } = await import("@/server/services/invoice-service");
+        const emailData = await buildMartialPaymentConfirmationEmail(order.id);
+        if (emailData) {
+          await enqueue(
+            "EMAIL",
+            {
+              to: emailData.invoice.memberEmail,
+              subject: emailData.rendered.subject,
+              body: emailData.rendered.text,
+              html: emailData.rendered.html,
+              attachments: [emailData.rendered.attachment],
+              invoiceOrderId: order.id,
+            },
+            new Date(),
+            { jobId: `payment-invoice-email-${order.id}` },
+          );
+        }
+        const enrollment = await prisma.enrollment.findUnique({
+          where: { id: order.enrollmentId! },
+          include: { member: { select: { name: true } }, batch: { include: { program: { include: { centre: true } } } } },
+        });
+        if (enrollment) {
+          await notify({
+            userId: enrollment.batch.program.centre.ownerId,
+            type: "PAYMENT_SUCCESS",
+            title: "Enrollment payment received",
+            body: `${enrollment.member.name} completed payment for ${enrollment.batch.name}.`,
+            href: "/centres/finance",
+          });
+        }
+      } catch (err) {
+        console.error("Failed to generate martial arts payment receipt:", err);
+      }
+    }
+
+    if (isFitnessPackage) {
+      try {
+        const { buildPaymentConfirmationEmail } = await import("@/server/services/invoice-service");
+        const emailData = await buildPaymentConfirmationEmail(order.id);
+        if (emailData) {
+          await enqueue(
+            "EMAIL",
+            {
+              to: emailData.invoice.memberEmail,
+              subject: emailData.rendered.subject,
+              body: emailData.rendered.text,
+              html: emailData.rendered.html,
+              attachments: [emailData.rendered.attachment],
+              invoiceOrderId: order.id,
+            },
+            new Date(),
+            { jobId: `payment-invoice-email-${order.id}` },
+          );
+        }
+      } catch (err) {
+        console.error("Failed to generate/queue fitness package invoice email:", err);
+      }
+    }
 
     if (order.registrationId) {
       const reg = await prisma.eventRegistration.findUnique({

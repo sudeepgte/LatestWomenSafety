@@ -27,9 +27,12 @@ import {
 } from "lucide-react";
 import { formatWhen } from "@/lib/time";
 import { mergeTrainerProfile } from "@/lib/fitness-profile";
+import type { getFitnessAdminDashboardData } from "@/server/services/fitness-admin-service";
+
+type FitnessAdminDashboardData = Awaited<ReturnType<typeof getFitnessAdminDashboardData>>;
 
 interface FitnessOverviewProps {
-  initialData: any;
+  initialData: FitnessAdminDashboardData;
   currentRange: string;
 }
 
@@ -64,7 +67,7 @@ export function FitnessAdminOverviewClient({ initialData, currentRange }: Fitnes
   }
 
   // Calculate total in distribution for donut percentage
-  const totalInDistribution = distribution.reduce((acc: number, d: any) => acc + d.count, 0);
+  const totalInDistribution = distribution.reduce((acc: number, d) => acc + d.count, 0);
 
   return (
     <div className="space-y-6 pb-12">
@@ -151,7 +154,7 @@ export function FitnessAdminOverviewClient({ initialData, currentRange }: Fitnes
           </div>
 
           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 pt-1">
-            {attentionItems.map((item: any) => (
+            {attentionItems.map((item) => (
               <Link
                 key={item.id}
                 href={item.href}
@@ -337,7 +340,7 @@ export function FitnessAdminOverviewClient({ initialData, currentRange }: Fitnes
           </div>
 
           <div className="mt-5 space-y-3">
-            {distribution.map((item: any) => {
+            {distribution.map((item) => {
               const pct = totalInDistribution > 0 ? Math.round((item.count / totalInDistribution) * 100) : 0;
               return (
                 <div key={item.status} className="space-y-1">
@@ -464,7 +467,7 @@ export function FitnessAdminOverviewClient({ initialData, currentRange }: Fitnes
                     </td>
                   </tr>
                 ) : (
-                  recentApps.map((req: any) => {
+                  recentApps.map((req) => {
                     const prof = req.user.trainerProfile;
                     const pData = prof?.professionalData ? mergeTrainerProfile(prof.professionalData) : null;
                     const initials = (req.user.name || "T")
@@ -543,7 +546,7 @@ export function FitnessAdminOverviewClient({ initialData, currentRange }: Fitnes
             {activity.length === 0 ? (
               <p className="py-8 text-center text-xs text-slate-400">No fitness events logged yet.</p>
             ) : (
-              activity.map((item: any, idx: number) => (
+              activity.map((item, idx: number) => (
                 <div key={item.id} className="relative flex items-start gap-3 text-xs">
                   {idx !== activity.length - 1 && (
                     <span className="absolute left-3.5 top-6 h-full w-0.5 bg-slate-100" />

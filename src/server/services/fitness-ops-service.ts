@@ -15,6 +15,7 @@ import {
 } from "@/lib/fitness-profile";
 import { commissionPaise, formatPaise } from "@/lib/money";
 import { prisma } from "@/server/database/prisma";
+import { extractInvoiceFromSnapshot } from "@/server/services/invoice-service";
 import { sendFitnessEmail } from "@/server/email/fitness-email";
 import { audit } from "@/server/services/audit-service";
 import { requireMember } from "@/server/services/booking-service";
@@ -216,43 +217,63 @@ async function ledgerRefund(actorId: string, bookingId: string, reason: string, 
   return refund;
 }
 
+async function findLinkedPackagePurchaseId(booking: { id: string; resourceType: string; notes: string | null }) {
+  if (booking.notes?.startsWith("packagePurchase:")) {
+    const raw = booking.notes.split("\n")[0]?.replace("packagePurchase:", "").trim();
+    if (raw) return raw;
+  }
+  if (booking.resourceType === "FITNESS_PACKAGE") {
+    const order = await prisma.paymentOrder.findFirst({
+      where: { bookingId: booking.id, packagePurchaseId: { not: null } },
+      select: { packagePurchaseId: true },
+    });
+    if (order?.packagePurchaseId) return order.packagePurchaseId;
+  }
+  return null;
+}
+
+async function activatePackagePurchaseIfPending(packagePurchaseId: string | null, trainerUserId: string) {
+  if (!packagePurchaseId) return null;
+  const purchase = await prisma.packagePurchase.findUnique({
+    where: { id: packagePurchaseId },
+    include: { package: true },
+  });
+  if (!purchase || purchase.status !== "PAID_PENDING_ACCEPTANCE") return purchase;
+  const start = new Date();
+  const validityDays = purchase.package?.validityDays || 30;
+  const expiresAt = new Date(start.getTime() + validityDays * 86400000);
+  const activated = await prisma.packagePurchase.update({
+    where: { id: purchase.id },
+    data: {
+      status: "ACTIVE",
+      startsAt: start,
+      expiresAt,
+      trainerUserId: purchase.trainerUserId || trainerUserId,
+    },
+  });
+  await publishUserEvent(purchase.memberId, {
+    kind: "membership",
+    module: "FITNESS",
+    id: purchase.id,
+    status: "ACTIVE",
+  });
+  return activated;
+}
+
 export async function trainerBookingAction(userId: string, bookingId: string, action: string, body: { reason?: string; date?: string; time?: string }) {
   const { user } = await trainerOrThrow(userId);
   const booking = await prisma.booking.findFirst({ where: { id: bookingId, providerId: userId, module: "FITNESS" }, include: { member: true, paymentOrder: true } });
   if (!booking) throw new AppError("Booking not found.", 404, "NOT_FOUND");
   const reason = body.reason?.trim() || "";
+  const packagePurchaseId = await findLinkedPackagePurchaseId(booking);
 
   if (action === "approve") {
     if (booking.status !== "PENDING") throw new AppError("Only pending requests can be approved.", 409, "INVALID_STATE");
     const updated = await prisma.booking.update({ where: { id: booking.id }, data: { status: "CONFIRMED" } });
-
-    // If this booking corresponds to a package purchase, activate the membership and set validity dates now
-    let packagePurchaseId: string | null = null;
-    if (booking.notes?.startsWith("packagePurchase:")) {
-      packagePurchaseId = booking.notes.replace("packagePurchase:", "").trim();
-    } else if (booking.resourceType === "FITNESS_PACKAGE") {
-      const order = await prisma.paymentOrder.findUnique({ where: { bookingId: booking.id } });
-      if (order?.packagePurchaseId) packagePurchaseId = order.packagePurchaseId;
-    }
-
-    if (packagePurchaseId) {
-      const purchase = await prisma.packagePurchase.findUnique({ where: { id: packagePurchaseId }, include: { package: true } });
-      if (purchase) {
-        const start = new Date();
-        const validityDays = purchase.package?.validityDays || 30;
-        const expiresAt = new Date(start.getTime() + validityDays * 86400000);
-        await prisma.packagePurchase.update({
-          where: { id: purchase.id },
-          data: {
-            status: "ACTIVE",
-            startsAt: start,
-            expiresAt,
-          },
-        });
-      }
-    }
+    await activatePackagePurchaseIfPending(packagePurchaseId, userId);
 
     await notify({ userId: booking.memberId, type: "BOOKING_CONFIRMED", title: "Session approved", body: `${user.name} approved your fitness booking.`, href: "/fitness/my-bookings" });
+    await publishUserEvent(booking.memberId, { kind: "booking", module: "FITNESS", id: booking.id, status: updated.status });
     await sendFitnessEmail(booking.member.email, "Fitness booking approved", [`Dear ${booking.member.name},`, `${user.name} approved your booking ${booking.id}.`, "Payment was already recorded if this session had a fee."]);
     return updated;
   }
@@ -263,14 +284,17 @@ export async function trainerBookingAction(userId: string, bookingId: string, ac
     if (HOLDING.includes(booking.status as (typeof HOLDING)[number])) await releaseSeat(booking.resourceType, booking.resourceId);
     await prisma.slotHold.deleteMany({ where: { bookingId: booking.id } });
 
-    // Also reject linked PackagePurchase if applicable
-    if (booking.notes?.startsWith("packagePurchase:")) {
-      const pId = booking.notes.replace("packagePurchase:", "").trim();
-      await prisma.packagePurchase.updateMany({ where: { id: pId }, data: { status: "REJECTED" } });
+    if (packagePurchaseId) {
+      await prisma.packagePurchase.updateMany({
+        where: { id: packagePurchaseId, sessionsUsed: 0, status: { in: ["PENDING_PAYMENT", "PAID_PENDING_ACCEPTANCE"] } },
+        data: { status: "REJECTED" },
+      });
+      await publishUserEvent(booking.memberId, { kind: "membership", module: "FITNESS", id: packagePurchaseId, status: "REJECTED" });
     }
 
     const refund = await ledgerRefund(userId, booking.id, reason, true);
     await notify({ userId: booking.memberId, type: "BOOKING_CANCELLED", title: "Booking request declined", body: reason, href: "/fitness/my-bookings" });
+    await publishUserEvent(booking.memberId, { kind: "booking", module: "FITNESS", id: booking.id, status: updated.status });
     await sendFitnessEmail(booking.member.email, "Fitness booking declined", [`Dear ${booking.member.name},`, `${user.name} declined the booking.`, `Reason: ${reason}`, refund ? "A sandbox ledger refund was recorded for the paid amount. This is not a bank settlement." : "No captured payment was available to refund."]);
     return updated;
   }
@@ -278,10 +302,18 @@ export async function trainerBookingAction(userId: string, bookingId: string, ac
     if (reason.length < 3) throw new AppError("A cancellation reason is required.", 400, "NOTE_REQUIRED");
     if (!["PENDING", "CONFIRMED"].includes(booking.status)) throw new AppError("This booking cannot be cancelled from its current status.", 409, "INVALID_STATE");
     await prisma.booking.update({ where: { id: booking.id }, data: { status: "CANCELLED", cancelReason: reason } });
+    if (packagePurchaseId) {
+      await prisma.packagePurchase.updateMany({
+        where: { id: packagePurchaseId, sessionsUsed: 0, status: { in: ["PENDING_PAYMENT", "PAID_PENDING_ACCEPTANCE", "ACTIVE", "CONFIRMED"] } },
+        data: { status: "CANCELLED" },
+      });
+      await publishUserEvent(booking.memberId, { kind: "membership", module: "FITNESS", id: packagePurchaseId, status: "CANCELLED" });
+    }
     await releaseSeat(booking.resourceType, booking.resourceId);
     await prisma.slotHold.deleteMany({ where: { bookingId: booking.id } });
     await ledgerRefund(userId, booking.id, reason, true);
     await notify({ userId: booking.memberId, type: "BOOKING_CANCELLED", title: "Session cancelled by coach", body: reason, href: "/fitness/my-bookings" });
+    await publishUserEvent(booking.memberId, { kind: "booking", module: "FITNESS", id: booking.id, status: "CANCELLED" });
     return { ok: true };
   }
   if (action === "reschedule") {
@@ -298,18 +330,25 @@ export async function trainerBookingAction(userId: string, bookingId: string, ac
       data: { proposedStartsAt: start, proposedEndsAt: end, proposedBy: "TRAINER" },
     });
     await notify({ userId: booking.memberId, type: "BOOKING_RESCHEDULED", title: "Reschedule proposed", body: reason, href: "/fitness/my-bookings" });
+    await publishUserEvent(booking.memberId, { kind: "booking", module: "FITNESS", id: booking.id, status: updated.status });
     return updated;
   }
   if (action === "start") {
     if (booking.status !== "CONFIRMED") throw new AppError("Only a confirmed booking can be started.", 409, "INVALID_STATE");
-    return prisma.booking.update({ where: { id: booking.id }, data: { status: "IN_PROGRESS" } });
+    const updated = await prisma.booking.update({ where: { id: booking.id }, data: { status: "IN_PROGRESS" } });
+    await activatePackagePurchaseIfPending(packagePurchaseId, userId);
+    await publishUserEvent(booking.memberId, { kind: "booking", module: "FITNESS", id: booking.id, status: "IN_PROGRESS" });
+    return updated;
   }
   if (action === "complete" || action === "terminate") {
     if (booking.status !== "IN_PROGRESS" && !(action === "complete" && booking.status === "CONFIRMED")) {
       throw new AppError("This session is not in progress.", 409, "INVALID_STATE");
     }
     if (action === "terminate" && reason.length < 3) throw new AppError("A reason is required to end a session early.", 400, "NOTE_REQUIRED");
-    return prisma.booking.update({ where: { id: booking.id }, data: { status: "COMPLETED", notes: action === "terminate" ? `${booking.notes || ""}\nEnded early: ${reason}`.trim() : booking.notes } });
+    const updated = await prisma.booking.update({ where: { id: booking.id }, data: { status: "COMPLETED", notes: action === "terminate" ? `${booking.notes || ""}\nEnded early: ${reason}`.trim() : booking.notes } });
+    await activatePackagePurchaseIfPending(packagePurchaseId, userId);
+    await publishUserEvent(booking.memberId, { kind: "booking", module: "FITNESS", id: booking.id, status: "COMPLETED" });
+    return updated;
   }
   if (action === "noshow") {
     if (booking.status !== "CONFIRMED") throw new AppError("Only a confirmed booking can be marked as a no-show.", 409, "INVALID_STATE");
@@ -343,11 +382,20 @@ export async function memberCancelBooking(memberId: string, bookingId: string, r
   const booking = await prisma.booking.findFirst({ where: { id: bookingId, memberId, module: "FITNESS" }, include: { member: true } });
   if (!booking) throw new AppError("Booking not found.", 404, "NOT_FOUND");
   if (!["PENDING", "CONFIRMED", "PENDING_PAYMENT"].includes(booking.status)) throw new AppError("This booking cannot be cancelled.", 409, "INVALID_STATE");
+  const packagePurchaseId = await findLinkedPackagePurchaseId(booking);
   await prisma.booking.update({ where: { id: booking.id }, data: { status: "CANCELLED", cancelReason: reason.trim() } });
+  if (packagePurchaseId) {
+    await prisma.packagePurchase.updateMany({
+      where: { id: packagePurchaseId, sessionsUsed: 0, status: { in: ["PENDING_PAYMENT", "PAID_PENDING_ACCEPTANCE", "ACTIVE", "CONFIRMED"] } },
+      data: { status: "CANCELLED" },
+    });
+    await publishUserEvent(memberId, { kind: "membership", module: "FITNESS", id: packagePurchaseId, status: "CANCELLED" });
+  }
   await releaseSeat(booking.resourceType, booking.resourceId);
   await prisma.slotHold.deleteMany({ where: { bookingId: booking.id } });
   await ledgerRefund(memberId, booking.id, `Member cancellation: ${reason.trim()}`, false);
   await notify({ userId: booking.providerId, type: "BOOKING_CANCELLED", title: "Member cancelled a booking", body: reason.trim(), href: "/fitness/trainer/bookings" });
+  await publishUserEvent(memberId, { kind: "booking", module: "FITNESS", id: booking.id, status: "CANCELLED" });
   return { ok: true, refund: "A refund request was recorded and was not sent to a payment provider. No automatic refund percentage is applied." };
 }
 
@@ -369,15 +417,44 @@ type SessionInput = {
   bookable?: boolean;
 };
 
+function assertFutureScheduleSlot(
+  data: TrainerProfessionalData,
+  dateStr: string,
+  startTime: string,
+  endTime: string,
+) {
+  const todayIst = istDateKey(new Date());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || dateStr < todayIst) {
+    throw new AppError("Please select today or a future date.", 400, "PAST_DATE");
+  }
+  const start = istDateTime(dateStr, startTime);
+  const end = istDateTime(dateStr, endTime);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    throw new AppError("Invalid date or time format.", 400, "VALIDATION_ERROR");
+  }
+  if (start.getTime() <= Date.now()) {
+    throw new AppError("The session start time must be in the future.", 400, "PAST_TIME");
+  }
+  if (end <= start) {
+    throw new AppError("End time must be after the start time.", 400, "VALIDATION_ERROR");
+  }
+  if (isBlockedDate(data, dateStr)) {
+    throw new AppError(
+      "You have marked this date as unavailable. Update your availability before creating a session.",
+      400,
+      "BLOCKED_DATE",
+    );
+  }
+  return { start, end };
+}
+
 export async function saveCoachingSession(userId: string, input: SessionInput) {
   const { profile, data } = await trainerOrThrow(userId);
   assertCategory(input.category);
   assertDelivery(input.deliveryMode);
   if (!data.audience.delivery.includes(input.deliveryMode)) throw new AppError("This delivery mode is not on your approved profile.", 400, "DELIVERY_NOT_OFFERED");
   if (input.title.trim().length < 3 || input.description.trim().length < 10) throw new AppError("Add a title and description.", 400, "VALIDATION_ERROR");
-  const start = istDateTime(input.date, input.startTime);
-  const end = istDateTime(input.date, input.endTime);
-  if (Number.isNaN(start.getTime()) || end <= start) throw new AppError("End time must be after the start time.", 400, "VALIDATION_ERROR");
+  const { start, end } = assertFutureScheduleSlot(data, input.date, input.startTime, input.endTime);
   if (input.capacity < 1 || input.capacity > 200) throw new AppError("Capacity must be between 1 and 200.", 400, "VALIDATION_ERROR");
   const hours = withinHours(data, start, end);
   if (hours) throw new AppError(hours, 400, "OUTSIDE_HOURS");
@@ -480,6 +557,7 @@ export async function saveGroupClass(userId: string, input: ClassInput) {
   const priceMinor = parseFee(input.price);
   const days = input.days.length ? input.days : [weekdayName(istDateTime(input.startDate, input.startTime))];
   const endDate = input.endDate || input.startDate;
+  if (input.startDate < istDateKey(new Date())) throw new AppError("Please select today or a future date.", 400, "PAST_DATE");
   if (endDate < input.startDate) throw new AppError("The class end date must be on or after the start date.", 400, "VALIDATION_ERROR");
   const occurrences: Date[] = [];
   let cursorKey = input.startDate;
@@ -493,10 +571,10 @@ export async function saveGroupClass(userId: string, input: ClassInput) {
   if (!occurrences.length) throw new AppError("No class dates match the selected days.", 400, "VALIDATION_ERROR");
   const created = [];
   for (const start of occurrences) {
-    const end = istDateTime(istDateKey(start), input.endTime);
-    if (end <= start) throw new AppError("End time must be after the start time.", 400, "VALIDATION_ERROR");
+    const dateKey = istDateKey(start);
+    const { end } = assertFutureScheduleSlot(data, dateKey, input.startTime, input.endTime);
     const hours = withinHours(data, start, end);
-    if (hours) throw new AppError(`${istDateKey(start)}: ${hours}`, 400, "OUTSIDE_HOURS");
+    if (hours) throw new AppError(`${dateKey}: ${hours}`, 400, "OUTSIDE_HOURS");
     await overlaps(userId, profile.id, start, end, { classId: input.id });
     const payload = {
       title: input.title.trim(),
@@ -729,7 +807,7 @@ export async function bookWithOptions(member: { id: string; role: string; status
       throw new AppError("That membership cannot be used for a new booking.", 409, "MEMBERSHIP_UNUSABLE");
     }
     const reserved = await reservedCredits(purchase.id);
-    if (purchase.sessionsUsed + reserved >= purchase.sessionsTotal) {
+    if (purchase.sessionsTotal > 0 && purchase.sessionsUsed + reserved >= purchase.sessionsTotal) {
       throw new AppError("All remaining session credits are already reserved or used.", 409, "NO_CREDITS");
     }
   }
@@ -782,13 +860,13 @@ async function purchaseMembership(member: { id: string; role: string; status: st
     }
     if (idempotencyKey) {
       const existingOrder = await tx.paymentOrder.findUnique({ where: { idempotencyKey } });
-      if (existingOrder) return { purchaseId: existingOrder.packagePurchaseId, payment: existingOrder, reused: true };
+      if (existingOrder) return { purchaseId: existingOrder.packagePurchaseId, bookingId: existingOrder.bookingId, payment: existingOrder, reused: true };
     }
     const recent = await tx.packagePurchase.findFirst({
       where: { packageId: pack.id, memberId: member.id, status: "PENDING_PAYMENT", createdAt: { gt: new Date(Date.now() - 15 * 60 * 1000) } },
       include: { paymentOrder: true },
     });
-    if (recent?.paymentOrder) return { purchaseId: recent.id, payment: recent.paymentOrder, reused: true };
+    if (recent?.paymentOrder) return { purchaseId: recent.id, bookingId: recent.paymentOrder.bookingId, payment: recent.paymentOrder, reused: true };
     const purchase = await tx.packagePurchase.create({
       data: {
         packageId: pack.id,
@@ -910,14 +988,181 @@ async function bookPublishedSession(member: { id: string }, trainer: { id: strin
 }
 
 export async function memberFitnessHome(memberId: string) {
-  const [bookings, packages, attendance, reviews, metrics] = await Promise.all([
-    prisma.booking.findMany({ where: { memberId, module: "FITNESS" }, include: { provider: { select: { name: true } }, paymentOrder: { select: { status: true } } }, orderBy: { startsAt: "desc" } }),
-    prisma.packagePurchase.findMany({ where: { memberId }, include: { package: { include: { trainer: { include: { user: { select: { name: true, id: true } } } } } }, paymentOrder: true }, orderBy: { createdAt: "desc" } }),
-    prisma.fitnessAttendanceMark.findMany({ where: { memberId }, orderBy: { createdAt: "desc" }, take: 30 }),
-    prisma.review.findMany({ where: { authorId: memberId, module: "FITNESS" } }),
-    prisma.fitnessMetric.findMany({ where: { memberId }, orderBy: { assessedAt: "asc" } }),
+  const [bookings, packages, attendance, reviews, metrics, legacyProgress] = await Promise.all([
+    prisma.booking.findMany({
+      where: { memberId, module: "FITNESS" },
+      include: {
+        provider: {
+          select: {
+            id: true,
+            name: true,
+            trainerProfile: { select: { city: true, professionalData: true } },
+          },
+        },
+        paymentOrder: {
+          select: {
+            id: true,
+            status: true,
+            amountMinor: true,
+            provider: true,
+            providerPaymentId: true,
+            paidAt: true,
+          },
+        },
+        review: { select: { id: true } },
+      },
+      orderBy: { startsAt: "desc" },
+    }),
+    prisma.packagePurchase.findMany({
+      where: { memberId },
+      include: {
+        package: {
+          include: {
+            trainer: {
+              include: {
+                user: { select: { id: true, name: true } },
+              },
+            },
+          },
+        },
+        paymentOrder: {
+          select: {
+            id: true,
+            status: true,
+            amountMinor: true,
+            provider: true,
+            providerPaymentId: true,
+            paidAt: true,
+            bookingId: true,
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.fitnessAttendanceMark.findMany({
+      where: { memberId },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    }),
+    prisma.review.findMany({
+      where: { authorId: memberId, module: "FITNESS" },
+      include: {
+        subject: { select: { id: true, name: true } },
+        booking: { select: { id: true, resourceType: true, startsAt: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.fitnessMetric.findMany({
+      where: { memberId },
+      orderBy: { assessedAt: "asc" },
+    }),
+    prisma.fitnessProgress.findMany({
+      where: { memberId },
+      orderBy: { recordedAt: "desc" },
+    }),
   ]);
-  return { bookings, packages, attendance, reviews, metrics };
+
+  const classIds = [...new Set(bookings.filter((b) => b.resourceType === "FITNESS_CLASS").map((b) => b.resourceId).concat(attendance.filter((a) => a.resourceType === "CLASS").map((a) => a.resourceId)))];
+  const sessionIds = [...new Set(bookings.filter((b) => b.resourceType === "COACHING_SESSION").map((b) => b.resourceId).concat(attendance.filter((a) => a.resourceType === "SESSION").map((a) => a.resourceId)))];
+  const packageIds = [...new Set(bookings.filter((b) => b.resourceType === "FITNESS_PACKAGE").map((b) => b.resourceId).concat(attendance.filter((a) => a.resourceType === "PACKAGE").map((a) => a.resourceId)))];
+  const extraTrainerIds = [
+    ...new Set([
+      ...attendance.map((a) => a.trainerUserId),
+      ...metrics.map((m) => m.trainerUserId),
+      ...legacyProgress.map((p) => p.trainerId),
+      ...packages.map((p) => p.package.trainer.user.id),
+    ]),
+  ];
+
+  const [classes, sessions, extraPackages, trainerUsers] = await Promise.all([
+    classIds.length ? prisma.fitnessClass.findMany({ where: { id: { in: classIds } }, select: { id: true, title: true } }) : Promise.resolve([]),
+    sessionIds.length ? prisma.coachingSession.findMany({ where: { id: { in: sessionIds } }, select: { id: true, title: true } }) : Promise.resolve([]),
+    packageIds.length ? prisma.fitnessPackage.findMany({ where: { id: { in: packageIds } }, select: { id: true, name: true } }) : Promise.resolve([]),
+    extraTrainerIds.length
+      ? prisma.user.findMany({
+          where: { id: { in: extraTrainerIds } },
+          select: { id: true, name: true, trainerProfile: { select: { professionalData: true } } },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const classMap = new Map(classes.map((c) => [c.id, c.title]));
+  const sessionMap = new Map(sessions.map((s) => [s.id, s.title]));
+  const packageMap = new Map(extraPackages.map((p) => [p.id, p.name]));
+  const resolveTrainerPhotoUrl = (rawProfessionalData: unknown): string | null => {
+    const merged = mergeTrainerProfile(rawProfessionalData);
+    const pub = merged.publicSnapshot || merged;
+    const cover = pub.gallery.images.find((img) => img.authorized && img.cover)?.fileId
+      || pub.gallery.images.find((img) => img.authorized)?.fileId;
+    const fileId = pub.identity.photoFileId || cover || "";
+    return fileId ? `/api/media/${fileId}` : null;
+  };
+  const trainerMap = new Map(
+    trainerUsers.map((t) => [
+      t.id,
+      { name: t.name, photoUrl: resolveTrainerPhotoUrl(t.trainerProfile?.professionalData) },
+    ]),
+  );
+
+  const enrichedPackages = packages.map((p) => {
+    const trainerInfo = trainerMap.get(p.package.trainer.user.id);
+    const linkedBooking = bookings.find(
+      (b) =>
+        b.id === p.paymentOrder?.bookingId ||
+        (b.notes && b.notes.includes(`packagePurchase:${p.id}`)),
+    );
+    const invoice = extractInvoiceFromSnapshot(p.snapshot);
+    return {
+      ...p,
+      trainerPhotoUrl: trainerInfo?.photoUrl ?? null,
+      linkedBookingId: linkedBooking?.id ?? null,
+      linkedBookingStatus: linkedBooking?.status ?? null,
+      invoice,
+    };
+  });
+
+  const enrichedBookings = bookings.map((b) => {
+    let title = b.resourceType.replaceAll("_", " ");
+    if (b.resourceType === "FITNESS_CLASS") title = classMap.get(b.resourceId) || "Group Fitness Class";
+    else if (b.resourceType === "COACHING_SESSION") title = sessionMap.get(b.resourceId) || "1-on-1 Coaching Session";
+    else if (b.resourceType === "FITNESS_PACKAGE") title = packageMap.get(b.resourceId) || "Membership Package Enrolment";
+    else if (b.resourceType === "TRAINER_SESSION") title = "Personal Coaching Session";
+    return {
+      ...b,
+      title,
+      providerPhotoUrl: resolveTrainerPhotoUrl(b.provider.trainerProfile?.professionalData),
+    };
+  });
+
+  const enrichedAttendance = attendance.map((a) => {
+    let resourceTitle = a.resourceType;
+    if (a.resourceType === "PACKAGE") resourceTitle = packageMap.get(a.resourceId) || "Package Check-In";
+    else if (a.resourceType === "CLASS") resourceTitle = classMap.get(a.resourceId) || "Group Class";
+    else if (a.resourceType === "SESSION") resourceTitle = sessionMap.get(a.resourceId) || "Training Session";
+    const trainerInfo = trainerMap.get(a.trainerUserId);
+    return {
+      ...a,
+      resourceTitle,
+      trainerName: trainerInfo?.name || "Coach",
+    };
+  });
+
+  const enrichedMetrics = metrics.map((m) => ({
+    ...m,
+    trainerName: trainerMap.get(m.trainerUserId)?.name || "Coach",
+  }));
+
+  return {
+    bookings: enrichedBookings,
+    packages: enrichedPackages,
+    attendance: enrichedAttendance,
+    reviews,
+    metrics: enrichedMetrics,
+    legacyProgress: legacyProgress.map((lp) => ({
+      ...lp,
+      trainerName: trainerMap.get(lp.trainerId)?.name || "Coach",
+    })),
+  };
 }
 
 export async function rosterFor(userId: string, resourceType: string, resourceId: string, date: string) {
@@ -1054,57 +1299,114 @@ export async function closeQrWindow(userId: string, occurrenceKey: string) {
 export async function memberQrCheckIn(memberId: string, rawToken: string) {
   const cleanInput = rawToken.trim();
   const token = cleanInput.replace(/^fdf-fit:/, "");
-  
-  // 1. Check if token matches a live dynamic QR window
-  let window = await prisma.fitnessQrWindow.findUnique({ where: { tokenHash: hashToken(token) } });
-  
-  let targetTrainerUserId: string = "";
-  let targetOccurrenceKey: string = "";
-  let targetResourceType: string = "";
-  let targetResourceId: string = "";
 
-  if (window && !window.revokedAt && window.expiresAt.getTime() >= Date.now()) {
+  // 1. Check if token matches a live dynamic QR window
+  const window = await prisma.fitnessQrWindow.findUnique({ where: { tokenHash: hashToken(token) } });
+
+  let targetTrainerUserId = "";
+  let targetOccurrenceKey = "";
+  let targetResourceType = "";
+  let targetResourceId = "";
+
+  if (window) {
+    if (window.revokedAt) {
+      throw new AppError("This attendance check-in window has been closed by the trainer.", 409, "WINDOW_CLOSED");
+    }
+    if (window.expiresAt.getTime() < Date.now()) {
+      throw new AppError("This dynamic check-in QR has expired. Ask your coach to generate a new check-in code.", 409, "WINDOW_EXPIRED");
+    }
     targetTrainerUserId = window.trainerUserId;
     targetOccurrenceKey = window.occurrenceKey;
     targetResourceType = window.resourceType;
     targetResourceId = window.resourceId;
   } else {
     // 2. Check if cleanInput matches a package reference code (e.g. PKG-FIT-XXXXXX)
+    const normalizedRef = cleanInput.toUpperCase();
     const matchedPackage = await prisma.fitnessPackage.findFirst({
-      where: { reference: cleanInput, active: true },
+      where: { reference: normalizedRef },
       include: { trainer: true },
     });
     if (!matchedPackage) {
       throw new AppError("This QR code or package code is invalid or expired.", 400, "INVALID_QR");
     }
     targetTrainerUserId = matchedPackage.trainer.userId;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = istDateKey(new Date());
     targetOccurrenceKey = `PACKAGE:${matchedPackage.id}:${today}`;
     targetResourceType = "PACKAGE";
     targetResourceId = matchedPackage.id;
   }
 
   const member = await prisma.user.findUnique({ where: { id: memberId } });
-  if (!member || member.role !== "MEMBER" || member.status !== "ACTIVE") throw new AppError("An active member account is required.", 403, "FORBIDDEN");
+  if (!member || member.role !== "MEMBER" || member.status !== "ACTIVE") {
+    throw new AppError("An active member account is required.", 403, "FORBIDDEN");
+  }
 
   const result = await prisma.$transaction(async (tx) => {
-    const existing = await tx.fitnessAttendanceMark.findUnique({ where: { memberId_occurrenceKey: { memberId, occurrenceKey: targetOccurrenceKey } } });
-    if (existing) throw new AppError("You have already checked in for this session today.", 409, "DUPLICATE_CHECKIN");
-    
-    // Find active membership with this trainer
-    const purchase = await tx.packagePurchase.findFirst({
+    const existing = await tx.fitnessAttendanceMark.findUnique({
+      where: { memberId_occurrenceKey: { memberId, occurrenceKey: targetOccurrenceKey } },
+    });
+    if (existing) {
+      throw new AppError("You have already checked in for this session today.", 409, "DUPLICATE_CHECKIN");
+    }
+
+    // Load all member purchases for this package/trainer to give precise eligibility diagnostics
+    const candidatePurchases = await tx.packagePurchase.findMany({
       where: {
         memberId,
         trainerUserId: targetTrainerUserId,
-        status: { in: ["ACTIVE", "CONFIRMED"] },
         ...(targetResourceType === "PACKAGE" ? { packageId: targetResourceId } : {}),
       },
-      orderBy: { expiresAt: "asc" },
+      orderBy: [{ createdAt: "desc" }],
     });
-    if (!purchase || !membershipOpen(purchase)) throw new AppError("No active membership credit is available for this package or coach.", 409, "NO_CREDITS");
+
+    const purchase = candidatePurchases.find((item) => membershipOpen(item));
+    if (!purchase) {
+      const latest = candidatePurchases[0];
+      if (!latest) {
+        throw new AppError("No active membership credit is available for this package or coach.", 409, "NO_CREDITS");
+      }
+      if (latest.status === "PAID_PENDING_ACCEPTANCE") {
+        throw new AppError(
+          "Your payment is confirmed. Check-in will become available after your Trainer accepts the membership.",
+          409,
+          "MEMBERSHIP_PENDING_ACCEPTANCE",
+        );
+      }
+      if (latest.status === "PENDING_PAYMENT") {
+        throw new AppError(
+          "Payment for this membership is still pending. Complete checkout before checking in.",
+          409,
+          "PAYMENT_PENDING",
+        );
+      }
+      if (latest.status === "REJECTED" || latest.status === "CANCELLED") {
+        throw new AppError(
+          "This membership was declined or cancelled and cannot be used for check-in.",
+          409,
+          "MEMBERSHIP_INACTIVE",
+        );
+      }
+      if (latest.expiresAt && latest.expiresAt.getTime() < Date.now()) {
+        throw new AppError(
+          `Your membership expired on ${latest.expiresAt.toLocaleDateString("en-IN")}. Renew or purchase a new package to check in.`,
+          409,
+          "MEMBERSHIP_EXPIRED",
+        );
+      }
+      if (latest.status === "EXHAUSTED" || (latest.sessionsTotal > 0 && latest.sessionsUsed >= latest.sessionsTotal)) {
+        throw new AppError(
+          "All session credits for this membership have been used (0 credits remaining).",
+          409,
+          "CREDITS_EXHAUSTED",
+        );
+      }
+      throw new AppError("No active membership credit is available for this package or coach.", 409, "NO_CREDITS");
+    }
 
     if (targetResourceType === "CLASS" || targetResourceType === "SESSION") {
-      const booking = await tx.booking.findFirst({ where: { memberId, providerId: targetTrainerUserId, resourceId: targetResourceId, status: { in: ["CONFIRMED", "IN_PROGRESS"] } } });
+      const booking = await tx.booking.findFirst({
+        where: { memberId, providerId: targetTrainerUserId, resourceId: targetResourceId, status: { in: ["CONFIRMED", "IN_PROGRESS"] } },
+      });
       if (!booking) throw new AppError("You are not enrolled in this session.", 403, "NOT_ENROLLED");
     }
 
@@ -1118,7 +1420,7 @@ export async function memberQrCheckIn(memberId: string, rawToken: string) {
         resourceId: targetResourceId,
         packagePurchaseId: purchase.id,
         status: "PRESENT",
-        method: cleanInput.startsWith("PKG-FIT-") ? "MANUAL" : "QR",
+        method: targetResourceType === "PACKAGE" ? "MANUAL" : "QR",
         checkInAt: new Date(),
         creditApplied: true,
         recordedBy: memberId,
@@ -1126,7 +1428,7 @@ export async function memberQrCheckIn(memberId: string, rawToken: string) {
     });
     const balance = await tx.packagePurchase.findUnique({ where: { id: purchase.id } });
     const isUnlimited = balance?.sessionsTotal === 0;
-    const remaining = isUnlimited ? 999999 : (balance?.sessionsTotal || 0) - (balance?.sessionsUsed || 0);
+    const remaining = isUnlimited ? 999999 : Math.max(0, (balance?.sessionsTotal || 0) - (balance?.sessionsUsed || 0));
     return { mark, remaining, isUnlimited };
   });
 
@@ -1166,7 +1468,7 @@ export async function saveClientMetric(userId: string, input: {
     if (value < min || value > max) throw new AppError(`${label} is outside the allowed range.`, 400, "VALIDATION_ERROR");
     return Math.round(value * factor);
   }
-  return prisma.fitnessMetric.create({
+  const metric = await prisma.fitnessMetric.create({
     data: {
       trainerUserId: userId,
       memberId: input.memberId,
@@ -1180,6 +1482,15 @@ export async function saveClientMetric(userId: string, input: {
       notes: input.notes?.trim().slice(0, 1000) || "",
     },
   });
+  const trainerUser = await prisma.user.findUnique({ where: { id: userId }, select: { name: true } });
+  await notify({
+    userId: input.memberId,
+    type: "GENERAL",
+    title: "Your Fitness Progress Has Been Updated",
+    body: `Coach ${trainerUser?.name || "Your trainer"} recorded a new fitness progress update. View your fitness journey to see the latest details.`,
+    href: "/fitness/my-bookings#my-progress",
+  }).catch((err) => console.error("Progress notification failed:", err));
+  return metric;
 }
 
 export async function listClientMetrics(userId: string, memberId?: string) {
@@ -1204,14 +1515,18 @@ export async function trainerFinance(userId: string) {
     },
     orderBy: { createdAt: "desc" },
   });
-  const rateRow = await prisma.platformSetting.findUnique({ where: { key: "commission_bps" } });
-  const fitnessRate = await prisma.platformSetting.findUnique({ where: { key: "fitness_commission_bps" } });
+  const { resolveCommissionForOrder } = await import("@/server/services/commission-service");
+  const resolvedFitnessCommission = await resolveCommissionForOrder(prisma, {
+    module: "FITNESS",
+    referenceType: "ALL",
+    amountMinor: 0,
+  });
   let gross = 0;
   let fees = 0;
   let refunds = 0;
   for (const order of orders) {
     if (order.status === "PAID" || order.status === "PARTIALLY_REFUNDED" || order.status === "REFUNDED") gross += order.amountMinor;
-    fees += order.commission?.amountMinor || 0;
+    fees += order.commission?.amountMinor || order.appliedCommissionMinor || 0;
     refunds += order.refunds.filter((refund) => refund.status === "REFUNDED").reduce((sum, refund) => sum + refund.amountMinor, 0);
   }
   return {
@@ -1220,10 +1535,13 @@ export async function trainerFinance(userId: string) {
     refundMinor: refunds,
     netMinor: gross - fees - refunds,
     settlement: "No payout has been settled. Amounts are calculated receivables.",
-    rateSource: fitnessRate ? "fitness_commission_bps" : rateRow ? "commission_bps" : "platform default used by the existing payment service",
-    rateBps: Number(fitnessRate?.value || rateRow?.value || 1000),
+    rateSource:
+      resolvedFitnessCommission.source === "PLATFORM_SETTING"
+        ? "platform default used by the existing payment service"
+        : `CommissionRule v${resolvedFitnessCommission.version ?? 1} (${resolvedFitnessCommission.serviceType})`,
+    rateBps: resolvedFitnessCommission.rateBps,
     orders,
-    rateKnown: Boolean(fitnessRate || rateRow),
+    rateKnown: true,
   };
 }
 
@@ -1255,7 +1573,7 @@ export async function submitFitnessReview(memberId: string, bookingId: string, r
   if (!booking) throw new AppError("You can review a session after it is completed.", 403, "NOT_ELIGIBLE");
   const { createReview } = await import("@/server/services/review-service");
   const review = await createReview(memberId, bookingId, rating, comment);
-  await notify({ userId: booking.providerId, type: "GENERAL", title: "New client review", body: "A member reviewed a completed session.", href: "/fitness/trainer/reviews" });
+  await invalidateMarketplace("fitness", booking.providerId);
   return review;
 }
 

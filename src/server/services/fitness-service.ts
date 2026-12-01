@@ -88,9 +88,31 @@ async function loadTrainer(userId: string) {
   };
 }
 
+function toCalendarDateInTz(dateInput: Date | string, timeZone = "Asia/Kolkata"): string {
+  const date = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+function isTrainerDateBlocked(professionalData: unknown, startsAt: Date | string): boolean {
+  const data = mergeTrainerProfile(professionalData);
+  const targetDate = toCalendarDateInTz(startsAt, "Asia/Kolkata");
+  if (!targetDate) return false;
+  if (data.availability.blockedDates.includes(targetDate)) return true;
+  return data.availability.leaves.some(
+    (leave) => leave.from && leave.to && targetDate >= leave.from && targetDate <= leave.to
+  );
+}
+
 export async function trainerSlots(userId: string) {
   const trainer = await getTrainer(userId);
-  return openSlots(userId, trainer.id);
+  const slots = await openSlots(userId, trainer.id);
+  return slots.filter((slot) => !isTrainerDateBlocked(trainer.professionalData, slot.start));
 }
 
 export async function bookTrainerSession(input: {
@@ -103,6 +125,9 @@ export async function bookTrainerSession(input: {
   const trainer = await getTrainer(input.trainerUserId);
   if (!trainer.onlineActive) {
     throw new AppError("This coach is offline and is not accepting new personal-session requests. Existing bookings stay in place.", 409, "COACH_OFFLINE");
+  }
+  if (isTrainerDateBlocked(trainer.professionalData, input.startsAt)) {
+    throw new AppError("The trainer is unavailable on the selected date. Please choose another available date.", 409, "TRAINER_UNAVAILABLE_DATE");
   }
   return bookFixedSlot({
     module: "FITNESS",

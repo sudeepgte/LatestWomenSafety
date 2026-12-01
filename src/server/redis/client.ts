@@ -6,9 +6,23 @@ const globalRedis = globalThis as unknown as {
   fdfSubscriber?: Redis;
 };
 
+const lastErrorLogAt = new Map<string, number>();
+const ERROR_LOG_COOLDOWN_MS = 30_000;
+
 function attachErrorHandler(client: Redis, label: string) {
   client.on("error", (error: Error) => {
-    console.error(`Redis ${label}: ${error.message}`);
+    const now = Date.now();
+    const key = `${label}:${error.message}`;
+    const last = lastErrorLogAt.get(key) ?? 0;
+    if (now - last >= ERROR_LOG_COOLDOWN_MS) {
+      lastErrorLogAt.set(key, now);
+      console.error(`Redis ${label}: ${error.message}`);
+    }
+  });
+  client.on("ready", () => {
+    for (const key of lastErrorLogAt.keys()) {
+      if (key.startsWith(`${label}:`)) lastErrorLogAt.delete(key);
+    }
   });
 }
 
@@ -66,7 +80,7 @@ export function noteCommandFailure(error: unknown) {
   const client = globalRedis.fdfRedis;
   if (!client) return;
   globalRedis.fdfRedis = undefined;
-  unavailableUntil = 0;
+  unavailableUntil = Date.now() + 5000;
   client.disconnect();
 }
 

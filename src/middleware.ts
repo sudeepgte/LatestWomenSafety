@@ -29,6 +29,8 @@ const PUBLIC_EXACT_ROUTES = new Set([
   "/salons/register",
   "/centres/login",
   "/centres/registerCentre",
+  "/martial-arts/centre/login",
+  "/martial-arts/centre/register",
   "/women-events/host/login",
   "/women-events/host/register",
   "/entrepreneur/login",

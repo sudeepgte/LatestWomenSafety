@@ -28,6 +28,7 @@ import { memberSummary } from "@/server/services/member-service";
 import { prisma } from "@/server/database/prisma";
 import { DashboardProfilePopup } from "@/components/member/dashboard-profile-popup";
 import { MODULES } from "@/config/modules";
+import { ExploreServicesLink } from "@/components/navigation/explore-services-link";
 
 export const dynamic = "force-dynamic";
 
@@ -112,13 +113,12 @@ export default async function DashboardPage() {
             </p>
 
             <div className="mt-5 flex flex-wrap items-center gap-3">
-              <Link
-                href="/doctors"
+              <ExploreServicesLink
                 className="inline-flex items-center justify-center rounded-xl bg-[#f43f5e] px-4.5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#e11d48] transition group"
               >
                 <span>Explore Services</span>
                 <ArrowRight className="ml-1.5 h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-              </Link>
+              </ExploreServicesLink>
               <Link
                 href="/doctors/myAppointments"
                 className="inline-flex items-center justify-center rounded-xl border border-[#e2e8f0] bg-white px-4 py-2.5 text-xs font-bold text-[#0f172a] shadow-2xs hover:bg-[#f8fafc] transition"
@@ -584,7 +584,10 @@ export default async function DashboardPage() {
       </div>
 
       {/* 5. EXPLORE ALL EIGHT SERVICES BENTO DISCOVERY */}
-      <section className="rounded-3xl border border-[#e2e8f0] bg-white p-6 shadow-xs">
+      <section
+        id="explore-services"
+        className="scroll-mt-20 rounded-3xl border border-[#e2e8f0] bg-white p-6 shadow-xs"
+      >
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-[#f1f5f9] pb-4 mb-6">
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#f43f5e] uppercase tracking-wider">

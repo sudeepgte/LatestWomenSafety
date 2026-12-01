@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import {
+  Award,
   Dumbbell,
   Activity,
   Bell,
@@ -20,6 +21,7 @@ import {
   PanelLeft,
   PlusSquare,
   Receipt,
+  Shield,
   ShieldCheck,
   Star,
   Stethoscope,
@@ -58,6 +60,9 @@ const ICONS: Record<string, LucideIcon> = {
   packages: Wallet,
   attendance: ClipboardList,
   progress: Activity,
+  shield: Shield,
+  students: Users,
+  grading: Award,
 };
 
 function isActive(pathname: string, href: string) {
@@ -68,7 +73,8 @@ function isActive(pathname: string, href: string) {
     href === "/partner" ||
     href === "/women-events/organizer/dashboard" ||
     href === "/fitness/trainer/dashboard" ||
-    href === "/entrepreneur/dashboard"
+    href === "/entrepreneur/dashboard" ||
+    href === "/centres/dashboard"
   ) {
     return pathname === href;
   }
@@ -107,6 +113,7 @@ export function DashboardShell({
   const lockedSet = new Set(lockedHrefs || []);
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const [lockNotice, setLockNotice] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const sections = groups?.length ? groups : [{ label: "", items: links }];
   const current = sections.flatMap((section) => section.items).find((item) => isActive(pathname, item.href));
@@ -154,18 +161,19 @@ export function DashboardShell({
                   const isLocked = lockedSet.has(item.href);
                   if (isLocked) {
                     return (
-                      <span
+                      <button
                         key={item.href + item.label}
-                        aria-disabled="true"
+                        type="button"
                         title="Available after administrator approval"
-                        className="flex min-h-9 cursor-not-allowed items-center justify-between gap-2 rounded-xl px-3 text-sm font-medium text-[var(--text-muted)] opacity-55 select-none"
+                        onClick={() => setLockNotice(true)}
+                        className="flex min-h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 text-left text-sm font-medium text-[var(--text-muted)] opacity-70"
                       >
                         <span className="flex items-center gap-2.5 min-w-0">
                           {Icon ? <Icon className="h-4 w-4 shrink-0" aria-hidden="true" /> : null}
                           <span className={collapsed ? "lg:sr-only" : "truncate"}>{item.label}</span>
                         </span>
                         {!collapsed ? <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : null}
-                      </span>
+                      </button>
                     );
                   }
                   return (
@@ -241,6 +249,15 @@ export function DashboardShell({
         </header>
         <div className="px-4 py-6 lg:px-8 lg:py-8">{children}</div>
       </div>
+      {lockNotice ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-[#0f172a]/45 p-4" role="dialog" aria-modal="true" aria-labelledby="lock-title">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+            <h2 id="lock-title" className="text-lg font-bold text-[#0f172a]">Verification required</h2>
+            <p className="mt-2 text-sm leading-6 text-[#334155]">This workspace stays locked until an administrator approves the profile. You can still complete your profile and review the submitted application.</p>
+            <button type="button" className="mt-5 rounded-xl bg-[#f43f5e] px-4 py-2 text-sm font-semibold text-white" onClick={() => setLockNotice(false)}>Close</button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

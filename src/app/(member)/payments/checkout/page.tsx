@@ -35,6 +35,19 @@ type Order = {
     startsAt: string | null;
     mode: string | null;
   } | null;
+  martialSummary?: {
+    enrollmentId: string;
+    reference: string;
+    centreName: string;
+    centreCity: string;
+    batchName: string;
+    discipline: string;
+    trainingMode: string;
+    monthlyFeeMinor: number;
+    admissionFeeMinor: number;
+    trial: boolean;
+    enrollmentStatus: string;
+  } | null;
 };
 
 declare global {
@@ -174,32 +187,43 @@ function CheckoutForm() {
 
   const isEventOrder = order?.module === "EVENTS";
   const isFitnessOrder = !isEventOrder && (order?.module === "FITNESS" || Boolean(order?.fitnessSummary));
-  const isLawyerOrder = !isEventOrder && !isFitnessOrder && (order?.module === "LAWYERS" || Boolean(order?.booking?.provider.lawyerProfile));
-  const providerTitle = isFitnessOrder ? "Coach" : isLawyerOrder ? "Advocate" : "Doctor";
-  const specialtyLabel = isFitnessOrder ? order?.fitnessSummary?.service : isLawyerOrder
-    ? order?.booking?.provider.lawyerProfile?.practiceAreas
-    : order?.booking?.provider.doctorProfile?.specialization;
+  const isMartialOrder = !isEventOrder && (order?.module === "MARTIAL_ARTS" || Boolean(order?.martialSummary));
+  const isLawyerOrder = !isEventOrder && !isFitnessOrder && !isMartialOrder && (order?.module === "LAWYERS" || Boolean(order?.booking?.provider.lawyerProfile));
+  const providerTitle = isMartialOrder ? "Centre" : isFitnessOrder ? "Coach" : isLawyerOrder ? "Advocate" : "Doctor";
+  const specialtyLabel = isMartialOrder
+    ? order?.martialSummary?.discipline
+    : isFitnessOrder
+      ? order?.fitnessSummary?.service
+      : isLawyerOrder
+        ? order?.booking?.provider.lawyerProfile?.practiceAreas
+        : order?.booking?.provider.doctorProfile?.specialization;
   const appointmentsHref = isEventOrder
     ? "/women-events/my-registrations"
-    : isFitnessOrder
-      ? "/fitness/my-bookings"
-      : isLawyerOrder
-        ? "/lawyers/consultations"
-        : "/doctors/myAppointments";
+    : isMartialOrder
+      ? "/centres/my-enrollments"
+      : isFitnessOrder
+        ? "/fitness/my-bookings"
+        : isLawyerOrder
+          ? "/lawyers/consultations"
+          : "/doctors/myAppointments";
   const successTitle = isEventOrder
     ? "Event Tickets Booked Successfully!"
-    : isFitnessOrder
-      ? order?.fitnessSummary?.acceptanceRequired
-        ? "Payment recorded"
-        : "Fitness purchase recorded"
-      : "Appointment Booked Successfully!";
+    : isMartialOrder
+      ? "Enrollment Confirmed Successfully!"
+      : isFitnessOrder
+        ? order?.fitnessSummary?.acceptanceRequired
+          ? "Payment recorded"
+          : "Fitness purchase recorded"
+        : "Appointment Booked Successfully!";
   const successBody = isEventOrder
     ? "Your event registration and payment are confirmed. Your QR ticket is now available in My Event Tickets."
-    : isFitnessOrder
-      ? order?.fitnessSummary?.acceptanceRequired
-        ? "Payment is confirmed. This session stays pending until the coach accepts it."
-        : "Payment is confirmed and your fitness purchase was updated."
-      : `Your appointment has been successfully booked and payment has been received. Your ${providerTitle.toLowerCase()} has been notified about your appointment.`;
+    : isMartialOrder
+      ? `Your martial arts enrollment payment for ${order?.martialSummary?.batchName || "your batch"} at ${order?.martialSummary?.centreName || "the centre"} is verified and your seat is active.`
+      : isFitnessOrder
+        ? order?.fitnessSummary?.acceptanceRequired
+          ? "Payment is confirmed. This session stays pending until the coach accepts it."
+          : "Payment is confirmed and your fitness purchase was updated."
+        : `Your appointment has been successfully booked and payment has been received. Your ${providerTitle.toLowerCase()} has been notified about your appointment.`;
 
   return (
     <>
@@ -232,6 +256,31 @@ function CheckoutForm() {
               <div>
                 <dt className="text-muted">Appointment ID</dt>
                 <dd className="font-mono text-xs">{order.booking.id}</dd>
+              </div>
+            </dl>
+          ) : order?.martialSummary ? (
+            <dl className="mt-5 grid gap-3 text-sm">
+              <div>
+                <dt className="text-muted">Martial Arts Centre</dt>
+                <dd className="font-semibold">{order.martialSummary.centreName} ({order.martialSummary.centreCity})</dd>
+              </div>
+              <div>
+                <dt className="text-muted">Program &amp; Batch</dt>
+                <dd className="font-semibold">{order.martialSummary.batchName} · {order.martialSummary.discipline}</dd>
+              </div>
+              <div>
+                <dt className="text-muted">Training Mode</dt>
+                <dd className="font-semibold">{order.martialSummary.trainingMode}</dd>
+              </div>
+              <div>
+                <dt className="text-muted">Fee Breakdown (Initial Cycle)</dt>
+                <dd className="font-semibold">
+                  Monthly ₹{(order.martialSummary.monthlyFeeMinor / 100).toFixed(2)} + One-time Admission ₹{(order.martialSummary.admissionFeeMinor / 100).toFixed(2)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted">Enrollment Reference</dt>
+                <dd className="font-mono text-xs">{order.martialSummary.reference}</dd>
               </div>
             </dl>
           ) : (
@@ -326,16 +375,26 @@ function CheckoutForm() {
                 <dd className="font-bold text-emerald-700">{order.status}</dd>
               </div>
             </dl>
-            <div className="mt-6">
+            <div className="mt-6 space-y-2.5">
+              {((isFitnessOrder && order.fitnessSummary?.referenceType === "FITNESS_PACKAGE") || isMartialOrder) && (
+                <a
+                  href={`/api/payments/orders/${order.id}/invoice`}
+                  className="inline-flex w-full min-h-[42px] items-center justify-center rounded-xl border border-[#fecdd3] bg-[#fff1f2] text-sm font-bold text-[#e11d48] hover:bg-[#ffe4e6] transition"
+                >
+                  {isMartialOrder ? "Download Payment Receipt (PDF)" : "Download PDF Invoice"}
+                </a>
+              )}
               <Link
                 href={appointmentsHref}
                 className="bg-brand inline-flex w-full min-h-[44px] items-center justify-center text-sm font-bold"
               >
                 {isEventOrder
                   ? "View My Event Tickets"
-                  : isFitnessOrder
-                    ? "View fitness bookings"
-                    : "View My Appointments"}
+                  : isMartialOrder
+                    ? "View My Enrollments"
+                    : isFitnessOrder
+                      ? "View fitness bookings"
+                      : "View My Appointments"}
               </Link>
             </div>
           </div>

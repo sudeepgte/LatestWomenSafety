@@ -17,12 +17,13 @@ import {
   ChartNoAxesCombined,
   ArrowRight,
   ShieldCheck,
+  type LucideIcon,
 } from "lucide-react";
 import { MODULES } from "@/config/modules";
 import { BrandLogo } from "@/components/common/brand-logo";
 import type { PublicUser } from "@/server/auth/session";
 
-const MODULE_NAV_ICONS: Record<string, any> = {
+const MODULE_NAV_ICONS: Record<string, LucideIcon> = {
   DOCTORS: Stethoscope,
   LAWYERS: Scale,
   FITNESS: Dumbbell,

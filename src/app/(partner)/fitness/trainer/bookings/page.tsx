@@ -18,7 +18,7 @@ export default async function BookingsPage({ searchParams }: { searchParams: Pro
 
   const countMap: Record<string, number> = {};
   if (data.counts && Array.isArray(data.counts)) {
-    data.counts.forEach((item: any) => {
+    data.counts.forEach((item) => {
       countMap[item.status] = item._count;
     });
   }

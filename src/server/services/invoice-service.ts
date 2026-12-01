@@ -1,0 +1,396 @@
+import type { Prisma } from "@prisma/client";
+import { AppError } from "@/lib/errors";
+import { formatPaise } from "@/lib/money";
+import { prisma } from "@/server/database/prisma";
+import { renderBrandedEmail, resolveAppOrigin } from "@/server/email/branded-template";
+import { sendEmail } from "@/server/services/email-service";
+import { readStoredFile, savePrivateFile } from "@/server/services/file-service";
+import { generateInvoicePdfBuffer, type InvoicePdfData } from "@/server/services/invoice-pdf";
+
+export interface InvoiceSnapshotRecord {
+  invoiceNumber: string;
+  invoiceFileId: string;
+  issuedAt: string;
+  documentTitle: string;
+  isSandbox: boolean;
+  memberName: string;
+  memberEmail: string;
+  trainerName: string;
+  packageName: string;
+  category: string;
+  deliveryMode: string;
+  sessionsLabel: string;
+  validityDays: number;
+  bookingId: string;
+  purchaseId: string;
+  orderId: string;
+  providerPaymentId: string | null;
+  provider: string;
+  paymentStatus: string;
+  acceptanceStatus: string;
+  paidAt: string;
+  amountMinor: number;
+  currency: string;
+}
+
+function buildInvoiceNumber(orderId: string, paidAt: Date): string {
+  const yyyymmdd = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  })
+    .format(paidAt)
+    .replace(/-/g, "");
+  const suffix = orderId.slice(-6).toUpperCase();
+  return `FDF-INV-${yyyymmdd}-${suffix}`;
+}
+
+export function extractInvoiceFromSnapshot(snapshot: unknown): InvoiceSnapshotRecord | null {
+  if (!snapshot || typeof snapshot !== "object") return null;
+  const rec = (snapshot as Record<string, unknown>).invoice;
+  if (!rec || typeof rec !== "object") return null;
+  const inv = rec as Partial<InvoiceSnapshotRecord>;
+  if (!inv.invoiceNumber || !inv.invoiceFileId) return null;
+  return inv as InvoiceSnapshotRecord;
+}
+
+export async function ensureFitnessPackageInvoice(orderId: string): Promise<InvoiceSnapshotRecord | null> {
+  const order = await prisma.paymentOrder.findUnique({
+    where: { id: orderId },
+    include: {
+      user: { select: { id: true, name: true, email: true } },
+      booking: true,
+      packagePurchase: {
+        include: {
+          package: {
+            include: {
+              trainer: { include: { user: { select: { id: true, name: true } } } },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (!order || order.module !== "FITNESS" || !order.packagePurchase) return null;
+  if (!["PAID", "PARTIALLY_REFUNDED", "REFUNDED"].includes(order.status)) return null;
+
+  const existingInvoice = extractInvoiceFromSnapshot(order.packagePurchase.snapshot);
+  if (existingInvoice) return existingInvoice;
+
+  const purchase = order.packagePurchase;
+  const snap = (purchase.snapshot && typeof purchase.snapshot === "object"
+    ? (purchase.snapshot as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+
+  const paidAt = order.paidAt || order.updatedAt || new Date();
+  const issuedAt = new Date();
+  const invoiceNumber = buildInvoiceNumber(order.id, paidAt);
+  const isSandbox = order.provider === "SANDBOX";
+  const sessions = Number(snap.sessions ?? purchase.sessionsTotal ?? 0);
+  const sessionsLabel = sessions === 0 ? "Unlimited Sessions" : `${sessions} Sessions`;
+  const validityDays = Number(snap.validityDays ?? purchase.package.validityDays ?? 30);
+
+  const pdfData: InvoicePdfData = {
+    invoiceNumber,
+    issuedAt,
+    documentTitle: isSandbox ? "Sandbox Payment Receipt" : "Payment Receipt",
+    isSandbox,
+    memberName: order.user.name,
+    memberEmail: order.user.email,
+    trainerName: purchase.package.trainer.user.name,
+    packageName: String(snap.name || purchase.package.name),
+    category: String(snap.category || purchase.package.category),
+    deliveryMode: String(snap.deliveryMode || purchase.package.deliveryMode),
+    sessionsLabel,
+    validityDays,
+    bookingId: order.bookingId || purchase.id,
+    purchaseId: purchase.id,
+    orderId: order.id,
+    providerPaymentId: order.providerPaymentId,
+    provider: order.provider,
+    paymentStatus: order.status,
+    acceptanceStatus:
+      purchase.status === "ACTIVE"
+        ? "Approved & Active"
+        : purchase.status === "REJECTED"
+          ? "Declined"
+          : "Awaiting Trainer Acceptance",
+    paidAt,
+    amountMinor: order.amountMinor,
+    currency: order.currency || "INR",
+  };
+
+  const pdfBytes = generateInvoicePdfBuffer(pdfData);
+  const savedFile = await savePrivateFile({
+    ownerId: order.user.id,
+    bytes: pdfBytes,
+    mimeType: "application/pdf",
+    fileName: `${invoiceNumber}.pdf`,
+    purpose: "invoice",
+    visibility: "PRIVATE",
+  });
+
+  const invoiceRecord: InvoiceSnapshotRecord = {
+    ...pdfData,
+    providerPaymentId: pdfData.providerPaymentId ?? null,
+    issuedAt: issuedAt.toISOString(),
+    paidAt: paidAt.toISOString(),
+    invoiceFileId: savedFile.id,
+  };
+
+  await prisma.packagePurchase.update({
+    where: { id: purchase.id },
+    data: {
+      snapshot: {
+        ...snap,
+        invoice: invoiceRecord,
+      } as unknown as Prisma.InputJsonValue,
+    },
+  });
+
+  return invoiceRecord;
+}
+
+export async function getAuthorizedInvoicePdf(orderId: string, actorUserId: string, isAdmin: boolean) {
+  const order = await prisma.paymentOrder.findUnique({
+    where: { id: orderId },
+    include: { packagePurchase: true, enrollment: true },
+  });
+  const isFitness = Boolean(order && order.module === "FITNESS" && order.packagePurchase);
+  const isMartial = Boolean(order && order.module === "MARTIAL_ARTS" && order.enrollment);
+  if (!order || (!isFitness && !isMartial)) {
+    throw new AppError("Invoice not found.", 404, "NOT_FOUND");
+  }
+  if (order.userId !== actorUserId && !isAdmin) {
+    throw new AppError("You do not have permission to access this invoice.", 403, "FORBIDDEN");
+  }
+  if (!["PAID", "PARTIALLY_REFUNDED", "REFUNDED"].includes(order.status)) {
+    throw new AppError("An invoice is only available for paid orders.", 409, "NOT_PAID");
+  }
+
+  const invoice = isMartial ? await ensureMartialEnrollmentReceipt(order.id) : await ensureFitnessPackageInvoice(order.id);
+  if (!invoice) throw new AppError("Invoice not found.", 404, "NOT_FOUND");
+
+  const file = await prisma.uploadedFile.findUnique({ where: { id: invoice.invoiceFileId } });
+  let bytes: Buffer;
+  if (file) {
+    try {
+      bytes = await readStoredFile(file.storageKey);
+    } catch {
+      bytes = generateInvoicePdfBuffer({
+        ...invoice,
+        issuedAt: new Date(invoice.issuedAt),
+        paidAt: new Date(invoice.paidAt),
+      });
+    }
+  } else {
+    bytes = generateInvoicePdfBuffer({
+      ...invoice,
+      issuedAt: new Date(invoice.issuedAt),
+      paidAt: new Date(invoice.paidAt),
+    });
+  }
+
+  return {
+    invoice,
+    bytes,
+    fileName: `${invoice.invoiceNumber}.pdf`,
+  };
+}
+
+export async function ensureMartialEnrollmentReceipt(orderId: string): Promise<InvoiceSnapshotRecord | null> {
+  const order = await prisma.paymentOrder.findUnique({
+    where: { id: orderId },
+    include: {
+      user: { select: { id: true, name: true, email: true } },
+      enrollment: {
+        include: { batch: { include: { program: { include: { centre: true } } } } },
+      },
+    },
+  });
+  if (!order || order.module !== "MARTIAL_ARTS" || !order.enrollment) return null;
+  if (!["PAID", "PARTIALLY_REFUNDED", "REFUNDED"].includes(order.status)) return null;
+  const snap = (order.enrollment.snapshot && typeof order.enrollment.snapshot === "object"
+    ? (order.enrollment.snapshot as Record<string, unknown>)
+    : {}) as Record<string, unknown>;
+  const existing = extractInvoiceFromSnapshot(snap);
+  if (existing) return existing;
+  const paidAt = order.paidAt || order.updatedAt || new Date();
+  const issuedAt = new Date();
+  const invoiceNumber = buildInvoiceNumber(order.id, paidAt);
+  const isSandbox = order.provider === "SANDBOX";
+  const batch = order.enrollment.batch;
+  const pdfData: InvoicePdfData = {
+    invoiceNumber,
+    issuedAt,
+    documentTitle: isSandbox ? "Sandbox Payment Receipt" : "Payment Receipt",
+    isSandbox,
+    memberName: order.user.name,
+    memberEmail: order.user.email,
+    trainerName: batch.program.centre.name,
+    packageName: batch.name,
+    category: batch.program.discipline,
+    deliveryMode: batch.trainingMode,
+    sessionsLabel: "Initial admission and first monthly tuition",
+    validityDays: 30,
+    bookingId: order.enrollment.reference || order.enrollment.id,
+    purchaseId: order.enrollment.id,
+    orderId: order.id,
+    providerPaymentId: order.providerPaymentId,
+    provider: order.provider,
+    paymentStatus: order.status,
+    acceptanceStatus: "Enrollment active",
+    paidAt,
+    amountMinor: order.amountMinor,
+    currency: order.currency || "INR",
+  };
+  const pdfBytes = generateInvoicePdfBuffer(pdfData);
+  const savedFile = await savePrivateFile({
+    ownerId: order.user.id,
+    bytes: pdfBytes,
+    mimeType: "application/pdf",
+    fileName: `${invoiceNumber}.pdf`,
+    purpose: "invoice",
+    visibility: "PRIVATE",
+  });
+  const invoiceRecord: InvoiceSnapshotRecord = {
+    ...pdfData,
+    providerPaymentId: pdfData.providerPaymentId ?? null,
+    issuedAt: issuedAt.toISOString(),
+    paidAt: paidAt.toISOString(),
+    invoiceFileId: savedFile.id,
+  };
+  await prisma.enrollment.update({
+    where: { id: order.enrollment.id },
+    data: { snapshot: { ...snap, invoice: invoiceRecord } as unknown as Prisma.InputJsonValue },
+  });
+  return invoiceRecord;
+}
+
+export async function buildMartialPaymentConfirmationEmail(orderId: string) {
+  const invoice = await ensureMartialEnrollmentReceipt(orderId);
+  if (!invoice) return null;
+  const origin = resolveAppOrigin();
+  const rendered = renderBrandedEmail({
+    subject: "Payment Successful — Martial Arts Enrollment Receipt",
+    moduleName: "Martial Arts",
+    heading: "Payment Successful",
+    subHeading: `${invoice.packageName} — Receipt ${invoice.invoiceNumber}`,
+    greeting: `Hello ${invoice.memberName},`,
+    statusLabel: invoice.isSandbox ? "PAID (SANDBOX)" : "PAID",
+    statusTone: "success",
+    paragraphs: [
+      `Your enrollment payment for ${invoice.packageName} at ${invoice.trainerName} has been verified.`,
+      "This document is a payment receipt. It is not a tax invoice, because a GST registration is not configured for this transaction.",
+      "Renewal billing is not automatic. The one-time admission fee is included only in this initial payment.",
+    ],
+    infoTitle: "Payment Summary",
+    infoItems: [
+      { label: "Centre", value: invoice.trainerName },
+      { label: "Batch", value: invoice.packageName },
+      { label: "Discipline", value: invoice.category },
+      { label: "Amount Paid", value: formatPaise(invoice.amountMinor) },
+      { label: "Receipt", value: invoice.invoiceNumber },
+      { label: "Application", value: invoice.bookingId },
+      { label: "Status", value: invoice.paymentStatus },
+    ],
+    ctaLabel: "Open My Enrollments",
+    ctaUrl: `${origin}/centres/my-enrollments`,
+    secondaryNote: invoice.isSandbox
+      ? "Sandbox test document. No live bank settlement occurred."
+      : "Keep this receipt for your records.",
+  });
+  return { invoice, rendered };
+}
+
+export async function getInvoiceAttachmentForWorker(orderId: string) {
+  const invoice = (await ensureFitnessPackageInvoice(orderId)) || (await ensureMartialEnrollmentReceipt(orderId));
+  if (!invoice) return null;
+  const file = await prisma.uploadedFile.findUnique({ where: { id: invoice.invoiceFileId } });
+  const content = file
+    ? await readStoredFile(file.storageKey).catch(() =>
+        generateInvoicePdfBuffer({
+          ...invoice,
+          issuedAt: new Date(invoice.issuedAt),
+          paidAt: new Date(invoice.paidAt),
+        }),
+      )
+    : generateInvoicePdfBuffer({
+        ...invoice,
+        issuedAt: new Date(invoice.issuedAt),
+        paidAt: new Date(invoice.paidAt),
+      });
+
+  return {
+    invoice,
+    attachment: {
+      filename: `${invoice.invoiceNumber}.pdf`,
+      content,
+      contentType: "application/pdf",
+    },
+  };
+}
+
+export async function buildPaymentConfirmationEmail(orderId: string) {
+  const invoice = await ensureFitnessPackageInvoice(orderId);
+  if (!invoice) return null;
+
+  const origin = resolveAppOrigin();
+  const rendered = renderBrandedEmail({
+    subject: "Payment Successful — Your Fight D Fear Fitness Package Invoice",
+    moduleName: "Fitness & Wellness",
+    heading: "Payment Successful!",
+    subHeading: `${invoice.packageName} — Receipt ${invoice.invoiceNumber}`,
+    greeting: `Hello ${invoice.memberName},`,
+    statusLabel: invoice.isSandbox ? "PAID (SANDBOX)" : "PAID",
+    statusTone: "success",
+    paragraphs: [
+      `Thank you for purchasing ${invoice.packageName} with Coach ${invoice.trainerName}. Your payment has been verified and recorded.`,
+      "Your booking request is currently Awaiting Trainer Acceptance. You will receive a separate confirmation once the coach approves and activates your membership.",
+    ],
+    infoTitle: "Payment & Membership Summary",
+    infoItems: [
+      { label: "Package", value: invoice.packageName },
+      { label: "Trainer", value: invoice.trainerName },
+      { label: "Category & Mode", value: `${invoice.category} · ${invoice.deliveryMode}` },
+      { label: "Sessions & Validity", value: `${invoice.sessionsLabel} · ${invoice.validityDays} days` },
+      { label: "Amount Paid", value: formatPaise(invoice.amountMinor) },
+      { label: "Invoice Number", value: invoice.invoiceNumber },
+      { label: "Booking Reference", value: invoice.bookingId },
+      { label: "Booking Status", value: invoice.acceptanceStatus },
+    ],
+    ctaLabel: "View My Fitness Booking",
+    ctaUrl: `${origin}/fitness/my-bookings`,
+    secondaryNote: `Your PDF invoice (${invoice.invoiceNumber}.pdf) is attached to this email and is also available anytime under Payment History in your Member Portal.`,
+    securityLines: [
+      invoice.isSandbox
+        ? "This transaction was processed in Sandbox test mode (no real bank settlement)."
+        : "Keep this receipt for your records.",
+      "Do not share attendance QR codes outside the studio.",
+    ],
+  });
+
+  return {
+    invoice,
+    rendered,
+  };
+}
+
+export async function sendPaymentConfirmationEmailNow(orderId: string) {
+  const data = await buildPaymentConfirmationEmail(orderId);
+  if (!data) return null;
+  const att = await getInvoiceAttachmentForWorker(orderId);
+  await sendEmail({
+    to: data.invoice.memberEmail,
+    subject: data.rendered.subject,
+    body: data.rendered.text,
+    html: data.rendered.html,
+    attachments: [
+      data.rendered.attachment,
+      ...(att ? [att.attachment] : []),
+    ],
+  });
+  return data.invoice;
+}

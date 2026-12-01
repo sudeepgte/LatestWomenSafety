@@ -108,9 +108,14 @@ export async function processJob(type: string, payload: JobPayload) {
     const subject = String(payload.subject || "Fight D Fear");
     const body = String(payload.body || "");
     const html = typeof payload.html === "string" ? payload.html : undefined;
-    const attachments = Array.isArray(payload.attachments)
-      ? (payload.attachments as import("@/server/services/email-service").SendEmailOptions["attachments"])
-      : undefined;
+    let attachments = Array.isArray(payload.attachments)
+      ? ([...payload.attachments] as import("@/server/services/email-service").SendEmailOptions["attachments"])
+      : [];
+    if (typeof payload.invoiceOrderId === "string" && payload.invoiceOrderId) {
+      const { getInvoiceAttachmentForWorker } = await import("@/server/services/invoice-service");
+      const invoiceAtt = await getInvoiceAttachmentForWorker(payload.invoiceOrderId);
+      if (invoiceAtt) attachments = [...(attachments || []), invoiceAtt.attachment];
+    }
     if (to) await sendEmail({ to, subject, body, html, attachments });
     return;
   }

@@ -76,8 +76,8 @@ export function AttendanceRosterView({ options }: AttendanceRosterViewProps) {
         initialMap[t.id] = t.mark?.status || "ABSENT";
       });
       setStatuses(initialMap);
-    } catch (err: any) {
-      push(err.message || "Failed to load roster.", "err");
+    } catch (err: unknown) {
+      push((err instanceof Error ? err.message : null) || "Failed to load roster.", "err");
     }
   };
 
@@ -99,8 +99,8 @@ export function AttendanceRosterView({ options }: AttendanceRosterViewProps) {
         );
         setQrWindow(res);
         push("Dynamic attendance QR window opened!", "ok");
-      } catch (err: any) {
-        push(err.message || "Failed to open QR attendance window.", "err");
+      } catch (err: unknown) {
+        push((err instanceof Error ? err.message : null) || "Failed to open QR attendance window.", "err");
       }
     });
   };
@@ -115,8 +115,8 @@ export function AttendanceRosterView({ options }: AttendanceRosterViewProps) {
       });
       setQrWindow(null);
       push("Attendance QR window closed.", "ok");
-    } catch (err: any) {
-      push(err.message || "Failed to close QR window.", "err");
+    } catch (err: unknown) {
+      push((err instanceof Error ? err.message : null) || "Failed to close QR window.", "err");
     }
   };
 
@@ -141,8 +141,8 @@ export function AttendanceRosterView({ options }: AttendanceRosterViewProps) {
         });
         push("Attendance roster and credits updated successfully!", "ok");
         loadRoster();
-      } catch (err: any) {
-        push(err.message || "Failed to save attendance.", "err");
+      } catch (err: unknown) {
+        push((err instanceof Error ? err.message : null) || "Failed to save attendance.", "err");
       }
     });
   };

@@ -38,18 +38,26 @@ import {
   HardDrive,
   Mail,
   Zap,
+  type LucideIcon,
 } from "lucide-react";
 import { formatPaise } from "@/lib/money";
 import { formatWhen } from "@/lib/time";
 import { useToasts } from "@/components/ui/toast";
+import type {
+  getPlatformEnterpriseOverview,
+  checkInfrastructureHealth,
+} from "@/server/services/platform-overview-service";
+
+type EnterpriseOverviewData = Awaited<ReturnType<typeof getPlatformEnterpriseOverview>>;
+type InfrastructureHealthData = Awaited<ReturnType<typeof checkInfrastructureHealth>>;
 
 interface EnterpriseDashboardProps {
-  initialData: any;
-  healthData: any;
+  initialData: EnterpriseOverviewData;
+  healthData: InfrastructureHealthData;
   currentRange?: string;
 }
 
-const MODULE_ICONS: Record<string, any> = {
+const MODULE_ICONS: Record<string, LucideIcon> = {
   DOCTORS: Stethoscope,
   LAWYERS: Scale,
   FITNESS: Dumbbell,
@@ -98,7 +106,7 @@ export function EnterpriseAdminDashboardView({
         router.push(`/admin/dashboard?${query.toString()}`);
         router.refresh();
         push(`Filtered statistics by ${range.replaceAll("_", " ")}.`, "ok");
-      } catch (err: any) {
+      } catch {
         push("Failed to apply date filter.", "err");
       }
     });
@@ -259,7 +267,7 @@ export function EnterpriseAdminDashboardView({
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {pendingVerifs.map((item: any) => (
+            {pendingVerifs.map((item) => (
               <div
                 key={item.key}
                 className="rounded-2xl border border-white bg-white p-4 shadow-2xs flex flex-col justify-between"
@@ -303,7 +311,7 @@ export function EnterpriseAdminDashboardView({
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {modules.map((m: any) => {
+          {modules.map((m) => {
             const Icon = MODULE_ICONS[m.key] || BriefcaseBusiness;
             return (
               <div
@@ -331,7 +339,7 @@ export function EnterpriseAdminDashboardView({
                   </div>
 
                   <div className="space-y-1.5 border-t border-slate-100 pt-3">
-                    {m.metrics.map((metric: any, idx: number) => (
+                    {m.metrics.map((metric, idx: number) => (
                       <div key={idx} className="flex items-center justify-between text-xs">
                         <span className="text-slate-500 font-medium">{metric.label}</span>
                         <span className={`font-bold ${metric.alert ? "text-[var(--primary-button)] font-black" : "text-slate-900"}`}>
@@ -378,7 +386,7 @@ export function EnterpriseAdminDashboardView({
           </div>
 
           <div className="space-y-3">
-            {roleBreakdown.map((r: any) => (
+            {roleBreakdown.map((r) => (
               <div key={r.role}>
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="font-semibold text-slate-700">{r.displayName}</span>
@@ -430,7 +438,7 @@ export function EnterpriseAdminDashboardView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
-                  {recentUsers.map((user: any) => (
+                  {recentUsers.map((user) => (
                     <tr key={user.id} className="hover:bg-slate-50/70 transition">
                       <td className="py-2.5">
                         <span className="font-bold text-slate-900 block">{user.name}</span>
@@ -582,7 +590,7 @@ export function EnterpriseAdminDashboardView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
-                {recentOrders.map((order: any) => (
+                {recentOrders.map((order) => (
                   <tr key={order.id} className="hover:bg-slate-50/70 transition">
                     <td className="py-2.5 font-mono text-slate-900 font-bold">{order.reference}</td>
                     <td className="py-2.5">
@@ -642,7 +650,7 @@ export function EnterpriseAdminDashboardView({
             </span>
             <span className="text-xs font-bold text-slate-800">Doctor Queue</span>
             <span className="text-[10px] text-slate-400 mt-0.5">
-              {pendingVerifs.find((p: any) => p.key === "DOCTORS")?.pendingCount || 0} pending
+              {pendingVerifs.find((p) => p.key === "DOCTORS")?.pendingCount || 0} pending
             </span>
           </Link>
 
@@ -710,7 +718,7 @@ export function EnterpriseAdminDashboardView({
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {(health?.checks || []).map((check: any, idx: number) => {
+          {(health?.checks || []).map((check, idx: number) => {
             const isHealthy = check.status === "HEALTHY";
             const isDegraded = check.status === "DEGRADED";
             const isNotConfigured = check.status === "NOT_CONFIGURED";

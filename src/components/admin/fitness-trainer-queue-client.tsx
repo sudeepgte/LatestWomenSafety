@@ -40,7 +40,7 @@ interface TrainerQueueItem {
       certifications: string;
       experienceYears: number;
       city: string;
-      professionalData?: any;
+      professionalData?: unknown;
     } | null;
   };
   documents: Array<{
@@ -49,7 +49,7 @@ interface TrainerQueueItem {
     file: {
       id: string;
       fileName: string;
-      fileSize: number;
+      sizeBytes?: number;
       mimeType: string;
     };
   }>;
@@ -340,7 +340,7 @@ export function TrainerVerificationQueueClient({
             {/* Sort Options */}
             <select
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
+              onChange={(e) => setSortBy(e.target.value as "newest" | "oldest" | "name" | "experience")}
               className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm focus:border-[var(--primary-button)] focus:outline-none"
             >
               <option value="newest">Sort: Newest First</option>

@@ -86,8 +86,8 @@ export function EditCoachProfileClient() {
           body: JSON.stringify({ section: sectionKey, data }),
         });
         push(`Section "${sectionKey.toUpperCase()}" updated successfully!`, "ok");
-      } catch (err: any) {
-        push(err.message || "Failed to save section.", "err");
+      } catch (err: unknown) {
+        push((err instanceof Error ? err.message : null) || "Failed to save section.", "err");
       }
     });
   };

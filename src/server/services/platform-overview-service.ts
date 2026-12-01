@@ -3,7 +3,6 @@ import { withCache, cacheTtl } from "@/server/redis/cache";
 import { getRedis, redisPing } from "@/server/redis/client";
 import { CACHE_PREFIX } from "@/server/redis/cache";
 import { formatPaise } from "@/lib/money";
-import type { ModuleKey, UserRole } from "@prisma/client";
 
 export interface PlatformFilterParams {
   range?: "today" | "yesterday" | "7d" | "30d" | "this_month" | "last_month" | "all" | "custom";
@@ -504,7 +503,7 @@ export async function checkInfrastructureHealth() {
     status: "HEALTHY" | "DEGRADED" | "UNAVAILABLE" | "NOT_CONFIGURED" | "UNKNOWN";
     latencyMs?: number;
     message?: string;
-    details?: Record<string, any>;
+    details?: Record<string, unknown>;
   }[] = [];
 
   // 1. Next.js App
@@ -526,11 +525,11 @@ export async function checkInfrastructureHealth() {
       latencyMs: dbLatency,
       message: `Operational connection (${dbLatency}ms latency)`,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     checks.push({
       service: "PostgreSQL Database",
       status: "UNAVAILABLE",
-      message: err.message || "Database connection query failed",
+      message: (err instanceof Error ? err.message : null) || "Database connection query failed",
     });
   }
 
@@ -554,11 +553,11 @@ export async function checkInfrastructureHealth() {
         message: pong ? `Connected (${redLatency}ms latency)` : "Ping returned false",
       });
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
     checks.push({
       service: "Redis In-Memory Cache",
       status: "DEGRADED",
-      message: err.message || "Redis ping failed",
+      message: (err instanceof Error ? err.message : null) || "Redis ping failed",
     });
   }
 
@@ -572,11 +571,11 @@ export async function checkInfrastructureHealth() {
       message: `${pendingJobs} pending, ${failedJobs} failed database fallback jobs`,
       details: { pendingJobs, failedJobs },
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     checks.push({
       service: "Background Job Worker",
       status: "UNKNOWN",
-      message: err.message || "Unable to inspect queue table",
+      message: (err instanceof Error ? err.message : null) || "Unable to inspect queue table",
     });
   }
 
@@ -588,11 +587,11 @@ export async function checkInfrastructureHealth() {
       status: "HEALTHY",
       message: `SSE stream active (${activeNotifications} notifications stored)`,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     checks.push({
       service: "Realtime Notification Bus",
       status: "DEGRADED",
-      message: err.message || "Notification query failed",
+      message: (err instanceof Error ? err.message : null) || "Notification query failed",
     });
   }
 
@@ -604,11 +603,11 @@ export async function checkInfrastructureHealth() {
       status: "HEALTHY",
       message: `Operational (${uploadedFilesCount} uploaded files indexed)`,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     checks.push({
       service: "Media & Document Storage",
       status: "DEGRADED",
-      message: err.message || "File storage table query failed",
+      message: (err instanceof Error ? err.message : null) || "File storage table query failed",
     });
   }
 

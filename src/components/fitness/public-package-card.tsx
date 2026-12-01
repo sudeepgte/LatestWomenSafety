@@ -50,13 +50,14 @@ export function PublicPackageCard({ trainerUserId, pack }: PackageCardProps) {
         push("Package booked successfully! Awaiting trainer acceptance.", "ok");
         router.push("/fitness/my-bookings");
       }
-    } catch (err: any) {
-      if (err.status === 401 || err.code === "UNAUTHORIZED") {
+    } catch (err: unknown) {
+      const apiErr = err as { status?: number; code?: string; message?: string };
+      if (apiErr?.status === 401 || apiErr?.code === "UNAUTHORIZED") {
         push("Please sign in as a member to book this package.", "err");
         router.push(`/login?redirect=/fitness/trainer/${trainerUserId}#packages`);
         return;
       }
-      push(err.message || "Unable to proceed with package booking.", "err");
+      push((err instanceof Error ? err.message : apiErr?.message) || "Unable to proceed with package booking.", "err");
       setPending(false);
     }
   }
