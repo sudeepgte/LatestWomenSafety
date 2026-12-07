@@ -6,9 +6,9 @@ import { sandboxProof } from "@/server/services/payment-service";
 import { requireAdmin, requireUser, toPublicUser } from "@/server/auth/session";
 import { clearSession } from "@/server/auth/session";
 import { readJson } from "@/server/validate";
-import { centreOtpRequestSchema, centreOtpVerifySchema, centreRegisterSchema, doctorOtpRequestSchema, doctorOtpVerifySchema, forgotSchema, lawyerOtpRequestSchema, lawyerOtpVerifySchema, lawyerRegisterSchema, loginSchema, otpRequestSchema, otpVerifySchema, profileSettingsSchema, registerSchema, resetSchema, trainerOtpRequestSchema, trainerOtpVerifySchema, trainerRegisterSchema, userOtpRequestSchema, userOtpVerifySchema, userRegisterSchema } from "@/validations/auth";
-import { availabilitySchema, centreProfileSchema, doctorAvailabilitySchema, doctorDraftProfileSchema, doctorProfileSchema, entrepreneurProfileSchema, hostProfileSchema, investorProfileSchema, lawyerDraftProfileSchema, lawyerProfileSchema, salonProfileSchema, trainerProfileSchema } from "@/validations/profiles";
-import { forgotPassword, loginAccount, registerAccount, registerCentreAccount, registerEntrepreneurAccount, registerEventHostAccount, registerInvestorAccount, registerLawyerAccount, registerTrainerAccount, registerUserAccount, requestCentreRegistrationOtp, requestDoctorRegistrationOtp, requestEntrepreneurRegistrationOtp, requestEventHostRegistrationOtp, requestInvestorRegistrationOtp, requestLawyerRegistrationOtp, requestOtp, requestTrainerRegistrationOtp, requestUserRegistrationOtp, resetPassword, verifyCentreRegistrationOtp, verifyDoctorRegistrationOtp, verifyEntrepreneurRegistrationOtp, verifyEventHostRegistrationOtp, verifyInvestorRegistrationOtp, verifyLawyerRegistrationOtp, verifyOtp, verifyTrainerRegistrationOtp, verifyUserRegistrationOtp } from "@/server/services/auth-service";
+import { centreOtpRequestSchema, centreOtpVerifySchema, centreRegisterSchema, doctorOtpRequestSchema, doctorOtpVerifySchema, forgotSchema, glowOtpRequestSchema, glowOtpVerifySchema, glowRegisterSchema, lawyerOtpRequestSchema, lawyerOtpVerifySchema, lawyerRegisterSchema, loginSchema, otpRequestSchema, otpVerifySchema, profileSettingsSchema, registerSchema, resetSchema, trainerOtpRequestSchema, trainerOtpVerifySchema, trainerRegisterSchema, userOtpRequestSchema, userOtpVerifySchema, userRegisterSchema } from "@/validations/auth";
+import { availabilitySchema, centreProfileSchema, doctorAvailabilitySchema, doctorDraftProfileSchema, doctorProfileSchema, entrepreneurProfileSchema, hostProfileSchema, investorProfileSchema, lawyerDraftProfileSchema, lawyerProfileSchema, trainerProfileSchema } from "@/validations/profiles";
+import { forgotPassword, loginAccount, registerAccount, registerCentreAccount, registerEntrepreneurAccount, registerEventHostAccount, registerGlowAccount, registerInvestorAccount, registerLawyerAccount, registerTrainerAccount, registerUserAccount, requestCentreRegistrationOtp, requestDoctorRegistrationOtp, requestEntrepreneurRegistrationOtp, requestEventHostRegistrationOtp, requestGlowRegistrationOtp, requestInvestorRegistrationOtp, requestLawyerRegistrationOtp, requestOtp, requestTrainerRegistrationOtp, requestUserRegistrationOtp, resetPassword, verifyCentreRegistrationOtp, verifyDoctorRegistrationOtp, verifyEntrepreneurRegistrationOtp, verifyEventHostRegistrationOtp, verifyGlowRegistrationOtp, verifyInvestorRegistrationOtp, verifyLawyerRegistrationOtp, verifyOtp, verifyTrainerRegistrationOtp, verifyUserRegistrationOtp } from "@/server/services/auth-service";
 import {
   getAdminInvestorDetail,
   getInvestorWorkspace,
@@ -54,7 +54,8 @@ import { getDoctorAvailabilitySnapshot, getDoctorsAvailabilitySnapshots, recordD
 import { generatePrescriptionPdfBuffer } from "@/server/services/prescription-pdf";
 import { acknowledgeLawyerPopup, assertLawyerProfileComplete, getLawyerOnboardingDraft, getLawyerOnlineStatus, lawyerAppointmentAction, listLawyers, getPublicLawyer, lawyerSlots, bookLawyer, saveLawyerProfile, saveLawyerAvailability, setLawyerOnlineStatus, myConsultations } from "@/server/services/lawyer-service";
 import { listTrainers, getTrainer, trainerSlots, bookTrainerSession, listClasses, bookClass, purchasePackage, saveTrainerProfile, saveTrainerAvailability, myFitness, addProgress, upsertClass, upsertPackage, deactivatePackage } from "@/server/services/fitness-service";
-import { listSalons, listStylists, getSalon, salonSlots, bookSalon, saveSalonProfile, upsertService, upsertStylist, upsertOffer } from "@/server/services/glow-service";
+import { addBlockedDate, attachProfileMedia, bookSalon, getGlowWorkspace, getSalon, glowGate, listSalons, listStylists, purchaseGlowPackage, removeBlockedDate, removeGalleryImage, reorderGallery, rescheduleGlowBooking, salonSlots, saveGalleryImage, saveGlowProfile, saveStylistSchedule, setCoverImage, setGlowAccepting, setServiceActive, setStylistActive, upsertOffer, upsertPackage as upsertGlowPackage, upsertService, upsertStylist } from "@/server/services/glow-service";
+import { getGlowDashboard, glowFinance, glowReviews, listGlowCustomers, listProviderAppointments, memberGlowBookings } from "@/server/services/glow-dashboard-service";
 import { listCentres, getCentre, enroll, myEnrollments, saveCentre, addProgram, addBatch, addInstructor, awardBelt } from "@/server/services/martial-service";
 import {
   acknowledgeHostApprovalPopup,
@@ -366,6 +367,18 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (key === "POST auth/trainer/register") {
     const body = await readJson(request, trainerRegisterSchema);
     return registerTrainerAccount({ ...body, clientIp: clientIp(request) });
+  }
+  if (key === "POST auth/glow-otp/request") {
+    const body = await readJson(request, glowOtpRequestSchema);
+    return requestGlowRegistrationOtp(body.email, clientIp(request));
+  }
+  if (key === "POST auth/glow-otp/verify") {
+    const body = await readJson(request, glowOtpVerifySchema);
+    return verifyGlowRegistrationOtp(body.email, body.code);
+  }
+  if (key === "POST auth/glow/register") {
+    const body = await readJson(request, glowRegisterSchema);
+    return registerGlowAccount({ ...body, clientIp: clientIp(request) });
   }
   if (key === "POST auth/centre-otp/request") {
     const body = await readJson(request, centreOtpRequestSchema);
@@ -852,19 +865,123 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
 
   if (key === "GET glow/salons") return listSalons(search(request));
   if (key === "GET glow/stylists") return listStylists(search(request));
-  if (a === "glow" && b === "salons" && c && d === "slots") return salonSlots(c, search(request).get("serviceId") || "", search(request).get("stylistId") || undefined);
+  if (a === "glow" && b === "salons" && c && d === "slots") {
+    return salonSlots(c, search(request).get("serviceId") || "", search(request).get("stylistId") || undefined, search(request).get("date") || undefined);
+  }
   if (a === "glow" && b === "salons" && c && !d) return getSalon(c);
   if (key === "POST glow/bookings") {
     const user = await requireUser(["MEMBER"]);
-    const body = await readJson(request, z.object({ salonId: z.string(), serviceId: z.string(), stylistId: z.string().optional(), startsAt: z.string() }));
+    const body = await readJson(request, z.object({ salonId: z.string(), serviceId: z.string(), stylistId: z.string().optional(), startsAt: z.string(), packagePurchaseId: z.string().optional() }));
     return bookSalon({ member: user, ...body, idempotencyKey: request.headers.get("idempotency-key") || undefined });
   }
-  if (key === "GET glow/bookings/me") return prisma.booking.findMany({ where: { memberId: (await requireUser(["MEMBER"])).id, module: "GLOW_SPACE" }, orderBy: { startsAt: "desc" } });
-  if (key === "POST glow/provider/profile" || key === "PUT glow/provider/profile") return saveSalonProfile((await requireUser(["SALON_OWNER"])).id, await readJson(request, salonProfileSchema));
-  if (key === "POST glow/services" || key === "POST glow/provider/services") return upsertService((await requireUser(["SALON_OWNER"])).id, await readJson(request, z.object({ id: z.string().optional(), name: z.string().min(2), category: z.string().min(2), description: z.string().min(2), durationMin: z.number().int().positive(), bufferMin: z.number().int().min(0), price: z.string(), mode: z.string(), stylistId: z.string().optional(), active: z.boolean().optional() })));
-  if (key === "POST glow/provider/stylists") return upsertStylist((await requireUser(["SALON_OWNER"])).id, await readJson(request, z.object({ id: z.string().optional(), name: z.string().min(2), phone: z.string().optional(), email: z.string().optional(), specialization: z.string().min(2), experienceYears: z.number().int().min(0), bio: z.string().min(2) })));
-  if (key === "POST glow/provider/offers") return upsertOffer((await requireUser(["SALON_OWNER"])).id, await readJson(request, z.object({ title: z.string().min(2), percentOff: z.number().int() })));
+  if (key === "POST glow/packages/purchase") {
+    const user = await requireUser(["MEMBER"]);
+    const body = await readJson(request, z.object({ packageId: z.string() }));
+    return purchaseGlowPackage(user, body.packageId, request.headers.get("idempotency-key") || undefined);
+  }
+  if (key === "GET glow/bookings/me") return memberGlowBookings((await requireUser(["MEMBER"])).id);
+  if (key === "GET glow/provider/gate") return glowGate((await requireUser(["SALON_OWNER"])).id);
+  if (key === "GET glow/provider/workspace") return getGlowWorkspace((await requireUser(["SALON_OWNER"])).id);
+  if (key === "GET glow/provider/dashboard") return getGlowDashboard((await requireUser(["SALON_OWNER"])).id, search(request).get("range") || "30D");
+  if (key === "GET glow/provider/appointments") return listProviderAppointments((await requireUser(["SALON_OWNER"])).id, search(request));
+  if (key === "GET glow/provider/customers") return listGlowCustomers((await requireUser(["SALON_OWNER"])).id, search(request));
+  if (key === "GET glow/provider/finance") return glowFinance((await requireUser(["SALON_OWNER"])).id, search(request));
+  if (key === "GET glow/provider/reviews") return glowReviews((await requireUser(["SALON_OWNER"])).id, search(request));
+  if (key === "POST glow/provider/online-status") {
+    const user = await requireUser(["SALON_OWNER"]);
+    const body = await readJson(request, z.object({ accepting: z.boolean() }));
+    return setGlowAccepting(user.id, body.accepting);
+  }
+  if (key === "POST glow/provider/profile" || key === "PUT glow/provider/profile") {
+    const user = await requireUser(["SALON_OWNER"]);
+    const body = await readJson(request, z.object({ profile: z.record(z.unknown()), section: z.string().optional(), isDraft: z.boolean().optional() }));
+    return saveGlowProfile(user.id, { profile: body.profile as never, section: body.section as never, isDraft: body.isDraft });
+  }
   if (key === "POST glow/provider/submit") return submitForReview((await requireUser(["SALON_OWNER"])).id, "GLOW_SPACE");
+  if (key === "POST glow/services" || key === "POST glow/provider/services") {
+    return upsertService((await requireUser(["SALON_OWNER"])).id, await readJson(request, z.object({
+      id: z.string().optional(), name: z.string().min(2).max(120), category: z.string().min(2), subcategory: z.string().optional(),
+      description: z.string().min(2), durationMin: z.number().int().positive(), bufferMin: z.number().int().min(0),
+      price: z.string(), homePrice: z.string().optional(), mode: z.string(), stylistId: z.string().optional(),
+      assigneeIds: z.array(z.string()).optional(), active: z.boolean().optional(), instructions: z.string().optional(), imageFileId: z.string().optional(),
+    })));
+  }
+  if (a === "glow" && b === "provider" && c === "services" && d && path[4] === "active" && method === "POST") {
+    const body = await readJson(request, z.object({ active: z.boolean() }));
+    return setServiceActive((await requireUser(["SALON_OWNER"])).id, d, body.active);
+  }
+  if (key === "POST glow/provider/stylists") {
+    return upsertStylist((await requireUser(["SALON_OWNER"])).id, await readJson(request, z.object({
+      id: z.string().optional(), name: z.string().min(2), phone: z.string().optional(), email: z.string().optional(),
+      specialization: z.string().min(2), experienceYears: z.number().int().min(0).max(60), bio: z.string().min(2),
+      designation: z.string().optional(), qualifications: z.string().optional(), photoFileId: z.string().optional(), active: z.boolean().optional(),
+    })));
+  }
+  if (a === "glow" && b === "provider" && c === "stylists" && d && path[4] === "active" && method === "POST") {
+    const body = await readJson(request, z.object({ active: z.boolean() }));
+    return setStylistActive((await requireUser(["SALON_OWNER"])).id, d, body.active);
+  }
+  if (a === "glow" && b === "provider" && c === "stylists" && d && path[4] === "schedule" && method === "POST") {
+    const body = await readJson(request, z.object({ schedule: z.record(z.unknown()) }));
+    return saveStylistSchedule((await requireUser(["SALON_OWNER"])).id, d, body.schedule);
+  }
+  if (key === "POST glow/provider/offers") {
+    return upsertOffer((await requireUser(["SALON_OWNER"])).id, await readJson(request, z.object({
+      id: z.string().optional(), title: z.string().min(2), description: z.string().optional(), percentOff: z.number().int().optional(),
+      discountKind: z.enum(["PERCENT", "FIXED"]).optional(), discountMinor: z.number().int().optional(),
+      startsAt: z.string().nullable().optional(), endsAt: z.string().nullable().optional(), usageLimit: z.number().int().nullable().optional(),
+      minOrderMinor: z.number().int().nullable().optional(), serviceIds: z.array(z.string()).optional(), packageIds: z.array(z.string()).optional(), active: z.boolean().optional(),
+    })));
+  }
+  if (key === "POST glow/provider/packages") {
+    return upsertGlowPackage((await requireUser(["SALON_OWNER"])).id, await readJson(request, z.object({
+      id: z.string().optional(), name: z.string().min(2), description: z.string().min(2), price: z.string(),
+      validityDays: z.number().int().positive(), terms: z.string().optional(), imageFileId: z.string().optional(),
+      included: z.array(z.object({ serviceId: z.string(), quantity: z.number().int().positive() })).min(1), active: z.boolean().optional(),
+    })));
+  }
+  if (key === "POST glow/provider/blocked-dates") {
+    const body = await readJson(request, z.object({ date: z.string(), reason: z.string().optional() }));
+    return addBlockedDate((await requireUser(["SALON_OWNER"])).id, body.date, body.reason);
+  }
+  if (key === "DELETE glow/provider/blocked-dates") {
+    const body = await readJson(request, z.object({ date: z.string() }));
+    return removeBlockedDate((await requireUser(["SALON_OWNER"])).id, body.date);
+  }
+  if (key === "POST glow/provider/gallery") {
+    const body = await readJson(request, z.object({ fileId: z.string(), caption: z.string().optional(), category: z.string().optional(), isCover: z.boolean().optional() }));
+    return saveGalleryImage((await requireUser(["SALON_OWNER"])).id, body);
+  }
+  if (key === "POST glow/provider/gallery/cover") {
+    const body = await readJson(request, z.object({ imageId: z.string() }));
+    return setCoverImage((await requireUser(["SALON_OWNER"])).id, body.imageId);
+  }
+  if (key === "POST glow/provider/gallery/remove") {
+    const body = await readJson(request, z.object({ imageId: z.string() }));
+    return removeGalleryImage((await requireUser(["SALON_OWNER"])).id, body.imageId);
+  }
+  if (key === "POST glow/provider/gallery/reorder") {
+    const body = await readJson(request, z.object({ orderedIds: z.array(z.string()) }));
+    return reorderGallery((await requireUser(["SALON_OWNER"])).id, body.orderedIds);
+  }
+  if (key === "POST glow/provider/media") {
+    const body = await readJson(request, z.object({ kind: z.enum(["photo", "logo", "cover"]), fileId: z.string() }));
+    return attachProfileMedia((await requireUser(["SALON_OWNER"])).id, body.kind, body.fileId);
+  }
+  if (a === "glow" && b === "provider" && c === "appointments" && d && path[4] === "reschedule" && method === "POST") {
+    const user = await requireUser(["SALON_OWNER"]);
+    const body = await readJson(request, z.object({ startsAt: z.string(), stylistId: z.string().optional() }));
+    return rescheduleGlowBooking(user.id, d, body.startsAt, body.stylistId);
+  }
+  if (a === "glow" && b === "provider" && c === "appointments" && d && method === "POST") {
+    const user = await requireUser(["SALON_OWNER"]);
+    const verification = await prisma.verificationRequest.findUnique({ where: { userId_module: { userId: user.id, module: "GLOW_SPACE" } } });
+    if (verification?.status !== "APPROVED") throw new AppError("Appointment actions unlock after approval.", 403, "NOT_APPROVED");
+    const booking = await prisma.booking.findUnique({ where: { id: d } });
+    if (!booking || booking.providerId !== user.id || booking.module !== "GLOW_SPACE") throw new AppError("You do not have access to this booking.", 403, "FORBIDDEN");
+    const body = await readJson(request, z.object({ status: z.enum(["CONFIRMED", "REJECTED", "CANCELLED", "COMPLETED", "NO_SHOW"]), reason: z.string().max(300).optional() }));
+    return changeBookingStatus({ bookingId: d, actorId: user.id, actorIsProvider: true, next: body.status, reason: body.reason });
+  }
 
   if (key === "GET martial-arts/centres") return listCentres(search(request));
   if (a === "martial-arts" && b === "centres" && c && !d) return getCentre(c);
@@ -1324,7 +1441,7 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     });
   }
   if (a === "reviews" && b && c === "reply" && (method === "POST" || method === "PUT")) {
-    const user = await requireUser(["DOCTOR", "LAWYER"]);
+    const user = await requireUser(["DOCTOR", "LAWYER", "SALON_OWNER"]);
     const body = await readJson(request, z.object({ reply: z.string().trim().min(5).max(1000) }));
     return replyToReview(user.id, b, body.reply);
   }

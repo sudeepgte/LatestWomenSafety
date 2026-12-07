@@ -1,10 +1,11 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { CalendarDays, CircleCheck } from "lucide-react";
 import { MODULES } from "@/config/modules";
 import { PARTNER_COPY } from "@/config/partners";
 import { ROLE_LABELS } from "@/config/status";
 import { isPartner } from "@/lib/rbac";
-import { isDoctorProfileComplete } from "@/lib/doctor-profile";
+import { isDoctorProfileComplete, resolveDoctorPortalHref } from "@/lib/doctor-profile";
 import { prisma } from "@/server/database/prisma";
 import { getCurrentUser } from "@/server/auth/session";
 import { moduleForRole } from "@/server/services/verification-service";
@@ -92,6 +93,20 @@ export default async function PartnerHomePage() {
     );
   }
 
+  if (user.role === "DOCTOR") {
+    const [doctorProfile, doctorVerification] = await Promise.all([
+      prisma.doctorProfile.findUnique({ where: { userId: user.id } }),
+      prisma.verificationRequest.findUnique({ where: { userId_module: { userId: user.id, module: "DOCTORS" } } }),
+    ]);
+    redirect(
+      resolveDoctorPortalHref({
+        profileComplete: isDoctorProfileComplete(doctorProfile),
+        verificationStatus: doctorVerification?.status,
+        userStatus: user.status,
+      }),
+    );
+  }
+
   const moduleName = moduleForRole(user.role);
   const verification = moduleName
     ? await prisma.verificationRequest.findUnique({ where: { userId_module: { userId: user.id, module: moduleName } }, include: { documents: true } })
@@ -126,9 +141,7 @@ export default async function PartnerHomePage() {
     INVESTOR: "/investor/dashboard",
   } as Record<string, string>)[user.role];
   let hasProfile = false;
-  if (user.role === "DOCTOR") {
-    hasProfile = isDoctorProfileComplete(await prisma.doctorProfile.findUnique({ where: { userId: user.id } }));
-  } else if (user.role === "LAWYER") {
+  if (user.role === "LAWYER") {
     const lProf = await prisma.lawyerProfile.findUnique({ where: { userId: user.id } });
     const pData = (lProf?.professionalData && typeof lProf.professionalData === "object" ? (lProf.professionalData as Record<string, unknown>) : {}) as {
       personal?: { firstName?: string };

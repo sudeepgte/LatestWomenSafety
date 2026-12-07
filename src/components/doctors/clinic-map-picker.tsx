@@ -37,6 +37,10 @@ export function ClinicMapPicker({
   onSelect,
   title = "Select Clinic Location",
   emptyLabel = "No clinic map location selected yet.",
+  searchPlaceholder = "Search clinic, street, landmark, or city...",
+  latitudePlaceholder = "e.g. 19.076090",
+  longitudePlaceholder = "e.g. 72.877426",
+  addressPlaceholder = "Selected clinic address",
 }: {
   latitude: number | null;
   longitude: number | null;
@@ -45,6 +49,10 @@ export function ClinicMapPicker({
   onSelect: (loc: MapSelection) => void;
   title?: string;
   emptyLabel?: string;
+  searchPlaceholder?: string;
+  latitudePlaceholder?: string;
+  longitudePlaceholder?: string;
+  addressPlaceholder?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -223,7 +231,7 @@ export function ClinicMapPicker({
                       void handleSearch();
                     }
                   }}
-                  placeholder="Search clinic, street, landmark, or city..."
+                  placeholder={searchPlaceholder}
                   className="has-left-icon w-full text-sm"
                 />
               </div>
@@ -278,7 +286,7 @@ export function ClinicMapPicker({
                   step="any"
                   value={draftLat}
                   onChange={(e) => setDraftLat(e.target.value)}
-                  placeholder="e.g. 19.076090"
+                  placeholder={latitudePlaceholder}
                   className="mt-1 w-full text-sm font-mono"
                 />
               </div>
@@ -289,7 +297,7 @@ export function ClinicMapPicker({
                   step="any"
                   value={draftLng}
                   onChange={(e) => setDraftLng(e.target.value)}
-                  placeholder="e.g. 72.877426"
+                  placeholder={longitudePlaceholder}
                   className="mt-1 w-full text-sm font-mono"
                 />
               </div>
@@ -301,7 +309,7 @@ export function ClinicMapPicker({
                 type="text"
                 value={draftAddress}
                 onChange={(e) => setDraftAddress(e.target.value)}
-                placeholder="Selected clinic address"
+                placeholder={addressPlaceholder}
                 className="mt-1 w-full text-sm"
               />
             </div>

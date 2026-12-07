@@ -26,6 +26,7 @@ import {
   Shield,
   ShieldCheck,
   Star,
+  Sparkles,
   Stethoscope,
   Users,
   Wallet,
@@ -66,6 +67,8 @@ const ICONS: Record<string, LucideIcon> = {
   shield: Shield,
   students: Users,
   grading: Award,
+  sparkles: Sparkles,
+  services: Sparkles,
 };
 
 function isActive(pathname: string, href: string) {
@@ -76,6 +79,7 @@ function isActive(pathname: string, href: string) {
     href === "/partner" ||
     href === "/women-events/organizer/dashboard" ||
     href === "/fitness/trainer/dashboard" ||
+    href === "/salons/dashboard" ||
     href === "/entrepreneur/dashboard" ||
     href === "/centres/dashboard"
   ) {

@@ -149,6 +149,30 @@ export const lawyerOtpRequestSchema = doctorOtpRequestSchema;
 export const lawyerOtpVerifySchema = doctorOtpVerifySchema;
 export const trainerOtpRequestSchema = doctorOtpRequestSchema;
 export const trainerOtpVerifySchema = doctorOtpVerifySchema;
+export const glowOtpRequestSchema = doctorOtpRequestSchema;
+export const glowOtpVerifySchema = doctorOtpVerifySchema;
+
+export const glowRegisterSchema = z
+  .object({
+    providerType: z.enum(["SALON", "INDEPENDENT"]),
+    salonName: z.string().trim().max(120).optional(),
+    name: z.string().trim().min(2).max(80).regex(/^[\p{L}\s.'-]+$/u, "Please enter a valid name."),
+    email: z.string().trim().email().max(160),
+    phone: z.string().trim().transform((val) => val.replace(/[\s()-]/g, "")).refine((val) => /^[6-9]\d{9}$/.test(val), "Enter a valid 10-digit Indian mobile number."),
+    password: z.string().min(6).max(72).refine((val) => /\d/.test(val) && /[!@#$%^&*]/.test(val), "At least 6 characters, including a number and a special character."),
+    confirmPassword: z.string().min(1),
+    emailVerificationToken: z.string().min(1),
+    acceptTerms: z.literal(true),
+    acceptPrivacy: z.literal(true),
+  })
+  .superRefine((data, ctx) => {
+    if (data.providerType === "SALON" && (!data.salonName || data.salonName.trim().length < 2)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["salonName"], message: "Enter the salon or business name." });
+    }
+    if (data.confirmPassword !== data.password) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["confirmPassword"], message: "Password and Confirm Password do not match." });
+    }
+  });
 export const centreOtpRequestSchema = doctorOtpRequestSchema;
 export const centreOtpVerifySchema = doctorOtpVerifySchema;
 

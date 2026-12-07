@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { api } from "@/lib/api-client";
+import { resolveDoctorPortalHref } from "@/lib/doctor-profile";
 import { useToasts } from "@/components/ui/toast";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -12,7 +13,7 @@ const PASSWORD_NUMBER_REGEX = /\d/;
 const PASSWORD_SPECIAL_REGEX = /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>/?`~]/;
 
 type AuthMeResponse = {
-  user?: { role?: string };
+  user?: { role?: string; status?: string };
   verification?: { status?: string } | null;
   doctorProfileComplete?: boolean;
 };
@@ -73,11 +74,11 @@ export function DoctorLoginForm({ defaultEmail = "" }: { defaultEmail?: string }
         let target = "/doctors/dashboard";
         try {
           const me = await api<AuthMeResponse>("/api/auth/me");
-          if (me.doctorProfileComplete && me.verification?.status !== "APPROVED") {
-            target = "/doctors/verification-status";
-          } else {
-            target = "/doctors/dashboard";
-          }
+          target = resolveDoctorPortalHref({
+            profileComplete: me.doctorProfileComplete,
+            verificationStatus: me.verification?.status,
+            userStatus: me.user?.status,
+          });
         } catch {
           target = "/doctors/dashboard";
         }

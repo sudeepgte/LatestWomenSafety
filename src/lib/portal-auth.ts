@@ -103,14 +103,7 @@ export function inferPortalFromPathname(pathname: string): PortalKey | null {
   if (pathname.startsWith("/women-events/organizer") || pathname.startsWith("/women-events/host")) {
     return "EVENTS";
   }
-  if (
-    pathname.startsWith("/salons/owner") ||
-    pathname.startsWith("/salons/dashboard") ||
-    pathname.startsWith("/salons/login") ||
-    pathname.startsWith("/salons/register")
-  ) {
-    return "SALON";
-  }
+  if (pathname.startsWith("/salons")) return "SALON";
   if (pathname.startsWith("/entrepreneur")) return "ENTREPRENEUR";
   if (pathname.startsWith("/investor")) return "INVESTOR";
   if (pathname.startsWith("/admin")) return "ADMIN";

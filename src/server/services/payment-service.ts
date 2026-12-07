@@ -177,6 +177,23 @@ async function applyPaidEffects(tx: Tx, order: PaymentOrder) {
         ) {
           nextStatus = "PENDING";
         }
+        if (booking.module === "GLOW_SPACE" && booking.resourceType === "SALON_SERVICE") {
+          const salon = await tx.salon.findUnique({ where: { ownerId: booking.providerId }, select: { profileData: true } });
+          const hours = salon?.profileData && typeof salon.profileData === "object" && !Array.isArray(salon.profileData)
+            ? (salon.profileData as { hours?: { autoConfirm?: boolean } }).hours
+            : undefined;
+          if (hours?.autoConfirm === false) nextStatus = "PENDING";
+        }
+        if (booking.module === "GLOW_SPACE" && booking.resourceType === "SALON_PACKAGE") {
+          const purchase = await tx.salonPackagePurchase.findUnique({ where: { bookingId: booking.id }, include: { package: true } });
+          if (purchase && purchase.status === "PENDING_PAYMENT") {
+            const days = purchase.package.validityDays || 90;
+            await tx.salonPackagePurchase.update({
+              where: { id: purchase.id },
+              data: { status: "ACTIVE", expiresAt: new Date(Date.now() + days * 86400000) },
+            });
+          }
+        }
         await tx.booking.update({ where: { id: booking.id }, data: { status: nextStatus } });
         if (nextStatus === "CONFIRMED") {
           conversationToEnsure = {
@@ -363,10 +380,13 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
               ? "/fitness/my-bookings"
               : order.module === "MARTIAL_ARTS"
                 ? "/centres/my-enrollments"
-                : "/payments";
+                : order.module === "GLOW_SPACE"
+                  ? "/user/bookings"
+                  : "/payments";
     const isFitnessPackage = order.module === "FITNESS" && Boolean(order.packagePurchaseId);
     const isMartialEnrollment = order.module === "MARTIAL_ARTS" && Boolean(order.enrollmentId);
     const isDoctorBooking = order.module === "DOCTORS" && Boolean(order.bookingId);
+    const isGlowBooking = order.module === "GLOW_SPACE" && Boolean(order.bookingId);
     await notify({
       userId: order.userId,
       type: "PAYMENT_SUCCESS",
@@ -377,12 +397,38 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
           ? "Your fitness package payment was confirmed. Your booking is awaiting trainer acceptance."
           : isMartialEnrollment
             ? "Your martial arts enrollment payment was verified. The enrollment is now active."
-            : order.module === "EVENTS"
+              : order.module === "EVENTS"
               ? "Your event ticket payment is confirmed. Your QR ticket is ready in My Event Tickets."
-              : `Your payment${order.bookingId ? ` for booking ${order.bookingId.slice(0, 10)}` : ""} was confirmed. Your consultation is now booked.`,
+              : isGlowBooking
+                ? "Your Glow Space payment was verified. Open My Glow Space Bookings for the appointment status."
+                : `Your payment${order.bookingId ? ` for booking ${order.bookingId.slice(0, 10)}` : ""} was confirmed. Your consultation is now booked.`,
       href: memberHref,
-      email: !isFitnessPackage && !isMartialEnrollment && !isDoctorBooking,
+      email: !isFitnessPackage && !isMartialEnrollment && !isDoctorBooking && !isGlowBooking,
     });
+
+    if (isGlowBooking) {
+      try {
+        const { buildGlowPaymentConfirmationEmail } = await import("@/server/services/invoice-service");
+        const emailData = await buildGlowPaymentConfirmationEmail(order.id);
+        if (emailData) {
+          await enqueue(
+            "EMAIL",
+            {
+              to: emailData.invoice.memberEmail,
+              subject: emailData.rendered.subject,
+              body: emailData.rendered.text,
+              html: emailData.rendered.html,
+              attachments: [emailData.rendered.attachment],
+              invoiceOrderId: order.id,
+            },
+            new Date(),
+            { jobId: `payment-invoice-email-${order.id}` },
+          );
+        }
+      } catch (err) {
+        console.error("Failed to queue Glow Space payment receipt:", err);
+      }
+    }
 
     if (isDoctorBooking) {
       try {

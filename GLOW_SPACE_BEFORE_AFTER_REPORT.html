@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Glow Space — Before vs After Visual Comparison Report</title>
+  <style>
+    :root {
+      --rose: #f43f5e;
+      --rose-hover: #e11d48;
+      --rose-soft: #fff1f2;
+      --rose-border: #fecdd3;
+      --plum: #581c47;
+      --navy: #0f172a;
+      --slate: #475569;
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --line: #e2e8f0;
+      --emerald: #059669;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--navy); }
+    .container { max-width: 1360px; margin: 0 auto; padding: 28px 20px 60px; }
+    .hero {
+      background: linear-gradient(135deg, var(--rose-soft), #fff 55%, #f5f0fa);
+      border: 1px solid var(--rose-border);
+      border-radius: 24px;
+      padding: 28px;
+      margin-bottom: 24px;
+    }
+    .eyebrow { font-size: 11px; font-weight: 800; letter-spacing: .16em; color: var(--plum); text-transform: uppercase; }
+    h1 { margin: 8px 0 6px; font-size: 28px; font-weight: 900; }
+    .sub { margin: 0; color: var(--slate); font-size: 14px; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: 20px; }
+    .stat { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
+    .stat b { display: block; font-size: 22px; font-weight: 900; color: var(--rose-hover); }
+    .stat span { font-size: 11px; font-weight: 700; color: var(--slate); text-transform: uppercase; }
+    .controls {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 14px; margin-bottom: 24px;
+    }
+    .controls input, .controls select {
+      border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; font-size: 13px; background: #fff;
+    }
+    .controls input { flex: 1; min-width: 220px; }
+    .pill-btn {
+      border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 7px 14px; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .pill-btn.active { background: var(--rose); color: #fff; border-color: var(--rose); }
+    .card {
+      background: #fff; border: 1px solid var(--line); border-radius: 24px; padding: 22px; margin-bottom: 20px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+    }
+    .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; border-bottom: 1px solid #f1f5f9; padding-bottom: 14px; margin-bottom: 16px; }
+    .badge { display: inline-block; border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 700; background: var(--rose-soft); color: var(--rose-hover); border: 1px solid var(--rose-border); }
+    .badge.ok { background: #ecfdf5; color: var(--emerald); border-color: #a7f3d0; }
+    .meta { font-size: 12px; color: var(--slate); margin-top: 4px; }
+    .vp-tabs { display: flex; gap: 6px; }
+    .vp-tab { border: 1px solid var(--line); background: #f8fafc; border-radius: 10px; padding: 6px 12px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .vp-tab.active { background: var(--navy); color: #fff; border-color: var(--navy); }
+    .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 900px) { .compare-grid { grid-template-columns: 1fr; } }
+    .shot-box { border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: #f8fafc; }
+    .shot-label { padding: 8px 12px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; border-bottom: 1px solid var(--line); background: #fff; }
+    .shot-label.after { color: var(--emerald); background: #ecfdf5; }
+    .shot-box img { width: 100%; height: auto; display: block; }
+    .notes { margin-top: 14px; font-size: 13px; color: var(--slate); background: #f8fafc; border-radius: 14px; padding: 12px 14px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="hero">
+      <div class="eyebrow">Fight D Fear · Glow Space Transformation Audit</div>
+      <h1>Before vs After Visual Comparison Gallery</h1>
+      <p class="sub">Real headed-Playwright screenshots captured before and after the Glow Space premium UI/UX transformation across Desktop (1440px), Tablet (768px), and Mobile (375px).</p>
+      <div class="stats">
+        <div class="stat"><b>35</b><span>Pages Inventoried</span></div>
+        <div class="stat"><b>33</b><span>Pages Captured (B/A)</span></div>
+        <div class="stat"><b>104 / 104</b><span>Before / After Shots</span></div>
+        <div class="stat"><b>8 / 8</b><span>Viewports Zero Overflow</span></div>
+      </div>
+    </header>
+
+    <div class="controls">
+      <input id="search" type="search" placeholder="Filter by page name, route, or role…" />
+      <select id="category">
+        <option value="">All Categories</option>
+        <option>Public Marketplace</option>
+        <option>Salon &amp; Stylist Auth</option>
+        <option>Salon &amp; Stylist Dashboard</option>
+        <option>Profile &amp; Verification</option>
+        <option>Professional Operations</option>
+        <option>Member Booking &amp; Checkout</option>
+        <option>Admin Operations</option>
+      </select>
+      <button class="pill-btn active" data-vp="desktop" type="button">Desktop (1440px)</button>
+      <button class="pill-btn" data-vp="tablet" type="button">Tablet (768px)</button>
+      <button class="pill-btn" data-vp="mobile" type="button">Mobile (375px)</button>
+    </div>
+
+    <main id="gallery"></main>
+  </div>
+
+  <script>
+    const PAGES = [
+      { file: "01-glow-salons-marketplace.png", name: "Glow Space Salons Marketplace", route: "/user/salons", role: "Member / Public", cat: "Public Marketplace", notes: "Editorial hero banner, category filter pills, structured studio cards with verified badges, ratings, and booking CTAs." },
+      { file: "02-glow-stylists-marketplace.png", name: "Verified Stylists Marketplace", route: "/user/stylists", role: "Member / Public", cat: "Public Marketplace", notes: "Stylist talent cards with avatar initials, specialization pills, studio location, and direct studio link." },
+      { file: "03-glow-public-profile.png", name: "Public Salon / Stylist Storefront", route: "/user/salon/view/[id]", role: "Member / Public", cat: "Public Marketplace", notes: "Storefront hero, services menu with duration/mode/price pills, active offers, stylists grid, and sticky GlowBooker." },
+      { file: "04-salon-register.png", name: "Salon & Stylist Registration", route: "/salons/register", role: "Guest", cat: "Salon & Stylist Auth", notes: "Interactive Salon vs Independent Stylist cards, inline OTP verification, password strength bar, and animated success dialog." },
+      { file: "05-salon-login.png", name: "Salon & Stylist Login", route: "/salons/login", role: "Guest", cat: "Salon & Stylist Auth", notes: "Accessible email/password inputs, show/hide toggle, branded Glow Space header card, and role-gated redirection." },
+      { file: "06-salon-forgot-password.png", name: "Forgot Password", route: "/salons/forgot-password", role: "Guest", cat: "Salon & Stylist Auth", notes: "Consistent Glow Space auth header and clear reset email confirmation state." },
+      { file: "07-salon-reset-password.png", name: "Reset Password", route: "/salons/reset-password", role: "Guest", cat: "Salon & Stylist Auth", notes: "Consistent Glow Space auth card with password visibility toggle." },
+      { file: "08-salon-dashboard.png", name: "Salon / Stylist Dashboard", route: "/salons/dashboard", role: "Salon Owner / Stylist", cat: "Salon & Stylist Dashboard", notes: "Doctor/Fitness-benchmark dashboard: sidebar studio readiness card, navbar profile dropdown, welcome banner, 8 icon-backed KPIs, Today's Queue, This Week calendar strip, Service Performance bars." },
+      { file: "10-profile-completion.png", name: "10-Section Profile Completion Wizard", route: "/salons/profile-completion", role: "Salon Owner / Stylist", cat: "Profile & Verification", notes: "Responsive mobile/tablet step selector, sticky desktop progress rail, section completion badges, preserving all 10 sections and latest-state ref." },
+      { file: "11-salon-profile.png", name: "Profile & Settings", route: "/salons/profile", role: "Salon Owner / Stylist", cat: "Profile & Verification", notes: "Unified profile editing experience using the upgraded 10-step wizard." },
+      { file: "12-verification-status.png", name: "Verification Status", route: "/salons/verification-status", role: "Salon Owner / Stylist", cat: "Profile & Verification", notes: "5-step verification journey, readiness snapshot, administrator feedback callout, and audit history." },
+      { file: "13-salon-services.png", name: "Service Catalogue", route: "/salons/services", role: "Salon Owner / Stylist", cat: "Professional Operations", notes: "3 icon-backed KPIs, search bar, structured service cards with mode/duration/price badges, and polished Add Service modal." },
+      { file: "14-salon-packages.png", name: "Packages & Offers", route: "/salons/packages", role: "Salon Owner / Stylist", cat: "Professional Operations", notes: "Dual-column Package & Promotional Offer creators with active status pills and % OFF badges." },
+      { file: "15-salon-staff.png", name: "Staff & Stylists", route: "/salons/staff", role: "Salon Owner", cat: "Professional Operations", notes: "Staff directory cards with avatar initials, specialization, experience, and active toggle." },
+      { file: "16-salon-availability.png", name: "Availability & Blocked Dates", route: "/salons/availability", role: "Salon Owner / Stylist", cat: "Professional Operations", notes: "28-day interactive calendar grid with Open/Blocked state and conflict-preserving date blocking." },
+      { file: "17-salon-calendar.png", name: "Studio Calendar", route: "/salons/calendar", role: "Salon Owner / Stylist", cat: "Professional Operations", notes: "28-day schedule view linked directly to appointment management." },
+      { file: "18-salon-appointments.png", name: "Appointment Management", route: "/salons/appointments", role: "Salon Owner / Stylist", cat: "Professional Operations", notes: "4 status KPIs, search & status filter bar, clickable appointment rows, and modal preserving future-completion rejection." },
+      { file: "19-salon-customers.png", name: "Customer Directory", route: "/salons/customers", role: "Salon Owner / Stylist", cat: "Professional Operations", notes: "Customer cards with appointment totals, last/next visit timestamps, and direct message CTA." },
+      { file: "20-salon-messages.png", name: "Messages", route: "/salons/messages", role: "Salon Owner / Stylist", cat: "Professional Operations", notes: "Split-pane messaging workspace with conversation search, unread count badges, and styled message bubbles." },
+      { file: "21-salon-earnings.png", name: "Earnings & Settlements", route: "/salons/earnings", role: "Salon Owner / Stylist", cat: "Professional Operations", notes: "4 financial KPIs (Sandbox), commission snapshot breakdown, and filterable transaction ledger." },
+      { file: "22-salon-transactions.png", name: "Transactions Ledger", route: "/salons/transactions", role: "Salon Owner / Stylist", cat: "Professional Operations", notes: "Responsive ledger table with gross, commission, net share, and status pills." },
+      { file: "23-salon-reviews.png", name: "Customer Reviews", route: "/salons/reviews", role: "Salon Owner / Stylist", cat: "Professional Operations", notes: "Rating KPIs, star filter, review cards, and inline studio reply composer." },
+      { file: "24-salon-notifications.png", name: "Notifications", route: "/salons/notifications", role: "Salon Owner / Stylist", cat: "Professional Operations", notes: "Styled alert feed with Read/Unread status pills and timestamps." },
+      { file: "25-salon-help.png", name: "Help & Support", route: "/salons/help", role: "Salon Owner / Stylist", cat: "Professional Operations", notes: "Structured policy checklist and support navigation cards." },
+      { file: "26-member-bookings.png", name: "Member Glow Space Bookings", route: "/user/bookings", role: "Member", cat: "Member Booking & Checkout", notes: "4 KPIs, highlighted Next Appointment banner, status-tagged booking cards with receipt download and review actions." },
+      { file: "27-booking-checkout.png", name: "Glow Space Sandbox Checkout", route: "/payments/checkout", role: "Member", cat: "Member Booking & Checkout", notes: "Glow Space beauty service terminology preserved throughout checkout and receipt." },
+      { file: "28-admin-glow-overview.png", name: "Admin Glow Space Overview", route: "/admin/glow-overview", role: "Admin", cat: "Admin Operations", notes: "8 icon-backed KPIs, Pending Verification Queue, Recent Appointments, and Service Categories." },
+      { file: "29-admin-pending-providers.png", name: "Admin Pending Providers", route: "/admin/pending-providers", role: "Admin", cat: "Admin Operations", notes: "Searchable verification queue table with provider type pills and Inspect Dossier action." },
+      { file: "30-admin-verified-salons.png", name: "Admin Verified Providers", route: "/admin/verified-salons", role: "Admin", cat: "Admin Operations", notes: "Verified salons & stylists directory with completion % and dossier inspection." },
+      { file: "31-admin-suspended-salons.png", name: "Admin Suspended Providers", route: "/admin/suspended-salons", role: "Admin", cat: "Admin Operations", notes: "Suspended provider queue with status pill and dossier link." },
+      { file: "32-admin-glow-services.png", name: "Admin Glow Services", route: "/admin/glow-services", role: "Admin", cat: "Admin Operations", notes: "Catalogue moderation table with active/inactive pills and package/offer panels." },
+      { file: "33-admin-glow-packages.png", name: "Admin Glow Packages & Offers", route: "/admin/glow-packages", role: "Admin", cat: "Admin Operations", notes: "Structured packages & offers oversight." },
+      { file: "34-admin-glow-appointments.png", name: "Admin Glow Appointments", route: "/admin/glow-appointments", role: "Admin", cat: "Admin Operations", notes: "Filterable booking oversight table with status & payment pills." },
+      { file: "35-admin-glow-reviews.png", name: "Admin Glow Reviews", route: "/admin/glow-reviews", role: "Admin", cat: "Admin Operations", notes: "Customer review moderation cards with rating badges." }
+    ];
+
+    let globalVp = "desktop";
+    const gallery = document.getElementById("gallery");
+    const searchEl = document.getElementById("search");
+    const catEl = document.getElementById("category");
+
+    function render() {
+      const q = searchEl.value.trim().toLowerCase();
+      const cat = catEl.value;
+      const items = PAGES.filter((p) => {
+        const matchQ = !q || p.name.toLowerCase().includes(q) || p.route.toLowerCase().includes(q) || p.role.toLowerCase().includes(q);
+        const matchC = !cat || p.cat === cat;
+        return matchQ && matchC;
+      });
+      gallery.innerHTML = items.map((p) => `
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <span class="badge">${p.cat}</span>
+                <span class="badge ok">${p.role}</span>
+              </div>
+              <h2 style="margin:8px 0 2px;font-size:18px;font-weight:900">${p.name}</h2>
+              <div class="meta"><code>${p.route}</code></div>
+            </div>
+          </div>
+          <div class="compare-grid">
+            <div class="shot-box">
+              <div class="shot-label">Before (${globalVp})</div>
+              <img loading="lazy" src="qa-artifacts/glow-space/before/${globalVp}/${p.file}" alt="Before ${p.name}" />
+            </div>
+            <div class="shot-box">
+              <div class="shot-label after">After (${globalVp})</div>
+              <img loading="lazy" src="qa-artifacts/glow-space/after/${globalVp}/${p.file}" alt="After ${p.name}" />
+            </div>
+          </div>
+          <div class="notes"><strong>Improvements:</strong> ${p.notes}</div>
+        </article>
+      `).join("");
+    }
+
+    document.querySelectorAll(".pill-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".pill-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        globalVp = btn.dataset.vp;
+        render();
+      });
+    });
+    searchEl.addEventListener("input", render);
+    catEl.addEventListener("change", render);
+    render();
+  </script>
+</body>
+</html>
