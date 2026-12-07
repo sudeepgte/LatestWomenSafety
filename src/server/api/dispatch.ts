@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { AppError } from "@/lib/errors";
@@ -32,6 +33,7 @@ import {
 } from "@/validations/entrepreneur";
 import { computeEventHostCompletion, eventHostOtpRequestSchema, eventHostOtpVerifySchema, eventHostRegisterSchema, type EventHostProfessionalData } from "@/lib/event-host-profile";
 import { assessEntrepreneurProfile, mergeEntrepreneurProfile } from "@/lib/entrepreneur-profile";
+import { isLawyerProfileComplete } from "@/lib/lawyer-profile";
 import {
   getAdminEntrepreneurDetail,
   getEntrepreneurWorkspace,
@@ -47,8 +49,10 @@ import {
   entrepreneurOtpVerifySchema,
   entrepreneurRegisterSchema,
 } from "@/validations/entrepreneur";
-import { listDoctors, getPublicDoctor, doctorSlots, bookDoctor, saveDoctorProfile, getDoctorOnboardingDraft, saveDoctorAvailability, memberAppointments, providerAppointments, addPrescription, updatePrescription, readPrescription, doctorPracticeSummary, assertDoctorApproved, assertDoctorProfileComplete, acknowledgeDoctorApprovalPopup } from "@/server/services/doctor-service";
-import { acknowledgeLawyerPopup, assertLawyerProfileComplete, getLawyerOnboardingDraft, lawyerAppointmentAction, listLawyers, getPublicLawyer, lawyerSlots, bookLawyer, saveLawyerProfile, saveLawyerAvailability, myConsultations } from "@/server/services/lawyer-service";
+import { getPrescriptionWorkspace, listDoctors, getPublicDoctor, doctorSlots, bookDoctor, saveDoctorProfile, getDoctorOnboardingDraft, saveDoctorAvailability, memberAppointments, providerAppointments, addPrescription, updatePrescription, readPrescription, doctorPracticeSummary, doctorConsultationsQuery, doctorPrescriptionsQuery, doctorEarningsQuery, doctorPatientsQuery, doctorPatientDetail, assertDoctorApproved, assertDoctorProfileComplete, acknowledgeDoctorApprovalPopup } from "@/server/services/doctor-service";
+import { getDoctorAvailabilitySnapshot, getDoctorsAvailabilitySnapshots, recordDoctorHeartbeat, setDoctorManualAvailability } from "@/server/services/doctor-availability-service";
+import { generatePrescriptionPdfBuffer } from "@/server/services/prescription-pdf";
+import { acknowledgeLawyerPopup, assertLawyerProfileComplete, getLawyerOnboardingDraft, getLawyerOnlineStatus, lawyerAppointmentAction, listLawyers, getPublicLawyer, lawyerSlots, bookLawyer, saveLawyerProfile, saveLawyerAvailability, setLawyerOnlineStatus, myConsultations } from "@/server/services/lawyer-service";
 import { listTrainers, getTrainer, trainerSlots, bookTrainerSession, listClasses, bookClass, purchasePackage, saveTrainerProfile, saveTrainerAvailability, myFitness, addProgress, upsertClass, upsertPackage, deactivatePackage } from "@/server/services/fitness-service";
 import { listSalons, listStylists, getSalon, salonSlots, bookSalon, saveSalonProfile, upsertService, upsertStylist, upsertOffer } from "@/server/services/glow-service";
 import { listCentres, getCentre, enroll, myEnrollments, saveCentre, addProgram, addBatch, addInstructor, awardBelt } from "@/server/services/martial-service";
@@ -77,10 +81,10 @@ import { handleAdminOpsApi } from "@/server/api/admin-ops-routes";
 import { handleDoctorAdminApi } from "@/server/api/doctor-admin-routes";
 import { handleLawyerAdminApi } from "@/server/api/lawyer-admin-routes";
 import { issueCheckInCode, redeemCheckIn } from "@/server/services/checkin-service";
-import { getConversation, listConversations, sendMessage, setBlocked } from "@/server/services/chat-service";
-import { createReview, doctorReviewsQuery, lawyerReviewsQuery, myReviews, replyToReview } from "@/server/services/review-service";
+import { getConversation, listConversations, openOrCreateDoctorConversation, recordCallEvent, sendMessage, setBlocked } from "@/server/services/chat-service";
+import { createReview, doctorReviewsDashboardQuery, doctorReviewsQuery, lawyerReviewsQuery, myReviews, replyToReview } from "@/server/services/review-service";
 import { changeBookingStatus, rescheduleBooking } from "@/server/services/booking-service";
-import { attachProviderOrder, confirmSandboxPayment, createRefund, verifyRazorpayCheckout, verifyWebhookSignature, markOrderPaid } from "@/server/services/payment-service";
+import { attachProviderOrder, confirmSandboxPayment, createRefund, handleRazorpayWebhookEvent, verifyRazorpayCheckout } from "@/server/services/payment-service";
 import { deleteVerificationDocument, getOwnedFile, readStoredFile, savePrivateFile } from "@/server/services/file-service";
 import { getAuthorizedInvoicePdf, sendPaymentConfirmationEmailNow } from "@/server/services/invoice-service";
 import { rateLimit } from "@/server/security/rate-limit";
@@ -173,10 +177,13 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   }
   if (key === "GET auth/me") {
     const user = await requireUser();
-    const [verification, doctorProfile, memberProfile, martialCentre, eventHostProfile, entrepreneurProfile] = await Promise.all([
+    const [verification, doctorProfile, lawyerProfile, memberProfile, martialCentre, eventHostProfile, entrepreneurProfile] = await Promise.all([
       prisma.verificationRequest.findFirst({ where: { userId: user.id }, include: { documents: true } }),
       user.role === "DOCTOR"
         ? prisma.doctorProfile.findUnique({ where: { userId: user.id } })
+        : Promise.resolve(null),
+      user.role === "LAWYER"
+        ? prisma.lawyerProfile.findUnique({ where: { userId: user.id } })
         : Promise.resolve(null),
       user.role === "MEMBER"
         ? prisma.memberProfile.findUnique({ where: { userId: user.id } })
@@ -194,6 +201,10 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
         ? prisma.entrepreneurProfile.findUnique({ where: { userId: user.id } })
         : Promise.resolve(null),
     ]);
+    const lawyerProfileComplete =
+      user.role === "LAWYER"
+        ? isLawyerProfileComplete(lawyerProfile as Parameters<typeof isLawyerProfileComplete>[0]).complete
+        : undefined;
     const doctorProfileComplete =
       user.role === "DOCTOR"
         ? Boolean(
@@ -239,6 +250,7 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       user: toPublicUser(user),
       verification,
       doctorProfileComplete,
+      lawyerProfileComplete,
       centreProfileComplete,
       memberProfile,
       eventHostProfileComplete: eventHostCompletion?.isComplete,
@@ -419,7 +431,12 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     const body = await readJson(request, otpVerifySchema);
     return verifyOtp(body.email, body.code, body.purpose);
   }
-  if (key === "POST auth/forgot-password") return forgotPassword((await readJson(request, forgotSchema)).email);
+  if (key === "POST auth/forgot-password") {
+    const body = await readJson(request, forgotSchema);
+    const originHeader = request.headers.get("origin");
+    const origin = originHeader && /^https?:\/\//i.test(originHeader) ? originHeader : undefined;
+    return forgotPassword(body.email, { resetPath: body.resetPath, origin });
+  }
   if (key === "POST auth/reset-password") {
     const body = await readJson(request, resetSchema);
     return resetPassword(body.token, body.password);
@@ -434,14 +451,45 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     return prisma.supportTicket.create({ data: { userId: user.id, subject: body.subject, body: body.body } });
   }
 
+  if (key === "GET doctors/availability") {
+    const sp = search(request);
+    const ids = (sp.get("ids") || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return getDoctorsAvailabilitySnapshots(ids);
+  }
+  if (key === "GET doctors/provider/online-status") {
+    const user = await requireUser(["DOCTOR"]);
+    return getDoctorAvailabilitySnapshot(user.id);
+  }
+  if (key === "POST doctors/provider/online-status") {
+    const user = await requireUser(["DOCTOR"]);
+    const body = await readJson(request, z.object({ online: z.boolean() }));
+    return setDoctorManualAvailability(user.id, body.online);
+  }
+  if (key === "POST doctors/provider/heartbeat") {
+    const user = await requireUser(["DOCTOR"]);
+    let active = true;
+    try {
+      const text = await request.text();
+      if (text) {
+        const parsed = JSON.parse(text) as { active?: boolean };
+        if (typeof parsed.active === "boolean") active = parsed.active;
+      }
+    } catch {
+      active = true;
+    }
+    return recordDoctorHeartbeat(user.id, active);
+  }
   if (a === "doctors" && method === "GET" && !b) return listDoctors(search(request));
   if (a === "doctors" && b && c === "slots" && method === "GET") return doctorSlots(b);
-  if (a === "doctors" && b && c === "appointments" && method === "POST") {
+  if (a === "doctors" && b && b !== "provider" && c === "appointments" && !d && method === "POST") {
     const user = await requireUser(["MEMBER"]);
     const body = await readJson(request, z.object({ startsAt: z.string(), mode: z.enum(["ONLINE", "IN_PERSON", "VIDEO", "AUDIO", "CHAT"]) }));
     return bookDoctor({ member: user, doctorUserId: b, startsAt: body.startsAt, mode: body.mode, idempotencyKey: request.headers.get("idempotency-key") || undefined });
   }
-  if (a === "doctors" && b && !c && method === "GET" && b !== "appointments" && b !== "provider") return getPublicDoctor(b);
+  if (a === "doctors" && b && !c && method === "GET" && b !== "appointments" && b !== "provider" && b !== "availability") return getPublicDoctor(b);
   if (key === "GET doctors/appointments/me") return memberAppointments((await requireUser(["MEMBER"])).id);
   if (key === "GET doctors/provider/draft") {
     const user = await requireUser(["DOCTOR"]);
@@ -489,6 +537,74 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     await assertDoctorProfileComplete(user.id);
     return doctorPracticeSummary(user.id);
   }
+  if (key === "GET doctors/provider/consultations") {
+    const user = await requireUser(["DOCTOR"]);
+    await assertDoctorProfileComplete(user.id);
+    const sp = search(request);
+    return doctorConsultationsQuery(user.id, {
+      tab: sp.get("tab"),
+      q: sp.get("q"),
+      mode: sp.get("mode"),
+      status: sp.get("status"),
+      from: sp.get("from"),
+      to: sp.get("to"),
+      sort: sp.get("sort"),
+      page: sp.get("page"),
+      pageSize: sp.get("pageSize"),
+    });
+  }
+  if (key === "GET doctors/provider/prescriptions") {
+    const user = await requireUser(["DOCTOR"]);
+    await assertDoctorProfileComplete(user.id);
+    const sp = search(request);
+    return doctorPrescriptionsQuery(user.id, {
+      q: sp.get("q"),
+      from: sp.get("from"),
+      to: sp.get("to"),
+      mode: sp.get("mode"),
+      sort: sp.get("sort"),
+      page: sp.get("page"),
+      pageSize: sp.get("pageSize"),
+    });
+  }
+  if (key === "GET doctors/provider/earnings") {
+    const user = await requireUser(["DOCTOR"]);
+    await assertDoctorProfileComplete(user.id);
+    const sp = search(request);
+    return doctorEarningsQuery(user.id, {
+      period: sp.get("period"),
+      q: sp.get("q"),
+      paymentStatus: sp.get("paymentStatus"),
+      payoutStatus: sp.get("payoutStatus"),
+      mode: sp.get("mode"),
+      from: sp.get("from"),
+      to: sp.get("to"),
+      sort: sp.get("sort"),
+      page: sp.get("page"),
+      pageSize: sp.get("pageSize"),
+    });
+  }
+  if (key === "GET doctors/provider/patients") {
+    const user = await requireUser(["DOCTOR"]);
+    await assertDoctorProfileComplete(user.id);
+    const sp = search(request);
+    return doctorPatientsQuery(user.id, {
+      tab: sp.get("tab"),
+      visitStatus: sp.get("visitStatus"),
+      q: sp.get("q"),
+      mode: sp.get("mode"),
+      from: sp.get("from"),
+      to: sp.get("to"),
+      sort: sp.get("sort"),
+      page: sp.get("page"),
+      pageSize: sp.get("pageSize"),
+    });
+  }
+  if (a === "doctors" && b === "provider" && c === "patients" && d && method === "GET") {
+    const user = await requireUser(["DOCTOR"]);
+    await assertDoctorProfileComplete(user.id);
+    return doctorPatientDetail(user.id, d);
+  }
   if (a === "doctors" && b === "provider" && c === "appointments" && d && method === "POST") {
     const user = await requireUser(["DOCTOR"]);
     await assertDoctorProfileComplete(user.id);
@@ -512,6 +628,74 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     await assertDoctorProfileComplete(user.id);
     const body = await readJson(request, z.object({ content: z.string().min(2).max(5000) }));
     return updatePrescription(user.id, d, body.content);
+  }
+  if (a === "doctors" && b === "prescriptions" && c && d === "pdf" && method === "GET") {
+    const user = await requireUser();
+    const booking = await getPrescriptionWorkspace(user.id, c);
+    if (!booking.prescription) {
+      throw new AppError("Prescription not found.", 404, "NOT_FOUND");
+    }
+    const raw = booking.prescription.content;
+    const diagnosisMatch = raw.match(/Diagnosis:\s*(.+)/i);
+    const notesMatch = raw.match(/Clinical notes:\s*([\s\S]*?)(?:\n\nMedications|\nInstructions:|$)/i);
+    const instructionsMatch = raw.match(/Instructions:\s*(.+)/i);
+    const followUpMatch = raw.match(/Follow-up:\s*(.+)/i);
+    const medsSection = raw.match(/Medications\n([\s\S]*?)(?:\n\nInstructions:|\n\nFollow-up:|$)/i)?.[1] || "";
+    const medicines: Array<{ name: string; dose: string; frequency: string; duration: string }> = [];
+    for (const line of medsSection.split("\n")) {
+      const m = /^\d+\.\s*(.+?)\s*—\s*(.+?)\s*—\s*(.+?)\s*—\s*(.+)$/.exec(line.trim());
+      if (m) {
+        medicines.push({ name: m[1].trim(), dose: m[2].trim(), frequency: m[3].trim(), duration: m[4].trim() });
+      }
+    }
+    const dp = booking.provider.doctorProfile;
+    const pd = dp?.professionalData as { clinic?: { phone?: string; email?: string } } | null | undefined;
+    const dob = booking.member.memberProfile?.dateOfBirth;
+    const ageYears = dob ? Math.max(0, Math.floor((Date.now() - dob.getTime()) / (365.25 * 86_400_000))) : null;
+    const rxRef = `RX-${booking.prescription.id.slice(-8).toUpperCase()}`;
+    const modeText =
+      booking.mode === "VIDEO"
+        ? "Video Consultation"
+        : booking.mode === "AUDIO"
+          ? "Audio Consultation"
+          : booking.mode === "CHAT"
+            ? "Chat Consultation"
+            : booking.mode === "ONLINE"
+              ? "Online Consultation"
+              : "In-Person Consultation";
+
+    const bytes = generatePrescriptionPdfBuffer({
+      prescriptionRef: rxRef,
+      bookingId: booking.id,
+      issuedAt: booking.prescription.createdAt,
+      appointmentStartsAt: booking.startsAt,
+      modeLabel: modeText,
+      doctorName: booking.provider.name,
+      qualifications: dp?.qualifications,
+      specialization: dp?.specialization,
+      registrationNumber: dp?.registrationNumber,
+      clinicName: dp?.clinicName,
+      clinicAddress: dp ? `${dp.clinicAddress}, ${dp.city}` : null,
+      clinicPhone: pd?.clinic?.phone || null,
+      clinicEmail: pd?.clinic?.email || null,
+      patientName: booking.member.name,
+      patientRef: booking.member.id.slice(0, 10).toUpperCase(),
+      patientAge: ageYears !== null ? `${ageYears} yrs` : null,
+      patientGender: booking.member.memberProfile?.gender || null,
+      diagnosis: diagnosisMatch?.[1]?.trim() === "None recorded." ? "" : diagnosisMatch?.[1]?.trim() || "",
+      notes: notesMatch?.[1]?.trim() === "None recorded." ? "" : notesMatch?.[1]?.trim() || "",
+      instructions: instructionsMatch?.[1]?.trim() === "None recorded." ? "" : instructionsMatch?.[1]?.trim() || "",
+      followUp: followUpMatch?.[1]?.trim() === "None recorded." ? "" : followUpMatch?.[1]?.trim() || "",
+      medicines,
+      rawContent: raw,
+    });
+    return new NextResponse(new Uint8Array(bytes), {
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `attachment; filename="Prescription-${rxRef}.pdf"`,
+        "Cache-Control": "no-store",
+      },
+    });
   }
   if (a === "doctors" && b === "prescriptions" && c && method === "GET") return readPrescription((await requireUser()).id, c);
   if (key === "POST doctors/provider/submit") return submitForReview((await requireUser(["DOCTOR"])).id, "DOCTORS");
@@ -581,6 +765,15 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       },
     );
   }
+  if (key === "GET lawyer/provider/online-status") {
+    const user = await requireUser(["LAWYER"]);
+    return getLawyerOnlineStatus(user.id);
+  }
+  if (key === "POST lawyer/provider/online-status") {
+    const user = await requireUser(["LAWYER"]);
+    const body = await readJson(request, z.object({ online: z.boolean() }));
+    return setLawyerOnlineStatus(user.id, body.online);
+  }
   if (key === "POST lawyer/provider/availability") {
     const user = await requireUser(["LAWYER"]);
     await assertLawyerProfileComplete(user.id);
@@ -590,6 +783,7 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (key === "POST lawyer/provider/submit") return submitForReview((await requireUser(["LAWYER"])).id, "LAWYERS");
   if (a === "lawyer" && b === "provider" && c === "appointments" && d && method === "POST") {
     const user = await requireUser(["LAWYER"]);
+    await assertLawyerProfileComplete(user.id);
     const body = await readJson(
       request,
       z.object({
@@ -893,7 +1087,7 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
             provider: {
               select: {
                 name: true,
-                doctorProfile: { select: { specialization: true, clinicAddress: true, city: true } },
+                doctorProfile: { select: { specialization: true, clinicName: true, clinicAddress: true, city: true, professionalData: true } },
                 lawyerProfile: { select: { practiceAreas: true, officeAddress: true, city: true } },
               },
             },
@@ -929,10 +1123,30 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       order.enrollment?.snapshot && typeof order.enrollment.snapshot === "object"
         ? (order.enrollment.snapshot as Record<string, unknown>)
         : {};
+    const docPd = order.booking?.provider.doctorProfile?.professionalData as
+      | { personal?: { avatarFileId?: string }; consultation?: { autoConfirm?: boolean } }
+      | null
+      | undefined;
+    const holdSetting = order.module === "DOCTORS" ? await prisma.platformSetting.findUnique({ where: { key: "unpaid_hold_minutes" } }) : null;
+    const holdMinutesVal = Number(holdSetting?.value ?? 15);
+    const holdExpiresAt =
+      order.booking && order.booking.status === "PENDING_PAYMENT"
+        ? new Date(order.booking.createdAt.getTime() + (Number.isInteger(holdMinutesVal) && holdMinutesVal > 0 ? holdMinutesVal : 15) * 60 * 1000).toISOString()
+        : null;
     return {
       ...resolvedOrder,
       sandboxProof: resolvedOrder.provider === "SANDBOX" ? sandboxProof(resolvedOrder.id) : null,
       razorpayKeyId: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || process.env.RAZORPAY_KEY_ID || null,
+      doctorSummary:
+        order.module === "DOCTORS" && order.booking
+          ? {
+              avatarFileId: docPd?.personal?.avatarFileId || null,
+              clinicName: order.booking.provider.doctorProfile?.clinicName || null,
+              autoConfirm: docPd?.consultation?.autoConfirm !== false,
+              verificationStatus: "Verified Practitioner",
+              holdExpiresAt,
+            }
+          : null,
       fitnessSummary: order.module === "FITNESS"
         ? {
             referenceType: order.referenceType,
@@ -972,18 +1186,7 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   }
   if (key === "POST payments/razorpay/webhook") {
     const raw = await request.text();
-    if (!verifyWebhookSignature(raw, request.headers.get("x-razorpay-signature"))) {
-      throw new AppError("Webhook signature was rejected.", 401, "WEBHOOK_REJECTED");
-    }
-    const payload = JSON.parse(raw) as { event?: string; payload?: { payment?: { entity?: { id?: string; order_id?: string; amount?: number } } } };
-    const entity = payload.payload?.payment?.entity;
-    if (!entity?.order_id || !entity.id || !Number.isInteger(entity.amount)) {
-      throw new AppError("Webhook payload was incomplete.", 400, "INVALID_WEBHOOK");
-    }
-    const order = await prisma.paymentOrder.findFirst({ where: { providerOrderId: entity.order_id } });
-    if (!order || order.amountMinor !== entity.amount) throw new AppError("Webhook amount did not match the order.", 409, "AMOUNT_MISMATCH");
-    await markOrderPaid(order.id, `razorpay:${entity.id}`, payload as object, entity.id);
-    return { received: true };
+    return handleRazorpayWebhookEvent(raw, request.headers.get("x-razorpay-signature"));
   }
   if (key === "GET payments/me") return prisma.paymentOrder.findMany({ where: { userId: (await requireUser()).id }, orderBy: { createdAt: "desc" }, take: 50 });
 
@@ -1041,10 +1244,59 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     });
   }
 
+  if (key === "GET realtime/token") {
+    const user = await requireUser();
+    const secret = process.env.AUTH_SECRET;
+    if (!secret) throw new AppError("Realtime auth is not configured.", 503, "UNAVAILABLE");
+    const exp = String(Date.now() + 15 * 60 * 1000);
+    const sig = createHmac("sha256", secret).update(`${user.id}.${exp}`).digest("hex");
+    return {
+      token: `${user.id}.${exp}.${sig}`,
+      userId: user.id,
+      realtimeUrl: process.env.NEXT_PUBLIC_REALTIME_URL || "http://localhost:3001",
+    };
+  }
+  if (key === "GET realtime/ice-servers") {
+    await requireUser();
+    const stunUrl = process.env.NEXT_PUBLIC_WEBRTC_STUN_URL || "stun:stun.l.google.com:19302";
+    const iceServers: Array<{ urls: string; username?: string; credential?: string }> = [{ urls: stunUrl }];
+    const turnUrl = process.env.WEBRTC_TURN_URL?.trim();
+    const turnUser = process.env.WEBRTC_TURN_USERNAME?.trim();
+    const turnCred = process.env.WEBRTC_TURN_CREDENTIAL?.trim();
+    const turnConfigured = Boolean(turnUrl && turnUser && turnCred);
+    if (turnConfigured && turnUrl) {
+      iceServers.push({ urls: turnUrl, username: turnUser, credential: turnCred });
+    }
+    return { iceServers, turnConfigured };
+  }
   if (key === "GET conversations") return listConversations((await requireUser()).id);
+  if (key === "POST conversations/with") {
+    const user = await requireUser();
+    const body = await readJson(request, z.object({ peerUserId: z.string().min(1) }));
+    return openOrCreateDoctorConversation(user.id, body.peerUserId);
+  }
   if (a === "conversations" && b && c === "messages" && method === "POST") return sendMessage((await requireUser()).id, b, (await readJson(request, z.object({ body: z.string() }))).body);
+  if (a === "conversations" && b && c === "calls" && method === "POST") {
+    const user = await requireUser();
+    const body = await readJson(
+      request,
+      z.object({
+        callId: z.string(),
+        callType: z.enum(["VOICE", "VIDEO"]),
+        outcome: z.enum(["COMPLETED", "MISSED", "DECLINED", "FAILED"]),
+        durationSeconds: z.number().int().min(0).optional(),
+      }),
+    );
+    return recordCallEvent(user.id, b, body);
+  }
   if (a === "conversations" && b && c === "block" && method === "POST") return setBlocked((await requireUser()).id, b, (await readJson(request, z.object({ blocked: z.boolean() }))).blocked);
-  if (a === "conversations" && b && !c && method === "GET") return getConversation((await requireUser()).id, b);
+  if (a === "conversations" && b && !c && method === "GET") {
+    const sp = search(request);
+    return getConversation((await requireUser()).id, b, {
+      before: sp.get("before"),
+      limit: sp.get("limit") ? Number(sp.get("limit")) : undefined,
+    });
+  }
 
   if (key === "POST reviews") {
     const user = await requireUser(["MEMBER"]);
@@ -1080,12 +1332,15 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     const user = await requireUser(["DOCTOR"]);
     await assertDoctorProfileComplete(user.id);
     const sp = search(request);
-    return doctorReviewsQuery(user.id, {
+    return doctorReviewsDashboardQuery(user.id, {
+      q: sp.get("q") || undefined,
       rating: sp.get("rating") ? Number(sp.get("rating")) : undefined,
       mode: sp.get("mode") || undefined,
       from: sp.get("from") || undefined,
       to: sp.get("to") || undefined,
       sort: sp.get("sort") || undefined,
+      page: sp.get("page") ? Number(sp.get("page")) : undefined,
+      pageSize: sp.get("pageSize") ? Number(sp.get("pageSize")) : undefined,
     });
   }
   if (key === "GET reviews/me") return myReviews((await requireUser()).id);
@@ -1217,7 +1472,7 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
         dueDiligenceNotes: z.string().max(2000).optional(),
       }),
     );
-    return funding.adminUpdateInterestWorkflow(admin.id, c, body as any);
+    return funding.adminUpdateInterestWorkflow(admin.id, c, body);
   }
   if (a === "admin" && b === "interests" && c && d === "agreement" && method === "POST") {
     const admin = await requireAdmin();

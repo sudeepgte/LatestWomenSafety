@@ -2,46 +2,75 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { CheckCircle2, Star, ThumbsDown, ThumbsUp, X } from "lucide-react";
+import { CheckCircle2, ShieldAlert, Star, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
 import { modeLabel } from "@/components/doctors/ui";
+
+const STAR_LABELS: Record<number, string> = {
+  1: "1 Star — Very Dissatisfied",
+  2: "2 Stars — Dissatisfied",
+  3: "3 Stars — Satisfied",
+  4: "4 Stars — Very Satisfied",
+  5: "5 Stars — Excellent",
+};
 
 function StarPicker({
   label,
   value,
   onChange,
   required = false,
+  showDescriptors = false,
 }: {
   label: string;
   value: number;
   onChange: (val: number) => void;
   required?: boolean;
+  showDescriptors?: boolean;
 }) {
+  const [hovered, setHovered] = useState<number>(0);
+  const activeVal = hovered || value;
+
   return (
-    <div className="space-y-1">
+    <div className="space-y-1.5">
       <span className="block text-xs font-semibold text-[var(--navy)]">
         {label} {required ? <span className="text-[var(--primary-button)]">*</span> : "(Optional)"}
       </span>
-      <div className="flex items-center gap-1" role="radiogroup" aria-label={label}>
+      <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label={label}>
         {[1, 2, 3, 4, 5].map((star) => (
           <button
             key={star}
             type="button"
             role="radio"
             onClick={() => onChange(star)}
-            aria-label={`${star} star${star > 1 ? "s" : ""}`}
+            onMouseEnter={() => setHovered(star)}
+            onMouseLeave={() => setHovered(0)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+                e.preventDefault();
+                onChange(Math.min(5, (value || 0) + 1));
+              } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+                e.preventDefault();
+                onChange(Math.max(1, (value || 2) - 1));
+              }
+            }}
+            aria-label={STAR_LABELS[star]}
             aria-checked={value === star}
-            className="rounded-md p-1 transition hover:scale-110"
+            className="touch-manipulation rounded-lg p-1.5 transition hover:scale-110 focus-visible:outline-2 focus-visible:outline-[#F43F5E]"
           >
             <Star
-              className={`h-5 w-5 ${star <= value ? "fill-amber-400 text-amber-400" : "text-slate-300"
-                }`}
+              className={`h-6 w-6 transition-colors ${
+                star <= activeVal ? "fill-amber-400 text-amber-400" : "text-slate-300"
+              }`}
             />
           </button>
         ))}
-        <span className="ml-1.5 text-xs font-medium text-[var(--text-gray)]">
-          {value > 0 ? `${value}/5` : "Not rated"}
+        <span className="ml-1.5 text-xs font-semibold text-[#334155]">
+          {showDescriptors && activeVal > 0
+            ? STAR_LABELS[activeVal]
+            : value > 0
+              ? `${value}/5`
+              : "Not rated"}
         </span>
       </div>
     </div>
@@ -51,21 +80,27 @@ function StarPicker({
 export function ReviewForm({
   bookingId,
   doctorName,
+  doctorSpecialization,
   doctorAvatarFileId,
   consultationDate,
   consultationMode,
   patientName,
   providerLabel = "Doctor",
   defaultExpanded = false,
+  onCancel,
+  onSuccess,
 }: {
   bookingId: string;
   doctorName?: string;
+  doctorSpecialization?: string;
   doctorAvatarFileId?: string | null;
   consultationDate?: string;
   consultationMode?: string | null;
   patientName?: string;
   providerLabel?: "Doctor" | "Lawyer";
   defaultExpanded?: boolean;
+  onCancel?: () => void;
+  onSuccess?: (review: { id: string; rating: number; title: string | null; comment: string }) => void;
 }) {
   const router = useRouter();
   const push = useToasts((state) => state.push);
@@ -110,10 +145,14 @@ export function ReviewForm({
       nextErrs.title = "Review title must be 100 characters or fewer.";
     }
     const cleanComment = comment.trim();
-    if (!cleanComment || cleanComment.length < 10) {
+    if (!cleanComment) {
+      nextErrs.comment = "Please write your consultation feedback (minimum 10 characters).";
+    } else if (cleanComment.length < 10) {
       nextErrs.comment = "Please write at least 10 characters for your review.";
     } else if (cleanComment.length > 1000) {
       nextErrs.comment = "Review text must be 1,000 characters or fewer.";
+    } else if (/<\s*script\b|javascript:|on\w+\s*=|<\s*iframe\b/i.test(cleanComment)) {
+      nextErrs.comment = "Review text cannot contain HTML scripts or unsafe markup.";
     }
 
     if (Object.keys(nextErrs).length > 0) {
@@ -124,7 +163,7 @@ export function ReviewForm({
     setErrors({});
     setPending(true);
     try {
-      await api("/api/reviews", {
+      const created = await api<{ id: string; rating: number; title: string | null; comment: string }>("/api/reviews", {
         method: "POST",
         body: JSON.stringify({
           bookingId,
@@ -138,9 +177,9 @@ export function ReviewForm({
           wouldRecommend,
         }),
       });
-      push("Review saved.", "ok");
       setSuccessModal(true);
       setExpanded(false);
+      onSuccess?.(created);
       router.refresh();
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Could not submit review.";
@@ -194,6 +233,9 @@ export function ReviewForm({
                 )}
                 <div>
                   <p className="font-bold text-[var(--navy)]">{doctorName}</p>
+                  {doctorSpecialization ? (
+                    <p className="text-[11px] font-semibold text-[#F43F5E]">{doctorSpecialization}</p>
+                  ) : null}
                   <p className="text-muted">Mode: {modeLabel(consultationMode)}</p>
                 </div>
               </div>
@@ -206,8 +248,10 @@ export function ReviewForm({
           ) : null}
 
           {/* B. Review and Rating */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <StarPicker label="Overall Rating" value={rating} onChange={setRating} required />
+          <div className="rounded-xl border border-line bg-white p-3.5">
+            <StarPicker label="Overall Rating" value={rating} onChange={setRating} required showDescriptors />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
             <StarPicker label="Communication" value={communicationRating} onChange={setCommunicationRating} />
             <StarPicker label="Professionalism" value={professionalismRating} onChange={setProfessionalismRating} />
             <StarPicker label="Listening & Understanding" value={listeningRating} onChange={setListeningRating} />
@@ -248,13 +292,17 @@ export function ReviewForm({
               maxLength={1000}
               value={comment}
               onChange={(e) => {
-                setComment(e.target.value);
+                setComment(e.target.value.slice(0, 1000));
                 setErrors((p) => ({ ...p, comment: undefined }));
               }}
-              placeholder="Share your consultation experience (minimum 10 characters)"
+              placeholder="Share your experience with the doctor. How was your consultation, communication and overall experience?"
               className={`mt-1 min-h-24 bg-white text-sm font-normal ${errors.comment ? "border-red-400" : ""}`}
             />
             {errors.comment ? <p className="mt-1 text-xs text-red-600">{errors.comment}</p> : null}
+            <p className="mt-1.5 flex items-start gap-1.5 text-[11px] text-[#64748B]">
+              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+              <span>Please do not include sensitive medical records, personal contact numbers, or confidential information.</span>
+            </p>
           </div>
 
           {/* Would You Recommend */}
@@ -300,7 +348,10 @@ export function ReviewForm({
             <button
               type="button"
               disabled={pending}
-              onClick={() => setExpanded(false)}
+              onClick={() => {
+                setExpanded(false);
+                onCancel?.();
+              }}
               className="btn-secondary text-xs font-semibold"
             >
               Cancel
@@ -313,33 +364,43 @@ export function ReviewForm({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs animate-in fade-in duration-150"
         >
-          <div className="surface relative w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+          <div className="surface relative w-full max-w-md rounded-2xl border border-emerald-200 bg-white p-6 text-center shadow-xl animate-in zoom-in-95 duration-200">
             <button
               type="button"
-              onClick={() => setSuccessModal(false)}
+              onClick={() => {
+                setSuccessModal(false);
+                onCancel?.();
+              }}
               aria-label="Close"
               className="absolute right-4 top-4 rounded-lg p-1.5 text-muted hover:bg-[var(--bg-page)]"
             >
               <X className="h-4 w-4" />
             </button>
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
-              <CheckCircle2 className="h-7 w-7" />
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 ring-8 ring-emerald-50/70">
+              <CheckCircle2 className="h-8 w-8" />
             </div>
-            <h2 className="mt-4 text-center text-lg font-bold text-[var(--navy)]">
-              Review Submitted
+            <h2 className="mt-4 text-lg font-extrabold text-[var(--navy)]">
+              Review Submitted Successfully!
             </h2>
-            <p className="mt-2 text-center text-sm text-[var(--text-gray)]">
-              Thank you for sharing your feedback. Your review is now visible on the doctor’s profile.
+            <p className="mt-2 text-xs leading-relaxed text-[var(--text-gray)]">
+              Thank you for sharing your experience. Your feedback has been recorded successfully.
             </p>
+            <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-amber-200 bg-amber-50 px-3.5 py-1.5 text-xs font-bold text-amber-800">
+              <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+              <span>{rating} / 5 Stars{doctorName ? ` · ${doctorName}` : ""}</span>
+            </div>
             <div className="mt-5">
               <button
                 type="button"
-                onClick={() => setSuccessModal(false)}
-                className="bg-brand w-full justify-center text-sm font-bold"
+                onClick={() => {
+                  setSuccessModal(false);
+                  onCancel?.();
+                }}
+                className="w-full rounded-xl bg-[#059669] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#047857]"
               >
-                Done
+                Continue
               </button>
             </div>
           </div>

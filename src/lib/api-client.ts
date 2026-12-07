@@ -1,3 +1,5 @@
+import { inferPortalFromPathname } from "@/lib/portal-auth";
+
 export class ApiClientError extends Error {
   status: number;
   code: string;
@@ -15,6 +17,12 @@ export class ApiClientError extends Error {
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set("x-fdf-requested-with", "fdf");
+  if (typeof window !== "undefined" && !headers.has("x-fdf-portal")) {
+    const portal = inferPortalFromPathname(window.location.pathname);
+    if (portal) {
+      headers.set("x-fdf-portal", portal);
+    }
+  }
   if (init?.body && !(init.body instanceof FormData) && !headers.has("content-type")) {
     headers.set("content-type", "application/json");
   }

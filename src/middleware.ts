@@ -1,5 +1,13 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import {
+  ALL_SESSION_COOKIES,
+  inferPortalFromPathname,
+  LEGACY_SESSION_COOKIE,
+  parsePortalHeader,
+  PORTAL_COOKIE_MAP,
+  portalLoginPath,
+} from "@/lib/portal-auth";
 
 // Exact public route allowlist
 const PUBLIC_EXACT_ROUTES = new Set([
@@ -18,6 +26,8 @@ const PUBLIC_EXACT_ROUTES = new Set([
   "/partner",
   "/doctors/login",
   "/doctors/register",
+  "/doctors/forgot-password",
+  "/doctors/reset-password",
   "/lawyer/login",
   "/lawyer/register",
   "/fitness/trainer/login",
@@ -77,22 +87,38 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // 4. Check session cookie
-  const sessionToken = request.cookies.get("fdf_session")?.value;
+  // 4. Check role-isolated portal session cookie
+  const isApi = pathname.startsWith("/api/");
+  const explicitPortal = parsePortalHeader(request.headers.get("x-fdf-portal"));
+  const portal = explicitPortal ?? inferPortalFromPathname(pathname);
+
+  let hasSession = false;
+  if (isApi) {
+    if (portal && request.cookies.get(PORTAL_COOKIE_MAP[portal])?.value) {
+      hasSession = true;
+    } else {
+      hasSession = ALL_SESSION_COOKIES.some((name) => Boolean(request.cookies.get(name)?.value));
+    }
+  } else if (portal) {
+    hasSession = Boolean(
+      request.cookies.get(PORTAL_COOKIE_MAP[portal])?.value ||
+        request.cookies.get(LEGACY_SESSION_COOKIE)?.value,
+    );
+  } else {
+    hasSession = ALL_SESSION_COOKIES.some((name) => Boolean(request.cookies.get(name)?.value));
+  }
 
   // Unauthenticated access
-  if (!sessionToken) {
-    // If it's an API request, return 401 JSON
-    if (pathname.startsWith("/api/")) {
+  if (!hasSession) {
+    if (isApi) {
       return NextResponse.json(
         { error: "Authentication required to access this service.", code: "UNAUTHENTICATED" },
-        { status: 401 }
+        { status: 401 },
       );
     }
 
-    // For web page routes: redirect to /login with returnTo query param
     const returnTo = `${pathname}${search || ""}`;
-    const loginUrl = new URL("/login", request.url);
+    const loginUrl = new URL(portalLoginPath(portal), request.url);
     loginUrl.searchParams.set("returnTo", returnTo);
     return NextResponse.redirect(loginUrl);
   }

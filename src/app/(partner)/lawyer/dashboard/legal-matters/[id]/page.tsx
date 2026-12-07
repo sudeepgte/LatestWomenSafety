@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requirePageUser } from "@/server/auth/page-guard";
+import { requireCompletedLawyerProfile } from "@/server/auth/page-guard";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import { ROLE_LABELS } from "@/config/status";
 import { lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
@@ -12,7 +12,7 @@ import { FileText, ArrowLeft, ShieldCheck, AlertTriangle } from "lucide-react";
 export const dynamic = "force-dynamic";
 
 export default async function LegalMatterDetailsPage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await requirePageUser(["LAWYER"]);
+  const user = await requireCompletedLawyerProfile();
   const { id } = await params;
 
   let matter: Awaited<ReturnType<typeof getLegalMatterDetails>>;

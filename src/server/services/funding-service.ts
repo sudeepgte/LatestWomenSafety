@@ -1,5 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto";
-import type { InterestStatus, ProposalStatus } from "@prisma/client";
+import type { InterestStatus, Prisma, ProposalStatus } from "@prisma/client";
 import { LIVE_INVESTMENT_ENABLED } from "@/config/features";
 import { mergeEntrepreneurProfile } from "@/lib/entrepreneur-profile";
 import { AppError } from "@/lib/errors";
@@ -357,7 +357,7 @@ export async function exploreOpportunities(investorId: string, search: URLSearch
 
   const [allItems, investorProfile] = await Promise.all([
     prisma.proposal.findMany({
-      where: where as any,
+      where: where as Prisma.ProposalWhereInput,
       include: {
         entrepreneur: {
           select: {

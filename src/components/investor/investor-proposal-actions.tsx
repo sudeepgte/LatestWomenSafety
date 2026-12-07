@@ -35,7 +35,9 @@ export function InvestorProposalActions({
 
   const [form, setForm] = useState({
     proposedAmountInr: "",
-    investmentApproach: INVESTMENT_APPROACHES.includes(defaultApproach as any) ? defaultApproach : "Equity",
+    investmentApproach: INVESTMENT_APPROACHES.includes(defaultApproach as (typeof INVESTMENT_APPROACHES)[number])
+      ? defaultApproach
+      : "Equity",
     message: "",
     preferredDiscussionMethod: "Video Call",
     additionalMessage: "",

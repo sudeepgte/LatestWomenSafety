@@ -1,4 +1,4 @@
-import type { VerificationStatus } from "@prisma/client";
+import type { Prisma, VerificationStatus } from "@prisma/client";
 import { AppError } from "@/lib/errors";
 import {
   assessInvestorProfile,
@@ -214,7 +214,7 @@ export async function saveInvestorDraft(
         minMinor,
         maxMinor: Math.max(minMinor, maxMinor),
         bio: next.organization.introduction || "",
-        professionalData: next as any,
+        professionalData: next as unknown as Prisma.InputJsonValue,
       },
       update: {
         background: `${next.organization.investorType || "Investor"} · ${next.personal.designation || ""}`.trim(),
@@ -222,7 +222,7 @@ export async function saveInvestorDraft(
         minMinor,
         maxMinor: Math.max(minMinor, maxMinor),
         bio: next.organization.introduction || "",
-        professionalData: next as any,
+        professionalData: next as unknown as Prisma.InputJsonValue,
       },
     });
 
@@ -281,7 +281,7 @@ export async function submitInvestorProfile(userId: string) {
   const reqRow = await prisma.$transaction(async (tx) => {
     await tx.investorProfile.update({
       where: { userId },
-      data: { verificationRef, professionalData: data as any },
+      data: { verificationRef, professionalData: data as unknown as Prisma.InputJsonValue },
     });
 
     const req = verification

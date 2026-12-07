@@ -68,7 +68,7 @@ export async function createPaymentOrder(
       module: input.module,
       referenceType: input.referenceType,
       amountMinor: input.amountMinor,
-      provider: input.module === "FITNESS" || input.module === "MARTIAL_ARTS" ? "SANDBOX" : activePaymentProvider(),
+      provider: input.module === "DOCTORS" ? activePaymentProvider() : "SANDBOX",
       status: input.amountMinor === 0 ? "PAID" : "CREATED",
       paidAt: input.amountMinor === 0 ? new Date() : null,
       bookingId: input.bookingId,
@@ -96,12 +96,32 @@ async function razorpayClient() {
 
 export async function attachProviderOrder(order: PaymentOrder) {
   if (order.provider !== "RAZORPAY" || order.providerOrderId || order.amountMinor === 0) return order;
+  if (order.module === "DOCTORS" && order.bookingId) {
+    const booking = await prisma.booking.findUnique({ where: { id: order.bookingId } });
+    if (!booking || booking.status !== "PENDING_PAYMENT") {
+      throw new AppError("This appointment reservation has expired or is no longer payable.", 409, "RESERVATION_EXPIRED");
+    }
+    if (booking.amountMinor !== order.amountMinor) {
+      throw new AppError("Appointment fee mismatch.", 409, "AMOUNT_MISMATCH");
+    }
+    const approved = await prisma.verificationRequest.findUnique({
+      where: { userId_module: { userId: booking.providerId, module: "DOCTORS" } },
+      select: { status: true },
+    });
+    if (approved?.status !== "APPROVED") {
+      throw new AppError("This doctor is currently not accepting appointments.", 409, "PROVIDER_UNAVAILABLE");
+    }
+  }
   const client = await razorpayClient();
   const created = await client.orders.create({
     amount: order.amountMinor,
-    currency: "INR",
+    currency: order.currency || "INR",
     receipt: order.id,
-    notes: { module: order.module, referenceType: order.referenceType },
+    notes: {
+      module: order.module,
+      referenceType: order.referenceType,
+      ...(order.bookingId ? { bookingId: order.bookingId } : {}),
+    },
   });
   return prisma.paymentOrder.update({
     where: { id: order.id },
@@ -346,20 +366,47 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
                 : "/payments";
     const isFitnessPackage = order.module === "FITNESS" && Boolean(order.packagePurchaseId);
     const isMartialEnrollment = order.module === "MARTIAL_ARTS" && Boolean(order.enrollmentId);
+    const isDoctorBooking = order.module === "DOCTORS" && Boolean(order.bookingId);
     await notify({
       userId: order.userId,
       type: "PAYMENT_SUCCESS",
       title: "Payment confirmed",
-      body: isFitnessPackage
-        ? "Your fitness package payment was confirmed. Your booking is awaiting trainer acceptance."
-        : isMartialEnrollment
-          ? "Your martial arts enrollment payment was verified. The enrollment is now active."
-          : order.module === "EVENTS"
-            ? "Your event ticket payment is confirmed. Your QR ticket is ready in My Event Tickets."
-            : `Your payment${order.bookingId ? ` for booking ${order.bookingId.slice(0, 10)}` : ""} was confirmed. Your consultation is now booked.`,
+      body: isDoctorBooking
+        ? "Your appointment payment has been received successfully."
+        : isFitnessPackage
+          ? "Your fitness package payment was confirmed. Your booking is awaiting trainer acceptance."
+          : isMartialEnrollment
+            ? "Your martial arts enrollment payment was verified. The enrollment is now active."
+            : order.module === "EVENTS"
+              ? "Your event ticket payment is confirmed. Your QR ticket is ready in My Event Tickets."
+              : `Your payment${order.bookingId ? ` for booking ${order.bookingId.slice(0, 10)}` : ""} was confirmed. Your consultation is now booked.`,
       href: memberHref,
-      email: !isFitnessPackage && !isMartialEnrollment,
+      email: !isFitnessPackage && !isMartialEnrollment && !isDoctorBooking,
     });
+
+    if (isDoctorBooking) {
+      try {
+        const { buildDoctorPaymentConfirmationEmail } = await import("@/server/services/invoice-service");
+        const emailData = await buildDoctorPaymentConfirmationEmail(order.id);
+        if (emailData) {
+          await enqueue(
+            "EMAIL",
+            {
+              to: emailData.invoice.memberEmail,
+              subject: emailData.rendered.subject,
+              body: emailData.rendered.text,
+              html: emailData.rendered.html,
+              attachments: [emailData.rendered.attachment],
+              invoiceOrderId: order.id,
+            },
+            new Date(),
+            { jobId: `payment-invoice-email-${order.id}` },
+          );
+        }
+      } catch (err) {
+        console.error("Failed to generate/queue doctor appointment invoice email:", err);
+      }
+    }
 
     if (isMartialEnrollment) {
       try {
@@ -460,8 +507,11 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
         await notify({
           userId: booking.providerId,
           type: "BOOKING_CONFIRMED",
-          title: `New appointment (${booking.status})`,
-          body: `${booking.member.name} booked ${booking.mode || "IN_PERSON"} for ${whenStr} · Ref ${booking.id.slice(0, 10)} · Payment PAID`,
+          title: booking.module === "DOCTORS" ? "New paid appointment" : `New appointment (${booking.status})`,
+          body:
+            booking.module === "DOCTORS"
+              ? `You have received a new paid appointment from ${booking.member.name} for ${whenStr} · Ref ${booking.id.slice(0, 10)}.`
+              : `${booking.member.name} booked ${booking.mode || "IN_PERSON"} for ${whenStr} · Ref ${booking.id.slice(0, 10)} · Payment PAID`,
           href: providerHref,
         });
         await publishUserEvent(booking.memberId, { kind: "booking", module: booking.module, id: booking.id, status: booking.status });
@@ -518,7 +568,10 @@ export async function verifyRazorpayCheckout(input: {
 }) {
   const secret = process.env.RAZORPAY_KEY_SECRET;
   if (!secret) throw new AppError("Razorpay is not configured.", 503, "PAYMENTS_UNAVAILABLE");
-  const order = await prisma.paymentOrder.findUnique({ where: { id: input.orderId } });
+  const order = await prisma.paymentOrder.findUnique({
+    where: { id: input.orderId },
+    include: { booking: true },
+  });
   if (!order || order.userId !== input.userId) throw new AppError("Payment order not found.", 404, "NOT_FOUND");
   if (order.providerOrderId !== input.razorpayOrderId) {
     throw new AppError("Payment confirmation was rejected.", 403, "PAYMENT_REJECTED");
@@ -527,10 +580,57 @@ export async function verifyRazorpayCheckout(input: {
   if (!signaturesMatch(expected, input.razorpaySignature)) {
     throw new AppError("Payment confirmation was rejected.", 403, "PAYMENT_REJECTED");
   }
-  return markOrderPaid(order.id, `razorpay:${input.razorpayPaymentId}`, {
-    razorpayOrderId: input.razorpayOrderId,
-    razorpayPaymentId: input.razorpayPaymentId,
-  }, input.razorpayPaymentId);
+
+  // Verify payment status, amount, and currency directly with Razorpay API
+  if (order.status !== "PAID") {
+    const client = await razorpayClient();
+    const rzpPayment = await client.payments.fetch(input.razorpayPaymentId);
+    if (
+      rzpPayment.order_id !== input.razorpayOrderId ||
+      Number(rzpPayment.amount) !== order.amountMinor ||
+      rzpPayment.currency !== (order.currency || "INR")
+    ) {
+      throw new AppError("Payment amount or currency did not match the order.", 409, "AMOUNT_MISMATCH");
+    }
+    if (rzpPayment.status !== "captured" && rzpPayment.status !== "authorized") {
+      throw new AppError("Payment has not been captured yet.", 409, "PAYMENT_NOT_CAPTURED");
+    }
+    if (rzpPayment.status === "authorized") {
+      await client.payments.capture(input.razorpayPaymentId, order.amountMinor, order.currency || "INR");
+    }
+
+    // Handle expired reservation safely: do not assign another slot; refund & record
+    if (order.booking && (order.booking.status === "CANCELLED" || order.booking.status === "REFUNDED")) {
+      await client.payments.refund(input.razorpayPaymentId, { amount: order.amountMinor }).catch(() => {});
+      await prisma.paymentOrder.update({
+        where: { id: order.id },
+        data: {
+          status: "REFUNDED",
+          providerPaymentId: input.razorpayPaymentId,
+          failureReason: "Appointment reservation expired before payment verification; refunded automatically.",
+        },
+      });
+      throw new AppError(
+        "Your appointment reservation expired before payment completed. A refund has been initiated.",
+        409,
+        "RESERVATION_EXPIRED",
+      );
+    }
+  }
+
+  const paid = await markOrderPaid(
+    order.id,
+    `razorpay:${input.razorpayPaymentId}`,
+    {
+      razorpayOrderId: input.razorpayOrderId,
+      razorpayPaymentId: input.razorpayPaymentId,
+    },
+    input.razorpayPaymentId,
+  );
+  const booking = paid.bookingId
+    ? await prisma.booking.findUnique({ where: { id: paid.bookingId }, select: { id: true, status: true } })
+    : null;
+  return { ...paid, bookingStatus: booking?.status ?? null };
 }
 
 export function verifyWebhookSignature(rawBody: string, header: string | null) {
@@ -538,6 +638,108 @@ export function verifyWebhookSignature(rawBody: string, header: string | null) {
   if (!secret || !header) return false;
   const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
   return signaturesMatch(expected, header);
+}
+
+export async function handleRazorpayWebhookEvent(rawBody: string, signature: string | null) {
+  if (!verifyWebhookSignature(rawBody, signature)) {
+    throw new AppError("Webhook signature was rejected.", 401, "WEBHOOK_REJECTED");
+  }
+  const payload = JSON.parse(rawBody) as {
+    event?: string;
+    payload?: {
+      payment?: {
+        entity?: {
+          id?: string;
+          order_id?: string;
+          amount?: number;
+          currency?: string;
+          status?: string;
+          error_description?: string;
+        };
+      };
+      refund?: {
+        entity?: {
+          id?: string;
+          payment_id?: string;
+          amount?: number;
+          status?: string;
+        };
+      };
+    };
+  };
+
+  const event = payload.event || "";
+
+  if (event === "refund.processed" || event === "refund.created") {
+    const refundEntity = payload.payload?.refund?.entity;
+    if (!refundEntity?.payment_id || !refundEntity.id) {
+      throw new AppError("Webhook refund payload was incomplete.", 400, "INVALID_WEBHOOK");
+    }
+    const order = await prisma.paymentOrder.findFirst({
+      where: { providerPaymentId: refundEntity.payment_id },
+      include: { refunds: true },
+    });
+    if (!order) return { received: true, ignored: true };
+    if (event === "refund.processed") {
+      await prisma.refund.updateMany({
+        where: { orderId: order.id, status: "PENDING" },
+        data: { status: "REFUNDED" },
+      });
+      if (refundEntity.amount === order.amountMinor) {
+        await prisma.paymentOrder.update({ where: { id: order.id }, data: { status: "REFUNDED" } });
+      }
+    }
+    return { received: true };
+  }
+
+  const entity = payload.payload?.payment?.entity;
+  if (!entity?.order_id || !entity.id || !Number.isInteger(entity.amount)) {
+    throw new AppError("Webhook payload was incomplete.", 400, "INVALID_WEBHOOK");
+  }
+
+  const order = await prisma.paymentOrder.findFirst({
+    where: { providerOrderId: entity.order_id },
+    include: { booking: true },
+  });
+  if (!order || order.amountMinor !== entity.amount) {
+    throw new AppError("Webhook amount did not match the order.", 409, "AMOUNT_MISMATCH");
+  }
+
+  if (event === "payment.failed") {
+    if (order.status !== "PAID" && order.status !== "REFUNDED") {
+      await prisma.paymentOrder.update({
+        where: { id: order.id },
+        data: {
+          status: "FAILED",
+          providerPaymentId: entity.id,
+          failureReason: entity.error_description || "Payment failed at Razorpay.",
+        },
+      });
+    }
+    return { received: true };
+  }
+
+  // payment.captured or order.paid
+  if (event === "payment.captured" || event === "order.paid" || !event) {
+    if (order.booking && (order.booking.status === "CANCELLED" || order.booking.status === "REFUNDED")) {
+      const client = await razorpayClient().catch(() => null);
+      if (client) {
+        await client.payments.refund(entity.id, { amount: order.amountMinor }).catch(() => {});
+      }
+      await prisma.paymentOrder.update({
+        where: { id: order.id },
+        data: {
+          status: "REFUNDED",
+          providerPaymentId: entity.id,
+          failureReason: "Appointment reservation expired before webhook payment capture; refunded automatically.",
+        },
+      });
+      return { received: true, refundedExpired: true };
+    }
+    await markOrderPaid(order.id, `razorpay:${entity.id}`, payload as object, entity.id);
+  }
+
+  return { received: true };
 }
 
 export async function createRefund(input: {

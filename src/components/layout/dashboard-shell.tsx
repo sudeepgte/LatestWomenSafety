@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import {
   Award,
+  ChevronDown,
   Dumbbell,
   Activity,
   Bell,
@@ -21,6 +22,7 @@ import {
   PanelLeft,
   PlusSquare,
   Receipt,
+  Scale,
   Shield,
   ShieldCheck,
   Star,
@@ -45,6 +47,7 @@ const ICONS: Record<string, LucideIcon> = {
   calendar: CalendarDays,
   availability: Clock3,
   patients: Users,
+  matters: Scale,
   consultations: Stethoscope,
   prescriptions: ClipboardList,
   messages: MessageSquare,
@@ -94,6 +97,11 @@ export function DashboardShell({
   headerExtra,
   sidebarExtra,
   logoutRedirect,
+  breadcrumbs,
+  autoBreadcrumb,
+  headerTitle,
+  profileHref,
+  badgeMap,
   children,
 }: {
   homeHref: string;
@@ -108,6 +116,11 @@ export function DashboardShell({
   headerExtra?: React.ReactNode;
   sidebarExtra?: React.ReactNode;
   logoutRedirect?: string;
+  breadcrumbs?: Array<{ label: string; href?: string }>;
+  autoBreadcrumb?: boolean;
+  headerTitle?: string;
+  profileHref?: string;
+  badgeMap?: Record<string, number>;
   children: React.ReactNode;
 }) {
   const lockedSet = new Set(lockedHrefs || []);
@@ -115,6 +128,7 @@ export function DashboardShell({
   const [open, setOpen] = useState(false);
   const [lockNotice, setLockNotice] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const sections = groups?.length ? groups : [{ label: "", items: links }];
   const current = sections.flatMap((section) => section.items).find((item) => isActive(pathname, item.href));
   const mark = name
@@ -128,7 +142,7 @@ export function DashboardShell({
     <div className="min-h-screen bg-[var(--bg-page)] lg:flex">
       {open ? <button className="fixed inset-0 z-30 bg-[#0f172a]/40 lg:hidden" type="button" aria-label="Close menu" onClick={() => setOpen(false)} /> : null}
       <aside
-        className={`${open ? "translate-x-0" : "-translate-x-full"} fixed top-0 left-0 z-40 flex max-h-screen w-[236px] flex-col rounded-br-2xl border-r border-b border-[#E8EAF0] bg-white shadow-lg transition-transform duration-200 lg:sticky lg:top-0 lg:self-start lg:shrink-0 lg:translate-x-0 lg:rounded-none lg:shadow-none ${collapsed ? "lg:w-[72px]" : "lg:w-[236px]"}`}
+        className={`${open ? "translate-x-0" : "-translate-x-full"} fixed top-0 left-0 z-40 flex h-screen w-[236px] flex-col rounded-br-2xl border-r border-b border-[#E8EAF0] bg-white shadow-lg transition-transform duration-200 lg:sticky lg:top-0 lg:self-start lg:shrink-0 lg:translate-x-0 lg:rounded-none lg:border-b-0 lg:shadow-none ${collapsed ? "lg:w-[72px]" : "lg:w-[236px]"}`}
       >
         <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[#E8EAF0] px-3.5">
           <BrandLogo
@@ -146,7 +160,7 @@ export function DashboardShell({
             <PanelLeft className="h-4 w-4" />
           </button>
         </div>
-        <nav className="min-h-0 overflow-y-auto px-3 py-3" aria-label="Workspace">
+        <nav className="min-h-0 flex-1 overflow-y-auto px-3 py-3" aria-label="Workspace">
           {sections.map((section) => (
             <div key={section.label || "menu"} className="mb-3 last:mb-0">
               {section.label && !collapsed ? (
@@ -196,9 +210,9 @@ export function DashboardShell({
                         />
                       ) : null}
                       <span className={collapsed ? "lg:sr-only" : "truncate"}>{item.label}</span>
-                      {!collapsed && item.badge ? (
+                      {!collapsed && ((badgeMap?.[item.href] ?? item.badge) || 0) > 0 ? (
                         <span className="ml-auto rounded-full bg-[#FFF1F5] px-2 py-0.5 text-[10px] font-bold text-[#E91E63]">
-                          {item.badge}
+                          {badgeMap?.[item.href] ?? item.badge}
                         </span>
                       ) : null}
                     </Link>
@@ -241,11 +255,92 @@ export function DashboardShell({
             {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
           <div className="min-w-0">
-            <p className="truncate text-base font-bold text-[var(--navy)]">{current?.label || roleLabel}</p>
-            <p className="truncate text-xs text-muted">{roleLabel}</p>
+            {(() => {
+              const resolvedBreadcrumbs = autoBreadcrumb && breadcrumbs?.length
+                ? [...breadcrumbs, { label: current?.label || "Dashboard" }]
+                : breadcrumbs;
+              const resolvedTitle =
+                autoBreadcrumb && current?.label && current.label !== "Dashboard"
+                  ? current.label
+                  : headerTitle || current?.label || roleLabel;
+              return (
+                <>
+                  {resolvedBreadcrumbs?.length ? (
+                    <nav aria-label="Breadcrumb" className="hidden items-center gap-1.5 text-[11px] text-muted sm:flex">
+                      {resolvedBreadcrumbs.map((crumb, idx) => (
+                        <span key={`${crumb.label}-${idx}`} className="inline-flex items-center gap-1.5">
+                          {idx > 0 ? <span aria-hidden="true">/</span> : null}
+                          {crumb.href ? (
+                            <Link href={crumb.href} className="hover:text-[var(--primary-button)] hover:underline">
+                              {crumb.label}
+                            </Link>
+                          ) : (
+                            <span className="font-semibold text-[var(--navy)]">{crumb.label}</span>
+                          )}
+                        </span>
+                      ))}
+                    </nav>
+                  ) : null}
+                  <p className="truncate text-base font-bold text-[var(--navy)]">{resolvedTitle}</p>
+                  {!resolvedBreadcrumbs?.length ? <p className="truncate text-xs text-muted">{roleLabel}</p> : null}
+                </>
+              );
+            })()}
           </div>
           {headerExtra}
-          <div className="ml-auto"><NotificationBell /></div>
+          <div className="ml-auto flex items-center gap-2.5">
+            <NotificationBell />
+            {profileHref ? (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setProfileMenuOpen((v) => !v)}
+                  aria-expanded={profileMenuOpen}
+                  className="flex items-center gap-2 rounded-xl border border-line bg-white px-2.5 py-1.5 text-left transition hover:border-[var(--rose-border)] hover:bg-[#FFF1F5]/40"
+                >
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={name}
+                      className="h-7 w-7 shrink-0 rounded-full border border-line object-cover"
+                    />
+                  ) : (
+                    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[#172033] text-[10px] font-bold text-white">
+                      {mark || "D"}
+                    </span>
+                  )}
+                  <span className="hidden max-w-[150px] sm:block">
+                    <span className="block truncate text-xs font-bold text-[var(--navy)]">{name}</span>
+                    <span className="block truncate text-[10px] text-muted">
+                      {sidebarRoleLabel || roleLabel}
+                    </span>
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 text-muted" />
+                </button>
+                {profileMenuOpen ? (
+                  <div className="absolute right-0 mt-2 w-52 rounded-2xl border border-line bg-white p-2 shadow-xl z-40">
+                    <div className="border-b border-line px-3 py-2 mb-1.5">
+                      <p className="truncate text-xs font-bold text-[var(--navy)]">{name}</p>
+                      <p className="truncate text-[11px] text-muted">{sidebarRoleLabel || roleLabel}</p>
+                    </div>
+                    <Link
+                      href={profileHref}
+                      onClick={() => setProfileMenuOpen(false)}
+                      className="block rounded-xl px-3 py-2 text-xs font-semibold text-[var(--navy)] hover:bg-[#FFF1F5] hover:text-[#E11D48]"
+                    >
+                      My Profile
+                    </Link>
+                    <div className="mt-1">
+                      <LogoutButton
+                        className="w-full"
+                        redirectTo={logoutRedirect || (homeHref === "/doctors/dashboard" ? "/doctors/login?signedOut=1" : "/")}
+                      />
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </header>
         <div className="px-4 py-6 lg:px-8 lg:py-8">{children}</div>
       </div>

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowRight, CheckCircle2, Eye, EyeOff, RefreshCw } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, RefreshCw } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
 
@@ -154,6 +154,17 @@ export function DoctorRegisterForm() {
   const [pending, setPending] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+  const [showPreviewPassword, setShowPreviewPassword] = useState(false);
+  const [registeredRedirectUrl, setRegisteredRedirectUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!registeredRedirectUrl) return;
+    const timer = setTimeout(() => {
+      router.push(registeredRedirectUrl);
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [registeredRedirectUrl, router]);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -272,9 +283,9 @@ export function DoctorRegisterForm() {
     }
   }
 
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending) return;
+    if (pending || registeredRedirectUrl) return;
 
     setFormError(null);
     const normalizedEmail = values.email.trim().toLowerCase();
@@ -287,7 +298,17 @@ export function DoctorRegisterForm() {
       return;
     }
 
+    setShowPreviewPassword(false);
+    setShowPreview(true);
+  }
+
+  async function confirmAndRegister() {
+    if (pending || registeredRedirectUrl) return;
+
     setPending(true);
+    setFormError(null);
+    const normalizedEmail = values.email.trim().toLowerCase();
+
     try {
       const normalizedPhone = normalizePhone(values.phone);
       const result = await api<RegisterResponse>("/api/auth/register", {
@@ -305,14 +326,17 @@ export function DoctorRegisterForm() {
       });
 
       const registeredEmail = result.email || normalizedEmail;
-      push("Your account has been created successfully. Please sign in to continue.", "ok");
       const params = new URLSearchParams({
         email: registeredEmail,
         registered: "1",
       });
-      router.push(`/doctors/login?${params.toString()}`);
+      setShowPreview(false);
+      setPending(false);
+      setRegisteredRedirectUrl(`/doctors/login?${params.toString()}`);
+      push("Registered successfully! Redirecting to login…", "ok");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Could not complete registration.";
+      setShowPreview(false);
       if (/otp|verify your email/i.test(message)) {
         setErrors((prev) => ({ ...prev, email: message }));
       } else if (/email/i.test(message) && /exist|valid|required/i.test(message)) {
@@ -336,6 +360,7 @@ export function DoctorRegisterForm() {
   }
 
   return (
+    <>
     <form className="space-y-4 w-full min-w-0" method="post" noValidate onSubmit={handleSubmit}>
       {formError ? (
         <div
@@ -380,9 +405,11 @@ export function DoctorRegisterForm() {
           name="phone"
           type="tel"
           inputMode="numeric"
+          pattern="\d{10}"
+          maxLength={10}
           required
           value={values.phone}
-          onChange={(e) => updateField("phone", e.target.value)}
+          onChange={(e) => updateField("phone", e.target.value.replace(/\D/g, "").slice(0, 10))}
           placeholder="10-digit mobile"
           aria-invalid={Boolean(errors.phone)}
           aria-describedby={errors.phone ? "doctor-phone-error" : undefined}
@@ -654,5 +681,122 @@ export function DoctorRegisterForm() {
         </Link>
       </p>
     </form>
+
+    {showPreview ? (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="doctor-preview-title"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
+      >
+        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+          <div className="border-b border-slate-100 pb-4">
+            <h2 id="doctor-preview-title" className="text-lg font-bold text-[var(--navy)]">
+              Review your details
+            </h2>
+            <p className="mt-1 text-xs text-[var(--text-gray)]">
+              Please verify that all entered credentials are correct before creating your account.
+            </p>
+          </div>
+
+          <dl className="mt-4 space-y-3 text-sm">
+            <div className="flex items-start justify-between gap-4 rounded-xl bg-slate-50 px-3.5 py-2.5">
+              <dt className="text-xs font-semibold text-[var(--text-gray)]">Full name</dt>
+              <dd className="text-right font-semibold text-[var(--navy)] break-words">
+                {values.name.trim()}
+              </dd>
+            </div>
+
+            <div className="flex items-start justify-between gap-4 rounded-xl bg-slate-50 px-3.5 py-2.5">
+              <dt className="text-xs font-semibold text-[var(--text-gray)]">Mobile number</dt>
+              <dd className="text-right font-mono font-semibold text-[var(--navy)]">
+                {normalizePhone(values.phone)}
+              </dd>
+            </div>
+
+            <div className="flex items-start justify-between gap-4 rounded-xl bg-slate-50 px-3.5 py-2.5">
+              <dt className="text-xs font-semibold text-[var(--text-gray)]">Email</dt>
+              <dd className="text-right font-semibold text-[var(--navy)] break-all">
+                <span>{values.email.trim().toLowerCase()}</span>
+                <span className="mt-0.5 inline-flex items-center justify-end gap-1 text-[11px] font-semibold text-emerald-700 w-full">
+                  <CheckCircle2 className="h-3 w-3" />
+                  Verified
+                </span>
+              </dd>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-xl bg-slate-50 px-3.5 py-2.5">
+              <dt className="text-xs font-semibold text-[var(--text-gray)]">Password</dt>
+              <dd className="flex items-center gap-2 font-mono text-sm font-semibold text-[var(--navy)]">
+                <span>
+                  {showPreviewPassword
+                    ? values.password
+                    : "•".repeat(Math.min(values.password.length, 14))}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowPreviewPassword((v) => !v)}
+                  className="rounded p-1 text-[var(--text-gray)] hover:text-[var(--navy)]"
+                  aria-label={showPreviewPassword ? "Hide entered password" : "Show entered password"}
+                >
+                  {showPreviewPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              </dd>
+            </div>
+          </dl>
+
+          <div className="mt-6 flex flex-col-reverse gap-2.5 sm:flex-row sm:items-center sm:justify-end">
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => setShowPreview(false)}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[var(--navy)] transition hover:bg-slate-50 disabled:opacity-60"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Go back &amp; edit</span>
+            </button>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => void confirmAndRegister()}
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-[#f43f5e] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#e11d48] disabled:opacity-60"
+            >
+              <span>{pending ? "Registering…" : "Continue registering"}</span>
+              {!pending ? <ArrowRight className="h-4 w-4" aria-hidden="true" /> : null}
+            </button>
+          </div>
+        </div>
+      </div>
+    ) : null}
+
+    {registeredRedirectUrl ? (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="doctor-success-title"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
+      >
+        <div className="w-full max-w-sm rounded-2xl border border-emerald-200 bg-white p-6 text-center shadow-xl">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+            <CheckCircle2 className="h-7 w-7" />
+          </div>
+          <h2 id="doctor-success-title" className="mt-4 text-lg font-bold text-[var(--navy)]">
+            Registered successfully
+          </h2>
+          <p className="mt-1.5 text-sm text-[var(--text-gray)]">
+            Your doctor account has been created. Redirecting to the login page…
+          </p>
+          <button
+            type="button"
+            onClick={() => router.push(registeredRedirectUrl)}
+            className="mt-5 inline-flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#f43f5e] px-4 text-sm font-semibold text-white transition hover:bg-[#e11d48]"
+          >
+            <span>Go to Login</span>
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    ) : null}
+    </>
   );
 }

@@ -182,7 +182,7 @@ const KARNATAKA_DISTRICTS = [
 ];
 
 const PINCODE_PATTERNS: Record<string, { pattern: RegExp; hint: string }> = {
-  IN: { pattern: /^\d{6}$/, hint: "6-digit PIN code (e.g. 560001)" },
+  IN: { pattern: /^[1-9][0-9]{5}$/, hint: "6-digit PIN code (e.g. 560001)" },
   US: { pattern: /^\d{5}(-\d{4})?$/, hint: "5-digit ZIP code (e.g. 10001)" },
   GB: { pattern: /^[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}$/i, hint: "UK postcode (e.g. SW1A 1AA)" },
   CA: { pattern: /^[A-Z]\d[A-Z]\s?\d[A-Z]\d$/i, hint: "Canadian postal code (e.g. M5V 2T6)" },
@@ -271,6 +271,22 @@ export function validatePincodeForCountry(countryName: string, pincode: string):
   const rule = PINCODE_PATTERNS[country.isoCode];
   if (rule) return rule.pattern.test(trimmed);
   return /^[A-Za-z0-9\s-]{3,12}$/.test(trimmed);
+}
+
+export function getPincodeError(countryName: string, pincode: string): string | null {
+  const trimmed = pincode.trim();
+  if (!trimmed) return "Pincode is required.";
+  const country = findCountryByName(countryName);
+  if (!country || country.isoCode === "IN") {
+    if (!/^\d+$/.test(trimmed)) return "Please enter a valid Indian PIN code.";
+    if (trimmed.length < 6) return "Pincode must contain exactly 6 digits.";
+    if (!/^[1-9][0-9]{5}$/.test(trimmed)) return "Please enter a valid Indian PIN code.";
+    return null;
+  }
+  if (!validatePincodeForCountry(countryName, trimmed)) {
+    return "Please enter a valid postal code for the selected country.";
+  }
+  return null;
 }
 
 export function getPincodeHintForCountry(countryName: string): string {

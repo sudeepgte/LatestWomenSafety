@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ShieldAlert, X, XCircle } from "lucide-react";
 import { api } from "@/lib/api-client";
+import { useRealtimeCall } from "@/components/chat/realtime-call-provider";
 
 export function LawyerStatusPopups({
   profileComplete,
@@ -16,8 +18,22 @@ export function LawyerStatusPopups({
   reviewNote?: string | null;
   approvalPopupSeen?: boolean;
 }) {
-  const [dismissIncomplete, setDismissIncomplete] = useState(false);
+  const router = useRouter();
+  const { socket } = useRealtimeCall();
   const [dismissDecision, setDismissDecision] = useState(Boolean(approvalPopupSeen));
+
+  useEffect(() => {
+    if (!socket) return;
+    const onUpdate = (ev: { kind?: string; module?: string }) => {
+      if (ev?.kind === "notification" && (!ev.module || ev.module === "LAWYERS")) {
+        router.refresh();
+      }
+    };
+    socket.on("update", onUpdate);
+    return () => {
+      socket.off("update", onUpdate);
+    };
+  }, [socket, router]);
 
   async function ackDecision() {
     setDismissDecision(true);
@@ -26,10 +42,11 @@ export function LawyerStatusPopups({
     } catch {
       // ignore
     }
+    router.refresh();
   }
 
-  // 1. Incomplete Profile Popup
-  if (!profileComplete && !dismissIncomplete && verificationStatus !== "PENDING_REVIEW") {
+  // 1. Mandatory Incomplete Profile Popup (no Maybe Later, no close X, non-dismissible)
+  if (!profileComplete && verificationStatus !== "PENDING_REVIEW") {
     return (
       <div
         role="dialog"
@@ -38,14 +55,6 @@ export function LawyerStatusPopups({
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
       >
         <div className="surface relative w-full max-w-md rounded-2xl border border-[var(--rose-border)] bg-white p-6 shadow-xl">
-          <button
-            type="button"
-            onClick={() => setDismissIncomplete(true)}
-            aria-label="Close"
-            className="absolute right-4 top-4 rounded-lg p-1.5 text-muted hover:bg-[var(--bg-page)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[var(--rose-soft)] text-[var(--primary-button)]">
             <ShieldAlert className="h-6 w-6" />
           </div>
@@ -53,22 +62,15 @@ export function LawyerStatusPopups({
             Complete Your Professional Profile
           </h2>
           <p className="mt-2 text-center text-sm leading-6 text-[var(--text-gray)]">
-            Welcome to your Lawyer Dashboard. Please complete your professional profile and submit it for verification before accessing dashboard features.
+            Welcome to your Lawyer Portal. Please complete your professional profile and submit it for administrator verification to unlock operational features.
           </p>
-          <div className="mt-6 flex flex-col gap-2.5 sm:flex-row">
+          <div className="mt-6">
             <Link
               href="/lawyer/profile-completion"
-              className="bg-brand flex-1 justify-center min-h-[44px] text-sm font-bold"
+              className="bg-brand flex w-full justify-center min-h-[44px] items-center text-sm font-bold"
             >
-              Complete Profile
+              Complete Professional Profile
             </Link>
-            <button
-              type="button"
-              onClick={() => setDismissIncomplete(true)}
-              className="btn-secondary flex-1 justify-center min-h-[44px] text-sm font-semibold"
-            >
-              Maybe Later
-            </button>
           </div>
         </div>
       </div>
@@ -117,7 +119,7 @@ export function LawyerStatusPopups({
 
           <h2 id="lawyer-decision-title" className="mt-4 text-center text-xl font-bold text-[var(--navy)]">
             {isApproved
-              ? "Profile Approved Successfully!"
+              ? "Professional Profile Approved!"
               : isRejected
                 ? "Profile Verification Rejected"
                 : "Changes Requested"}
@@ -125,7 +127,7 @@ export function LawyerStatusPopups({
 
           <p className="mt-2 text-center text-sm leading-6 text-[var(--text-gray)]">
             {isApproved
-              ? "Congratulations! Your professional profile has been verified and approved by our team. You can now access your lawyer dashboard features and manage your consultations and appointments."
+              ? "Congratulations! Your professional profile has been verified. You can now access your Lawyer Portal and manage your legal consultations."
               : isRejected
                 ? "Your professional profile could not be approved at this time. Please review the reason provided by our team and update your details."
                 : "Our team has reviewed your professional profile and requested a few changes. Please review the comments, update the required details, and resubmit your profile for verification."}

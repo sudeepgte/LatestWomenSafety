@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireCompletedDoctorProfile } from "@/server/auth/page-guard";
-import { doctorPracticeSummary } from "@/server/services/doctor-service";
+import { doctorPracticeSummary, extractDoctorSlotConfig } from "@/server/services/doctor-service";
+import { generateDayPreviewSlots } from "@/lib/slots";
 import { prisma } from "@/server/database/prisma";
 import { localDateParts, fromLocal, formatWhen } from "@/lib/time";
 import { BookingPill, PageHeader, modeLabel } from "@/components/doctors/ui";
@@ -46,6 +47,7 @@ export default async function DoctorCalendarPage({
   const blockedDates = new Set(pData?.consultation?.blockedDates || []);
   const breakStart = pData?.consultation?.breakStart || "";
   const breakEnd = pData?.consultation?.breakEnd || "";
+  const slotConfig = extractDoctorSlotConfig(pData);
 
   const rulesByDay = new Map<number, typeof rules>();
   for (const rule of rules) {
@@ -221,7 +223,7 @@ export default async function DoctorCalendarPage({
                       Blocked Date
                     </span>
                   ) : dayRules.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {dayRules.map((r) => (
                         <span
                           key={r.id}
@@ -230,6 +232,17 @@ export default async function DoctorCalendarPage({
                           Available: {formatMinute(r.startMinute)} – {formatMinute(r.endMinute)}
                         </span>
                       ))}
+                      <span className="rounded-full border border-line bg-[#f8fafc] px-2.5 py-0.5 text-xs font-semibold text-[var(--navy)]">
+                        {
+                          generateDayPreviewSlots({
+                            intervals: dayRules.map((r) => ({ startMinute: r.startMinute, endMinute: r.endMinute })),
+                            durationMinutes: slotConfig.durationMinutes,
+                            bufferMinutes: slotConfig.bufferMinutes,
+                            breakRange: slotConfig.breakRange,
+                          }).length
+                        }{" "}
+                        slots ({slotConfig.durationMinutes}m)
+                      </span>
                     </div>
                   ) : (
                     <span className="text-xs text-muted">Day Off</span>

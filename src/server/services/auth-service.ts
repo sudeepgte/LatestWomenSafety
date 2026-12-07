@@ -1,4 +1,4 @@
-import type { ModuleKey, User, UserRole } from "@prisma/client";
+import type { ModuleKey, Prisma, User, UserRole } from "@prisma/client";
 import { createEmptyEntrepreneurData } from "@/lib/entrepreneur-profile";
 import { createEmptyInvestorData } from "@/lib/investor-profile";
 import { AppError } from "@/lib/errors";
@@ -15,7 +15,6 @@ import { sendEmail } from "@/server/services/email-service";
 import { enqueue } from "@/server/services/job-service";
 import { renderOtpEmail } from "@/server/email/otp-template";
 import { renderBrandedEmail, resolveAppOrigin } from "@/server/email/branded-template";
-
 
 const ROLE_MODULE: Partial<Record<UserRole, ModuleKey>> = {
   DOCTOR: "DOCTORS",
@@ -1667,10 +1666,17 @@ export async function loginAccount(identifier: string, password: string, ip: str
   return { user: toPublicUser(user) };
 }
 
-export async function forgotPassword(email: string) {
+export async function forgotPassword(
+  email: string,
+  options?: { resetPath?: string; origin?: string },
+) {
   await rateLimit(`forgot:${email.toLowerCase()}`, 5, 15 * 60 * 1000);
   const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
   if (!user) return { sent: true };
+
+  // Remove any previously issued reset tokens so only the latest link is valid.
+  await prisma.passwordResetToken.deleteMany({ where: { userId: user.id } });
+
   const token = randomToken();
   await prisma.passwordResetToken.create({
     data: {
@@ -1679,7 +1685,16 @@ export async function forgotPassword(email: string) {
       expiresAt: new Date(Date.now() + 30 * 60 * 1000),
     },
   });
-  const link = `${resolveAppOrigin()}/reset-password?token=${token}`;
+
+  const baseOrigin = (options?.origin || resolveAppOrigin()).replace(/\/+$/, "");
+  const defaultPath =
+    user.role === "DOCTOR"
+      ? "/doctors/reset-password"
+      : user.role === "FITNESS_TRAINER"
+        ? "/fitness/trainer/reset-password"
+        : "/reset-password";
+  const resetPath = options?.resetPath || defaultPath;
+  const link = `${baseOrigin}${resetPath}?token=${token}`;
   const resetEmail = renderBrandedEmail({
     subject: "Reset your Fight D Fear password",
     moduleName: "Account Security",
@@ -1697,14 +1712,18 @@ export async function forgotPassword(email: string) {
       "If you did not request a password reset, you can safely ignore this email — your password will remain unchanged.",
     ],
   });
-  await enqueue("EMAIL", {
+  const result = await sendEmail({
     to: user.email,
     subject: resetEmail.subject,
     body: resetEmail.text,
     html: resetEmail.html,
     attachments: [resetEmail.attachment],
   });
-  return { sent: true, ...devExtras({ devResetUrl: link }) };
+  if (!result.delivered && process.env.APP_ENV === "production") {
+    await prisma.passwordResetToken.deleteMany({ where: { userId: user.id } }).catch(() => {});
+    throw new AppError("Email service is not configured. Please contact support.", 503, "SMTP_NOT_CONFIGURED");
+  }
+  return { sent: true, delivered: result.delivered };
 }
 
 export async function resetPassword(token: string, password: string) {
@@ -1914,7 +1933,7 @@ export async function registerEntrepreneurAccount(input: {
             category: "",
             stage: "EARLY",
             description: "",
-            professionalData: initialData as any,
+            professionalData: initialData as unknown as Prisma.InputJsonValue,
           },
         },
       },
@@ -2139,7 +2158,7 @@ export async function registerInvestorAccount(input: {
             minMinor: 100000,
             maxMinor: 10000000,
             bio: "",
-            professionalData: initialData as any,
+            professionalData: initialData as unknown as Prisma.InputJsonValue,
           },
         },
       },

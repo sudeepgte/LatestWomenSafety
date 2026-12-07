@@ -1,9 +1,10 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { Server } from "socket.io";
 import { prisma } from "../src/server/database/prisma";
 import { hashSecret } from "../src/lib/secrets";
 import { closeRedis } from "../src/server/redis/client";
-import { subscribeUserEvents } from "../src/server/redis/pubsub";
+import { subscribeDoctorAvailability, subscribeUserEvents } from "../src/server/redis/pubsub";
 
 const port = Number(process.env.REALTIME_PORT || 3001);
 const httpServer = createServer((req, res) => {
@@ -16,12 +17,46 @@ const httpServer = createServer((req, res) => {
   res.end();
 });
 
-const io = new Server(httpServer, { cors: { origin: process.env.APP_ORIGIN || "http://localhost:3000" } });
+const io = new Server(httpServer, {
+  cors: {
+    origin: process.env.APP_ORIGIN || "http://localhost:3000",
+    credentials: true,
+  },
+});
+
+function verifySignedSocketToken(token: string): string | null {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [userId, expStr, sig] = parts;
+  const exp = Number(expStr);
+  if (!userId || !Number.isFinite(exp) || Date.now() > exp) return null;
+  const secret = process.env.AUTH_SECRET;
+  if (!secret) return null;
+  const expected = createHmac("sha256", secret).update(`${userId}.${expStr}`).digest("hex");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(sig);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  return userId;
+}
+
+const onlineSockets = new Map<string, Set<string>>();
+const lastSeenAt = new Map<string, string>();
 
 io.use(async (socket, next) => {
   try {
     const token = String(socket.handshake.auth?.token || "");
-    const session = await prisma.session.findUnique({ where: { tokenHash: hashSecret(token) }, include: { user: true } });
+    if (!token) return next(new Error("Unauthorized"));
+
+    const signedUserId = verifySignedSocketToken(token);
+    if (signedUserId) {
+      socket.data.userId = signedUserId;
+      return next();
+    }
+
+    const session = await prisma.session.findUnique({
+      where: { tokenHash: hashSecret(token) },
+      include: { user: true },
+    });
     if (!session || session.expiresAt < new Date()) return next(new Error("Unauthorized"));
     socket.data.userId = session.userId;
     next();
@@ -30,12 +65,171 @@ io.use(async (socket, next) => {
   }
 });
 
+async function isConversationParticipant(conversationId: string, userId: string): Promise<boolean> {
+  const found = await prisma.conversationParticipant.findUnique({
+    where: { conversationId_userId: { conversationId, userId } },
+    select: { blocked: true },
+  });
+  return Boolean(found && !found.blocked);
+}
+
 io.on("connection", (socket) => {
-  socket.join(`user:${socket.data.userId}`);
+  const userId = String(socket.data.userId);
+  socket.join(`user:${userId}`);
+
+  const activeSet = onlineSockets.get(userId) || new Set<string>();
+  const wasOffline = activeSet.size === 0;
+  activeSet.add(socket.id);
+  onlineSockets.set(userId, activeSet);
+
+  if (wasOffline) {
+    io.emit("presence:update", { userId, online: true, lastSeenAt: null });
+  }
+
+  socket.on("presence:query", (userIds: string[], ack?: (res: Record<string, { online: boolean; lastSeenAt: string | null }>) => void) => {
+    if (!Array.isArray(userIds) || typeof ack !== "function") return;
+    const out: Record<string, { online: boolean; lastSeenAt: string | null }> = {};
+    for (const id of userIds.slice(0, 50)) {
+      const online = (onlineSockets.get(id)?.size ?? 0) > 0;
+      out[id] = { online, lastSeenAt: online ? null : lastSeenAt.get(id) || null };
+    }
+    ack(out);
+  });
+
+  socket.on("conv:join", async (conversationId: string) => {
+    if (!conversationId || typeof conversationId !== "string") return;
+    if (await isConversationParticipant(conversationId, userId)) {
+      socket.join(`conv:${conversationId}`);
+    }
+  });
+
+  socket.on("typing:start", async (data: { conversationId?: string }) => {
+    if (!data?.conversationId) return;
+    if (!(await isConversationParticipant(data.conversationId, userId))) return;
+    socket.to(`conv:${data.conversationId}`).emit("typing:update", {
+      conversationId: data.conversationId,
+      userId,
+      typing: true,
+    });
+  });
+
+  socket.on("typing:stop", async (data: { conversationId?: string }) => {
+    if (!data?.conversationId) return;
+    if (!(await isConversationParticipant(data.conversationId, userId))) return;
+    socket.to(`conv:${data.conversationId}`).emit("typing:update", {
+      conversationId: data.conversationId,
+      userId,
+      typing: false,
+    });
+  });
+
+  // WebRTC Call Signaling
+  socket.on(
+    "call:initiate",
+    async (data: {
+      callId: string;
+      conversationId: string;
+      targetUserId: string;
+      callType: "VOICE" | "VIDEO";
+      callerName: string;
+      callerAvatarFileId?: string | null;
+    }) => {
+      if (!data?.callId || !data?.conversationId || !data?.targetUserId) return;
+      const okCaller = await isConversationParticipant(data.conversationId, userId);
+      const okCallee = await isConversationParticipant(data.conversationId, data.targetUserId);
+      if (!okCaller || !okCallee) {
+        socket.emit("call:error", { callId: data.callId, message: "Not authorized for this conversation." });
+        return;
+      }
+      const targetOnline = (onlineSockets.get(data.targetUserId)?.size ?? 0) > 0;
+      if (!targetOnline) {
+        socket.emit("call:unavailable", { callId: data.callId, targetUserId: data.targetUserId });
+        return;
+      }
+      io.to(`user:${data.targetUserId}`).emit("call:incoming", {
+        callId: data.callId,
+        conversationId: data.conversationId,
+        callerUserId: userId,
+        callerName: data.callerName,
+        callerAvatarFileId: data.callerAvatarFileId || null,
+        callType: data.callType,
+      });
+    },
+  );
+
+  socket.on("call:accept", (data: { callId: string; targetUserId: string }) => {
+    if (!data?.callId || !data?.targetUserId) return;
+    io.to(`user:${data.targetUserId}`).emit("call:accepted", { callId: data.callId, byUserId: userId });
+  });
+
+  socket.on("call:decline", (data: { callId: string; targetUserId: string }) => {
+    if (!data?.callId || !data?.targetUserId) return;
+    io.to(`user:${data.targetUserId}`).emit("call:declined", { callId: data.callId, byUserId: userId });
+  });
+
+  socket.on("call:cancel", (data: { callId: string; targetUserId: string }) => {
+    if (!data?.callId || !data?.targetUserId) return;
+    io.to(`user:${data.targetUserId}`).emit("call:cancelled", { callId: data.callId, byUserId: userId });
+  });
+
+  socket.on("call:busy", (data: { callId: string; targetUserId: string }) => {
+    if (!data?.callId || !data?.targetUserId) return;
+    io.to(`user:${data.targetUserId}`).emit("call:busy", { callId: data.callId, byUserId: userId });
+  });
+
+  socket.on("call:end", (data: { callId: string; targetUserId: string }) => {
+    if (!data?.callId || !data?.targetUserId) return;
+    io.to(`user:${data.targetUserId}`).emit("call:ended", { callId: data.callId, byUserId: userId });
+  });
+
+  socket.on("webrtc:offer", (data: { callId: string; targetUserId: string; sdp: unknown }) => {
+    if (!data?.callId || !data?.targetUserId || !data?.sdp) return;
+    io.to(`user:${data.targetUserId}`).emit("webrtc:offer", { callId: data.callId, fromUserId: userId, sdp: data.sdp });
+  });
+
+  socket.on("webrtc:answer", (data: { callId: string; targetUserId: string; sdp: unknown }) => {
+    if (!data?.callId || !data?.targetUserId || !data?.sdp) return;
+    io.to(`user:${data.targetUserId}`).emit("webrtc:answer", { callId: data.callId, fromUserId: userId, sdp: data.sdp });
+  });
+
+  socket.on("webrtc:ice-candidate", (data: { callId: string; targetUserId: string; candidate: unknown }) => {
+    if (!data?.callId || !data?.targetUserId || !data?.candidate) return;
+    io.to(`user:${data.targetUserId}`).emit("webrtc:ice-candidate", {
+      callId: data.callId,
+      fromUserId: userId,
+      candidate: data.candidate,
+    });
+  });
+
+  socket.on("disconnect", () => {
+    const set = onlineSockets.get(userId);
+    if (set) {
+      set.delete(socket.id);
+      if (set.size === 0) {
+        onlineSockets.delete(userId);
+        const nowIso = new Date().toISOString();
+        lastSeenAt.set(userId, nowIso);
+        io.emit("presence:update", { userId, online: false, lastSeenAt: nowIso });
+      }
+    }
+  });
 });
 
 subscribeUserEvents((userId, event) => {
   io.to(`user:${userId}`).emit("update", event);
+  if (event.kind === "chat_message") {
+    io.to(`user:${userId}`).emit("chat:message", event.payload);
+  } else if (event.kind === "chat_read") {
+    io.to(`user:${userId}`).emit("chat:read", {
+      conversationId: event.conversationId,
+      readerId: event.senderId,
+      ...(typeof event.payload === "object" && event.payload ? event.payload : {}),
+    });
+  }
+});
+
+subscribeDoctorAvailability((snapshot) => {
+  io.emit("doctor:availability", snapshot);
 });
 
 httpServer.listen(port, () => console.log(`Realtime server listening on ${port}`));

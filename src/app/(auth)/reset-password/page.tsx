@@ -27,7 +27,17 @@ function ResetForm() {
           }
         }}
       >
-        <label className="grid gap-1 text-sm">New password<input name="password" type="password" minLength={10} required className="rounded-xl border border-line px-3 py-2" /></label>
+        <label className="grid gap-1 text-sm">
+          <span>New password</span>
+          <input
+            name="password"
+            type="password"
+            minLength={6}
+            required
+            placeholder="Min 6 chars (upper, lower, number)"
+            className="rounded-xl border border-line px-3 py-2"
+          />
+        </label>
         <button className="rounded-full bg-brand px-5 py-2 text-white" type="submit">Update password</button>
       </form>
     </>

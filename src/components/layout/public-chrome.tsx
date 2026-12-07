@@ -8,11 +8,6 @@ import type { PublicUser } from "@/server/auth/session";
 export function PublicChrome({ user, children }: { user: PublicUser | null; children: React.ReactNode }) {
   return (
     <div className="min-h-screen flex flex-col bg-[#f8fafc]">
-      {process.env.APP_ENV === "development" ? (
-        <div className="bg-[#0f172a] px-4 py-2 text-center text-xs font-medium text-white/90 border-b border-white/10">
-          Development environment. Profiles marked Demo are fictional test records.
-        </div>
-      ) : null}
       <PublicNavbar user={user} />
       <main className="flex-1">{children}</main>
       

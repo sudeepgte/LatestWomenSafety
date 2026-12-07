@@ -141,7 +141,7 @@ export function DoctorLoginForm({ defaultEmail = "" }: { defaultEmail?: string }
             Password <span>*</span>
           </label>
           <Link
-            href="/forgot-password?redirect=/doctors/login"
+            href="/doctors/forgot-password"
             className="text-xs font-semibold text-[#e11d48] hover:underline"
           >
             Forgot Password?
