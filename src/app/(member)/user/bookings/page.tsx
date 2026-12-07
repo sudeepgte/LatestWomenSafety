@@ -1,119 +1,122 @@
 import Link from "next/link";
+import { CalendarCheck, CheckCircle2, Package, Sparkles } from "lucide-react";
 import { requirePageUser } from "@/server/auth/page-guard";
-import { prisma } from "@/server/database/prisma";
-import { formatWhen } from "@/lib/time";
+import { memberGlowBookings } from "@/server/services/glow-dashboard-service";
 import { formatPaise } from "@/lib/money";
-import { Sparkles, CalendarDays, ArrowRight, Clock, MapPin, ChevronRight } from "lucide-react";
+import { formatWhen } from "@/lib/time";
+import { MemberGlowActions } from "@/components/glow/member-glow-actions";
+import { EmptyNote, GlowPageHeader, GlowStatusPill, Kpi } from "@/components/glow/glow-ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "My Glow Space Bookings | Fight D Fear" };
 
-export const metadata = {
-  title: "My Glow Space Bookings | Fight D Fear",
-};
-
-export default async function GlowSpaceBookingsPage() {
+export default async function Page() {
   const user = await requirePageUser(["MEMBER"]);
-  const items = await prisma.booking.findMany({
-    where: { memberId: user.id, module: "GLOW_SPACE" },
-    include: { provider: true, paymentOrder: true },
-    orderBy: { startsAt: "desc" },
-  });
+  const { bookings, packages } = await memberGlowBookings(user.id);
+  const upcoming = bookings.filter((item) => ["PENDING", "CONFIRMED", "PENDING_PAYMENT"].includes(item.status) && item.startsAt > new Date());
+  const completedCount = bookings.filter((item) => item.status === "COMPLETED").length;
+  const activePkgCount = packages.filter((item) => item.status === "ACTIVE").length;
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-[#fff1f2] border border-[#fecdd3] px-3 py-1 text-xs font-bold text-[#f43f5e]">
+      <GlowPageHeader
+        eyebrow="GLOW SPACE"
+        title="My Glow Space Bookings"
+        description="Manage your upcoming beauty and wellness appointments, download receipts, or leave verified reviews."
+        actions={
+          <Link
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#f43f5e] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#e11d48]"
+            href="/user/salons"
+          >
             <Sparkles className="h-3.5 w-3.5" />
-            <span>VERIFIED WELLNESS & SALONS</span>
-          </div>
-          <h1 className="mt-2 text-2xl sm:text-3xl font-extrabold text-[#0f172a] tracking-tight">
-            Glow Space Bookings
-          </h1>
-          <p className="mt-1 text-xs sm:text-sm text-[#64748b]">
-            Track your verified salon visits, styling sessions, and wellness reservations.
-          </p>
-        </div>
-        <Link
-          href="/user/salons"
-          className="inline-flex items-center gap-2 rounded-xl bg-[#f43f5e] px-4.5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#e11d48] transition self-start sm:self-auto"
-        >
-          <span>Explore Salons</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
+            Explore Services
+          </Link>
+        }
+      />
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Kpi label="Total Bookings" value={String(bookings.length)} hint="All Glow Space appointments" icon={<CalendarCheck className="h-4 w-4" />} accent="rose" />
+        <Kpi label="Upcoming" value={String(upcoming.length)} hint="Scheduled future visits" icon={<Sparkles className="h-4 w-4" />} accent="plum" />
+        <Kpi label="Completed" value={String(completedCount)} hint="Fulfilled beauty services" icon={<CheckCircle2 className="h-4 w-4" />} accent="emerald" />
+        <Kpi label="Active Packages" value={String(activePkgCount)} hint="Purchased studio packages" icon={<Package className="h-4 w-4" />} accent="champagne" />
       </div>
 
-      {/* Bookings List or Empty State */}
-      {items.length === 0 ? (
-        <div className="rounded-3xl border border-dashed border-[#cbd5e1] bg-white p-12 text-center shadow-xs">
-          <div className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-[#fff1f2] text-[#f43f5e]">
-            <Sparkles className="h-7 w-7" />
-          </div>
-          <h2 className="mt-4 text-base font-bold text-[#0f172a]">No Glow Space bookings found</h2>
-          <p className="mt-1 text-xs text-[#64748b] max-w-md mx-auto leading-relaxed">
-            Discover verified women-friendly beauty salons, certified stylists, and wellness studios in your area.
-          </p>
-          <div className="mt-6">
-            <Link
-              href="/user/salons"
-              className="inline-flex items-center gap-2 rounded-xl bg-[#f43f5e] px-5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#e11d48] transition"
-            >
-              <span>Browse Glow Space Salons</span>
-              <ChevronRight className="h-4 w-4" />
-            </Link>
-          </div>
-        </div>
-      ) : (
-        <div className="grid gap-4">
-          {items.map((item) => (
-            <div
-              key={item.id}
-              className="rounded-2xl border border-[#e2e8f0] bg-white p-5 shadow-xs hover:border-[#fecdd3] hover:shadow-md transition"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div className="flex items-start gap-3.5">
-                  <div className="grid h-12 w-12 place-items-center rounded-xl bg-[#fff1f2] text-[#f43f5e] font-bold text-sm shrink-0">
-                    {item.provider.name.slice(0, 2).toUpperCase()}
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-[#0f172a]">{item.provider.name}</h3>
-                    <p className="text-xs text-[#64748b] mt-0.5">{item.notes || "Salon Service Appointment"}</p>
-                    <div className="flex flex-wrap items-center gap-4 mt-2 text-xs text-[#475569]">
-                      <span className="flex items-center gap-1.5">
-                        <CalendarDays className="h-3.5 w-3.5 text-[#f43f5e]" />
-                        {formatWhen(item.startsAt)}
-                      </span>
-                      {item.amountMinor > 0 && (
-                        <span>Amount: <strong>{formatPaise(item.amountMinor)}</strong></span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2.5 sm:self-center shrink-0">
-                  <span
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                      item.status === "CONFIRMED"
-                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                        : item.status === "COMPLETED"
-                        ? "bg-slate-100 text-slate-700 border border-slate-200"
-                        : "bg-amber-50 text-amber-700 border border-amber-200"
-                    }`}
-                  >
-                    {item.status.replaceAll("_", " ")}
-                  </span>
-                  {item.paymentOrder && (
-                    <span className="text-[11px] text-[#64748b]">
-                      Payment: {item.paymentOrder.status}
-                    </span>
-                  )}
-                </div>
-              </div>
+      {upcoming[0] ? (
+        <article className="rounded-3xl border border-[#fecdd3] bg-gradient-to-r from-[#fff1f2] to-[#fffbf8] p-5 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold tracking-wider text-[#e11d48] uppercase">Next Appointment</p>
+              <p className="mt-1 text-lg font-black text-[#0f172a]">{upcoming[0].notes || "Glow Space Appointment"}</p>
+              <p className="mt-0.5 text-sm text-[#475569]">
+                {upcoming[0].provider.name} · {formatWhen(upcoming[0].startsAt)}
+              </p>
             </div>
-          ))}
-        </div>
-      )}
+            <GlowStatusPill status={upcoming[0].status} />
+          </div>
+        </article>
+      ) : null}
+
+      <section className="space-y-3">
+        <h2 className="text-lg font-black text-[#0f172a]">Appointment History</h2>
+        {bookings.length === 0 ? (
+          <EmptyNote
+            title="No Glow Space bookings yet"
+            body="Browse verified salons and independent stylists to book your first beauty or wellness appointment."
+            actionLabel="Explore Studios"
+            actionHref="/user/salons"
+          />
+        ) : (
+          <div className="grid gap-3">
+            {bookings.map((item) => (
+              <article key={item.id} className="rounded-2xl border border-[#e2e8f0] bg-white p-4 shadow-xs transition hover:border-[#fecdd3]">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base font-extrabold text-[#0f172a]">{item.notes || "Glow Space appointment"}</h3>
+                      <GlowStatusPill status={item.status} />
+                      <GlowStatusPill status={item.paymentOrder?.status || "NO_PAYMENT"} />
+                    </div>
+                    <p className="mt-1 text-sm text-[#475569]">
+                      {item.provider.name} · {formatWhen(item.startsAt)}
+                    </p>
+                    <p className="mt-1 text-xs font-bold text-[#0f172a]">{formatPaise(item.amountMinor)}</p>
+                  </div>
+                  <MemberGlowActions
+                    bookingId={item.id}
+                    status={item.status}
+                    canReview={item.status === "COMPLETED" && !item.review}
+                    paymentOrderId={item.paymentOrder?.status === "PAID" ? item.paymentOrder.id : null}
+                    providerName={item.provider.name}
+                    serviceName={item.notes || "Service"}
+                  />
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-lg font-black text-[#0f172a]">Purchased Packages</h2>
+        {packages.length === 0 ? (
+          <EmptyNote title="No packages purchased" body="Purchased beauty packages and redemption counts appear here after payment." />
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {packages.map((item) => (
+              <article key={item.id} className="rounded-2xl border border-[#e2e8f0] bg-white p-4 text-sm shadow-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-bold text-[#0f172a]">{item.package.name}</p>
+                  <GlowStatusPill status={item.status} />
+                </div>
+                <p className="mt-1 text-xs text-[#64748b]">
+                  {item.salon.name} · {item.expiresAt ? `Valid until ${item.expiresAt.toLocaleDateString("en-IN")}` : "Validity starts after payment"}
+                </p>
+                <p className="mt-2 text-xs font-semibold text-[#334155]">{item.redemptions.length} redemption(s) recorded</p>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

@@ -56,7 +56,6 @@ async function main() {
   const pendingDoctor = await ensureUser({ email: "pending.doctor@demo.fightdfear.test", name: "Dr. Demo Pending", role: "DOCTOR", status: "PENDING_VERIFICATION" });
   const lawyer = await ensureUser({ email: "lawyer@demo.fightdfear.test", name: "Adv. Demo Lata Shah", role: "LAWYER" });
   const trainer = await ensureUser({ email: "trainer@demo.fightdfear.test", name: "Demo Trainer Asha", role: "FITNESS_TRAINER" });
-  const salonOwner = await ensureUser({ email: "salon@demo.fightdfear.test", name: "Demo Salon Owner Riya", role: "SALON_OWNER" });
   const centreOwner = await ensureUser({ email: "centre@demo.fightdfear.test", name: "Demo Centre Lead Kavya", role: "MARTIAL_ARTS_CENTRE" });
   const host = await ensureUser({ email: "host@demo.fightdfear.test", name: "Demo Host Nisha", role: "EVENT_HOST" });
   const founder = await ensureUser({ email: "founder@demo.fightdfear.test", name: "Demo Founder Priya", role: "ENTREPRENEUR" });
@@ -66,7 +65,6 @@ async function main() {
   await verify(pendingDoctor.id, "DOCTORS", "PENDING_REVIEW");
   await verify(lawyer.id, "LAWYERS");
   await verify(trainer.id, "FITNESS");
-  await verify(salonOwner.id, "GLOW_SPACE");
   await verify(centreOwner.id, "MARTIAL_ARTS");
   await verify(host.id, "EVENTS");
   await verify(founder.id, "ENTREPRENEURS");
@@ -222,31 +220,6 @@ async function main() {
       data: [1, 2, 3, 4, 5].map((dayOfWeek) => ({ ownerId, resourceId, dayOfWeek, startMinute: 9 * 60, endMinute: 17 * 60, slotMinutes: slot })),
     });
   }
-
-  const salon = await prisma.salon.upsert({
-    where: { ownerId: salonOwner.id },
-    create: {
-      ownerId: salonOwner.id, name: "Demo Glow Studio", description: "Demo salon for local development. Not a real business.",
-      address: "21 Demo Lane", city: "Bengaluru", phone: "919800000010", hygieneNotes: "Demo hygiene note for the seed salon.",
-      hours: [1, 2, 3, 4, 5, 6].map((day) => ({ day, open: 10 * 60, close: 19 * 60 })), isDemo: true,
-    },
-    update: { isDemo: true },
-  });
-  const stylist = await prisma.stylist.upsert({
-    where: { id: "demo-stylist" },
-    create: { id: "demo-stylist", salonId: salon.id, name: "Demo Stylist Isha", specialization: "Hair", experienceYears: 5, bio: "Demo stylist.", phone: "919800000011" },
-    update: { salonId: salon.id },
-  });
-  await prisma.salonService.upsert({
-    where: { id: "demo-service" },
-    create: { id: "demo-service", salonId: salon.id, stylistId: stylist.id, name: "Demo haircut", category: "Hair", description: "Demo service.", durationMin: 45, bufferMin: 15, priceMinor: 120000 },
-    update: {},
-  });
-  await prisma.salonOffer.upsert({
-    where: { id: "demo-offer" },
-    create: { id: "demo-offer", salonId: salon.id, title: "Demo weekday offer", percentOff: 10 },
-    update: {},
-  });
 
   const centre = await prisma.martialCentre.upsert({
     where: { ownerId: centreOwner.id },

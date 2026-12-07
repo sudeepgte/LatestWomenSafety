@@ -167,7 +167,9 @@ export async function createReservedBooking(input: {
       : "Your time is held. Complete payment to confirm it.",
     href: "/payments",
   });
-  if (created.status === "CONFIRMED") await ensureConversation(created.id, input.module, input.memberId, input.providerId);
+  if (created.status === "CONFIRMED" || input.module === "GLOW_SPACE") {
+    await ensureConversation(created.id, input.module, input.memberId, input.providerId);
+  }
   return created;
 }
 
@@ -186,8 +188,8 @@ function dashboardHref(module: ModuleKey) {
 }
 
 export async function ensureConversation(subjectId: string, module: ModuleKey, memberId: string, providerId: string, subjectType = "BOOKING") {
-  const canonicalType = module === "DOCTORS" ? "DOCTOR_MEMBER" : subjectType;
-  const canonicalId = module === "DOCTORS" ? `${providerId}:${memberId}` : subjectId;
+  const canonicalType = module === "DOCTORS" ? "DOCTOR_MEMBER" : module === "GLOW_SPACE" ? "GLOW_CUSTOMER" : subjectType;
+  const canonicalId = module === "DOCTORS" || module === "GLOW_SPACE" ? `${providerId}:${memberId}` : subjectId;
   const conversation = await prisma.conversation.upsert({
     where: { module_subjectType_subjectId: { module, subjectType: canonicalType, subjectId: canonicalId } },
     create: {
@@ -216,8 +218,7 @@ export async function changeBookingStatus(input: {
   const allowed = input.actorIsProvider ? booking.providerId === input.actorId : booking.memberId === input.actorId;
   if (!allowed) throw new AppError("You do not have access to this booking.", 403, "FORBIDDEN");
 
-  if (booking.module === "DOCTORS") {
-    if (input.next === "COMPLETED") {
+  if ((booking.module === "DOCTORS" || booking.module === "GLOW_SPACE") && input.next === "COMPLETED") {
       if (booking.status === "COMPLETED") {
         throw new AppError("This appointment has already been completed.", 409, "INVALID_STATE");
       }
@@ -237,7 +238,6 @@ export async function changeBookingStatus(input: {
       if (!eligibility.canComplete) {
         throw new AppError(eligibility.reason, 409, "NOT_ELIGIBLE_YET");
       }
-    }
   }
 
   try {
@@ -262,6 +262,10 @@ export async function changeBookingStatus(input: {
     }
     return row;
   });
+  if (booking.module === "GLOW_SPACE" && input.next === "COMPLETED") {
+    const { redeemGlowEntitlement } = await import("@/server/services/glow-dashboard-service");
+    await redeemGlowEntitlement(booking.id);
+  }
 
   if ((input.next === "CANCELLED" || input.next === "REJECTED") && booking.paymentOrder?.status === "PAID" && (input.actorIsProvider || refundEligible)) {
     const { createRefund } = await import("@/server/services/payment-service");
@@ -276,7 +280,7 @@ export async function changeBookingStatus(input: {
 
   const recipientId = booking.memberId === input.actorId ? booking.providerId : booking.memberId;
   const recipientIsProvider = recipientId === booking.providerId;
-  const memberHref = booking.module === "LAWYERS" ? "/lawyers/consultations" : booking.module === "DOCTORS" ? "/doctors/myAppointments" : "/dashboard";
+  const memberHref = booking.module === "LAWYERS" ? "/lawyers/consultations" : booking.module === "DOCTORS" ? "/doctors/myAppointments" : booking.module === "GLOW_SPACE" ? "/user/bookings" : "/dashboard";
   const providerHref = booking.module === "LAWYERS" ? "/lawyer/dashboard/appointments" : booking.module === "DOCTORS" ? "/doctors/dashboard/appointments" : dashboardHref(booking.module);
   const type = input.next === "CANCELLED" ? "BOOKING_CANCELLED" : input.next === "CONFIRMED" ? "BOOKING_CONFIRMED" : "GENERAL";
   const refCode = booking.id.slice(0, 10);
@@ -285,7 +289,7 @@ export async function changeBookingStatus(input: {
     IN_PROGRESS: "Consultation started",
     CANCELLED: "Appointment cancelled",
     REJECTED: "Booking rejected",
-    COMPLETED: "Consultation Completed",
+    COMPLETED: booking.module === "GLOW_SPACE" ? "Service completed" : "Consultation Completed",
   };
 
   const customDoctorBody =
@@ -359,6 +363,10 @@ export async function rescheduleBooking(input: {
 }) {
   const original = await prisma.booking.findUnique({ where: { id: input.bookingId }, include: { paymentOrder: true } });
   if (!original || original.memberId !== input.memberId) throw new AppError("Booking not found.", 404, "NOT_FOUND");
+  if (original.module === "GLOW_SPACE") {
+    const { rescheduleGlowBooking } = await import("@/server/services/glow-service");
+    return rescheduleGlowBooking(input.memberId, input.bookingId, input.startsAt.toISOString());
+  }
   if (original.status !== "CONFIRMED") throw new AppError("Only confirmed bookings can be rescheduled.", 409, "INVALID_STATE");
   if (input.startsAt.getTime() <= Date.now()) {
     throw new AppError("Cannot reschedule an appointment to a past date or time.", 400, "PAST_DATE");

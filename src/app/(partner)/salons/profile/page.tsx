@@ -1,23 +1,38 @@
-import { JsonForm } from "@/components/forms/json-form";
-import { PartnerFrame } from "@/components/layout/partner-frame";
 import { requirePageUser } from "@/server/auth/page-guard";
+import { prisma } from "@/server/database/prisma";
+import { getGlowWorkspace } from "@/server/services/glow-service";
+import { GlowProfileManager } from "@/components/glow/glow-profile-manager";
+
+export const dynamic = "force-dynamic";
+export const metadata = { title: "Glow Space Profile | Fight D Fear" };
 
 export default async function Page() {
-  await requirePageUser(["SALON_OWNER"]);
+  const user = await requirePageUser(["SALON_OWNER"]);
+  const [workspace, userMeta, reviewAgg] = await Promise.all([
+    getGlowWorkspace(user.id),
+    prisma.user.findUnique({ where: { id: user.id }, select: { emailVerified: true } }),
+    prisma.review.aggregate({
+      where: { module: "GLOW_SPACE", subjectUserId: user.id },
+      _avg: { rating: true },
+      _count: { _all: true },
+    }),
+  ]);
+
   return (
-    <PartnerFrame title="Salon profile">
-      <JsonForm
-        endpoint="/api/glow/provider/profile"
-        submitEndpoint="/api/glow/provider/submit"
-        fields={[
-          { name: "name", label: "Salon name" },
-          { name: "description", label: "Description", type: "textarea" },
-          { name: "address", label: "Address" },
-          { name: "city", label: "City" },
-          { name: "phone", label: "Phone" },
-          { name: "hygieneNotes", label: "Hygiene notes", type: "textarea" },
-        ]}
-      />
-    </PartnerFrame>
+    <GlowProfileManager
+      user={{
+        name: workspace.user.name,
+        email: workspace.user.email,
+        phone: workspace.user.phone,
+        emailVerified: userMeta?.emailVerified ?? false,
+      }}
+      profile={workspace.profile}
+      verification={workspace.verification}
+      salon={workspace.salon}
+      reviewStats={{
+        avgRating: reviewAgg._avg.rating ? Number(reviewAgg._avg.rating.toFixed(1)) : null,
+        count: reviewAgg._count._all,
+      }}
+    />
   );
 }

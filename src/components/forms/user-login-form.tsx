@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { CheckCircle2, Eye, EyeOff, X } from "lucide-react";
 import { api } from "@/lib/api-client";
+import { resolveDoctorPortalHref } from "@/lib/doctor-profile";
 import { useToasts } from "@/components/ui/toast";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -48,13 +49,30 @@ export function UserLoginForm({ defaultEmail = "", next }: { defaultEmail?: stri
       });
 
       const role = res.user?.role;
-      const targetUrl =
+      let targetUrl =
         next ||
         (role === "ADMIN" || role === "SUPER_ADMIN"
           ? "/admin/dashboard"
           : role === "DOCTOR"
             ? "/doctors/dashboard"
             : "/dashboard");
+
+      if (!next && role === "DOCTOR") {
+        try {
+          const me = await api<{
+            user?: { status?: string };
+            verification?: { status?: string } | null;
+            doctorProfileComplete?: boolean;
+          }>("/api/auth/me");
+          targetUrl = resolveDoctorPortalHref({
+            profileComplete: me.doctorProfileComplete,
+            verificationStatus: me.verification?.status,
+            userStatus: me.user?.status,
+          });
+        } catch {
+          targetUrl = "/doctors/dashboard";
+        }
+      }
 
       if (role === "MEMBER" || !role) {
         setWelcomeModal({ targetUrl });

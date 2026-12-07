@@ -32,6 +32,11 @@ export interface InvoiceSnapshotRecord {
   paidAt: string;
   amountMinor: number;
   currency: string;
+  moduleLabel?: string;
+  providerLabel?: string;
+  serviceHeading?: string;
+  acceptanceLabel?: string;
+  footerText?: string;
 }
 
 function buildInvoiceNumber(orderId: string, paidAt: Date): string {
@@ -162,7 +167,8 @@ export async function getAuthorizedInvoicePdf(orderId: string, actorUserId: stri
   const isFitness = Boolean(order && order.module === "FITNESS" && order.packagePurchase);
   const isMartial = Boolean(order && order.module === "MARTIAL_ARTS" && order.enrollment);
   const isDoctor = Boolean(order && order.module === "DOCTORS" && order.booking);
-  if (!order || (!isFitness && !isMartial && !isDoctor)) {
+  const isGlow = Boolean(order && order.module === "GLOW_SPACE" && order.booking);
+  if (!order || (!isFitness && !isMartial && !isDoctor && !isGlow)) {
     throw new AppError("Invoice not found.", 404, "NOT_FOUND");
   }
   if (order.userId !== actorUserId && !isAdmin) {
@@ -176,7 +182,9 @@ export async function getAuthorizedInvoicePdf(orderId: string, actorUserId: stri
     ? await ensureMartialEnrollmentReceipt(order.id)
     : isDoctor
       ? await ensureDoctorAppointmentInvoice(order.id)
-      : await ensureFitnessPackageInvoice(order.id);
+      : isGlow
+        ? await ensureGlowBookingReceipt(order.id)
+        : await ensureFitnessPackageInvoice(order.id);
   if (!invoice) throw new AppError("Invoice not found.", 404, "NOT_FOUND");
 
   const file = await prisma.uploadedFile.findUnique({ where: { id: invoice.invoiceFileId } });
@@ -485,11 +493,121 @@ export async function buildDoctorPaymentConfirmationEmail(orderId: string) {
   return { invoice, rendered };
 }
 
+export async function ensureGlowBookingReceipt(orderId: string): Promise<InvoiceSnapshotRecord | null> {
+  const order = await prisma.paymentOrder.findUnique({
+    where: { id: orderId },
+    include: { user: { select: { id: true, name: true, email: true } }, booking: true },
+  });
+  if (!order || order.module !== "GLOW_SPACE" || !order.booking) return null;
+  if (!["PAID", "PARTIALLY_REFUNDED", "REFUNDED"].includes(order.status)) return null;
+  const snap = order.booking.snapshot && typeof order.booking.snapshot === "object" && !Array.isArray(order.booking.snapshot)
+    ? (order.booking.snapshot as Record<string, unknown>)
+    : {};
+  const existing = extractInvoiceFromSnapshot(snap);
+  if (existing?.moduleLabel === "Glow Space") return existing;
+  const provider = await prisma.user.findUnique({ where: { id: order.booking.providerId }, select: { name: true } });
+  const salon = await prisma.salon.findUnique({ where: { ownerId: order.booking.providerId }, select: { name: true } });
+  const paidAt = order.paidAt || order.updatedAt || new Date();
+  const issuedAt = new Date();
+  const invoiceNumber = buildInvoiceNumber(order.id, paidAt);
+  const isSandbox = order.provider === "SANDBOX";
+  const when = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }).format(order.booking.startsAt);
+  const pdfData: InvoicePdfData = {
+    invoiceNumber,
+    issuedAt,
+    documentTitle: isSandbox ? "Sandbox Payment Receipt" : "Payment Receipt",
+    isSandbox,
+    memberName: order.user.name,
+    memberEmail: order.user.email,
+    trainerName: salon?.name || provider?.name || "Glow Space",
+    packageName: typeof snap.serviceName === "string" ? snap.serviceName : order.booking.notes || "Glow Space service",
+    category: "Glow Space",
+    deliveryMode: order.booking.mode || "IN_SALON",
+    sessionsLabel: when,
+    validityDays: 0,
+    bookingId: order.booking.id,
+    purchaseId: order.id,
+    orderId: order.id,
+    providerPaymentId: order.providerPaymentId,
+    provider: order.provider,
+    paymentStatus: order.status,
+    acceptanceStatus: order.booking.status.replaceAll("_", " "),
+    paidAt,
+    amountMinor: order.amountMinor,
+    currency: order.currency || "INR",
+    moduleLabel: "Glow Space",
+    providerLabel: "Salon",
+    serviceHeading: "BEAUTY SERVICE",
+    acceptanceLabel: "Appointment Status:",
+    footerText: "Fight D Fear - Glow Space sandbox receipt. Not a bank settlement or tax invoice.",
+  };
+  const pdfBytes = generateInvoicePdfBuffer(pdfData);
+  const savedFile = await savePrivateFile({
+    ownerId: order.user.id,
+    bytes: pdfBytes,
+    mimeType: "application/pdf",
+    fileName: `${invoiceNumber}.pdf`,
+    purpose: "invoice",
+    visibility: "PRIVATE",
+  });
+  const invoiceRecord: InvoiceSnapshotRecord = {
+    ...pdfData,
+    providerPaymentId: pdfData.providerPaymentId ?? null,
+    issuedAt: issuedAt.toISOString(),
+    paidAt: paidAt.toISOString(),
+    invoiceFileId: savedFile.id,
+  };
+  await prisma.booking.update({
+    where: { id: order.booking.id },
+    data: { snapshot: { ...snap, invoice: invoiceRecord } as unknown as Prisma.InputJsonValue },
+  });
+  return invoiceRecord;
+}
+
+export async function buildGlowPaymentConfirmationEmail(orderId: string) {
+  const invoice = await ensureGlowBookingReceipt(orderId);
+  if (!invoice) return null;
+  const origin = resolveAppOrigin();
+  const rendered = renderBrandedEmail({
+    subject: "Payment Successful — Glow Space Appointment Receipt",
+    moduleName: "Glow Space",
+    heading: "Payment Successful",
+    subHeading: `${invoice.packageName} · ${invoice.invoiceNumber}`,
+    greeting: `Hello ${invoice.memberName},`,
+    statusLabel: invoice.isSandbox ? "PAID (SANDBOX)" : "PAID",
+    statusTone: "success",
+    paragraphs: [
+      `Your payment to ${invoice.trainerName} for ${invoice.packageName} has been verified.`,
+      `Current appointment status: ${invoice.acceptanceStatus}.`,
+    ],
+    infoTitle: "Appointment & Payment Summary",
+    infoItems: [
+      { label: "Studio", value: invoice.trainerName },
+      { label: "Service", value: invoice.packageName },
+      { label: "When", value: invoice.sessionsLabel },
+      { label: "Amount Paid", value: formatPaise(invoice.amountMinor) },
+      { label: "Payment Reference", value: invoice.providerPaymentId || invoice.orderId },
+      { label: "Booking Reference", value: invoice.bookingId },
+      { label: "Status", value: invoice.acceptanceStatus },
+    ],
+    ctaLabel: "View Glow Space Booking",
+    ctaUrl: `${origin}/user/bookings`,
+    secondaryNote: "The PDF receipt is attached. This is a payment receipt, not a tax invoice, unless tax registration is configured for the platform.",
+    securityLines: [
+      invoice.isSandbox
+        ? "Test-mode receipt. No real bank settlement occurred."
+        : "Provider bank payout remains deferred until a settlement is recorded.",
+    ],
+  });
+  return { invoice, rendered };
+}
+
 export async function getInvoiceAttachmentForWorker(orderId: string) {
   const invoice =
     (await ensureFitnessPackageInvoice(orderId)) ||
     (await ensureMartialEnrollmentReceipt(orderId)) ||
-    (await ensureDoctorAppointmentInvoice(orderId));
+    (await ensureDoctorAppointmentInvoice(orderId)) ||
+    (await ensureGlowBookingReceipt(orderId));
   if (!invoice) return null;
   const file = await prisma.uploadedFile.findUnique({ where: { id: invoice.invoiceFileId } });
   const content = file

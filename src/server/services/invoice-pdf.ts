@@ -197,7 +197,16 @@ export function generateInvoicePdfBuffer(data: InvoicePdfData): Buffer {
     true,
     NAVY,
   );
-  text(44, 62, "Need help? Visit your Member Portal -> Help & Support. Do not share attendance QR codes externally.", 8, false, MUTED);
+  text(
+    44,
+    62,
+    data.moduleLabel === "Glow Space"
+      ? "Need help? Visit your Member Portal -> Help & Support. This receipt is not a tax invoice."
+      : "Need help? Visit your Member Portal -> Help & Support. Do not share attendance QR codes externally.",
+    8,
+    false,
+    MUTED,
+  );
 
   const stream = ops.join("\n");
   const objects = [

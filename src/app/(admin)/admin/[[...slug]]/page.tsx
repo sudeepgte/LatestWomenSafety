@@ -62,6 +62,15 @@ import {
 import { getCommissionWorkspace } from "@/server/services/commission-service";
 import { queryAdminAuditLogs, queryAdminMembers, queryAdminTransactions } from "@/server/services/admin-ops-service";
 import { getPlatformEnterpriseOverview, checkInfrastructureHealth, type PlatformFilterParams } from "@/server/services/platform-overview-service";
+import {
+  GlowAdminApplication,
+  GlowAdminAppointments,
+  GlowAdminOverview,
+  GlowAdminPackagesOffers,
+  GlowAdminQueue,
+  GlowAdminReviews,
+  GlowAdminServices,
+} from "@/components/admin/glow-admin-panels";
 
 export const dynamic = "force-dynamic";
 
@@ -172,6 +181,17 @@ export default async function AdminPage({
           "martial-grading",
           "martial-complaints",
           "martialManagement",
+          "glow-overview",
+          "pending-providers",
+          "verified-salons",
+          "changes-requested-salons",
+          "rejected-salons",
+          "suspended-salons",
+          "glow-services",
+          "glow-packages",
+          "glow-appointments",
+          "glow-reviews",
+          "glow-application",
         ].includes(key) && (
           <div>
             <h1 className="text-3xl font-black text-[var(--navy)] capitalize tracking-tight">
@@ -236,13 +256,24 @@ export default async function AdminPage({
         {key === "martial-grading" ? <MartialGradingAdmin query={query} /> : null}
         {key === "martial-complaints" ? <MartialComplaintsAdmin query={query} /> : null}
         {key === "martialManagement" ? <MartialCentreQueue status="ALL" query={query} /> : null}
+        {key === "glow-overview" ? <GlowAdminOverview query={query} /> : null}
+        {key === "pending-providers" ? <GlowAdminQueue status="PENDING_REVIEW" query={query} /> : null}
+        {key === "verified-salons" ? <GlowAdminQueue status="APPROVED" query={query} /> : null}
+        {key === "changes-requested-salons" ? <GlowAdminQueue status="CHANGES_REQUESTED" query={query} /> : null}
+        {key === "rejected-salons" ? <GlowAdminQueue status="REJECTED" query={query} /> : null}
+        {key === "suspended-salons" ? <GlowAdminQueue status="SUSPENDED" query={query} /> : null}
+        {key === "glow-application" && slug[1] ? <GlowAdminApplication requestId={slug[1]} /> : null}
+        {key === "glow-appointments" ? <GlowAdminAppointments query={query} /> : null}
+        {key === "glow-services" ? <GlowAdminServices query={query} /> : null}
+        {key === "glow-packages" ? <GlowAdminPackagesOffers query={query} /> : null}
+        {key === "glow-reviews" ? <GlowAdminReviews query={query} /> : null}
         {key === "event-host-application" && slug[1] ? <EventHostApplication userId={slug[1]} /> : null}
         {key === "event-detail" && slug[1] ? <EventDetailAdmin eventId={slug[1]} /> : null}
         {key === "pending-entrepreneurs" ? <EntrepreneurVerificationQueue /> : null}
         {key === "entrepreneur-application" && slug[1] ? <EntrepreneurApplicationDetail userId={slug[1]} /> : null}
         {key === "investors" ? <InvestorVerificationQueue /> : null}
         {key === "investor-application" && slug[1] ? <InvestorApplicationDetail userId={slug[1]} /> : null}
-        {moduleFor[key] && !["pending-lawyers", "lawyer-verification", "martialManagement", "pending-entrepreneurs", "investors"].includes(key) ? <VerificationQueue moduleName={moduleFor[key]} /> : null}
+        {moduleFor[key] && !["pending-lawyers", "lawyer-verification", "martialManagement", "pending-entrepreneurs", "investors", "pending-providers"].includes(key) ? <VerificationQueue moduleName={moduleFor[key]} /> : null}
         {key === "events" ? <EventQueue /> : null}
         {key === "published-events" ? <EventQueue status="PUBLISHED" /> : null}
         {key === "pending-proposals" ? <AdminProposalManagementView /> : null}

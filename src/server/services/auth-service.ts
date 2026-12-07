@@ -65,6 +65,7 @@ const DOCTOR_OTP_PURPOSE = "doctor-register";
 const USER_OTP_PURPOSE = "user-register";
 const LAWYER_OTP_PURPOSE = "lawyer-register";
 const TRAINER_OTP_PURPOSE = "trainer-register";
+const GLOW_OTP_PURPOSE = "glow-register";
 const CENTRE_OTP_PURPOSE = "centre-register";
 const DOCTOR_OTP_TTL_MS = 5 * 60 * 1000;
 const DOCTOR_OTP_COOLDOWN_MS = 60 * 1000;
@@ -562,17 +563,20 @@ export async function registerLawyerAccount(input: {
     throw new AppError("An account with this email already exists.", 409, "EMAIL_IN_USE");
   }
   const cleanPhone = input.phone.trim().replace(/[\s()-]/g, "");
+  if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+    throw new AppError("Please enter a valid 10-digit mobile number.", 400, "INVALID_PHONE");
+  }
   const existingPhone = await prisma.user.findUnique({ where: { phone: cleanPhone } });
   if (existingPhone) {
     throw new AppError("An account with this phone number already exists.", 409, "PHONE_IN_USE");
   }
 
-  const cleanBarId = input.barCouncilId.trim().toUpperCase();
-  const existingBar = await prisma.lawyerProfile.findFirst({
+  const cleanBarId = input.barCouncilId.trim().replace(/\s+/g, "").toUpperCase();
+  const existingBarId = await prisma.lawyerProfile.findFirst({
     where: { barCouncilId: { equals: cleanBarId, mode: "insensitive" } },
     select: { id: true },
   });
-  if (existingBar) {
+  if (existingBarId) {
     throw new AppError("An account with this Bar Council Enrollment ID already exists.", 409, "BAR_ID_IN_USE");
   }
   const passwordHash = await hashPassword(input.password);
@@ -669,12 +673,15 @@ export async function registerLawyerAccount(input: {
 
   return {
     userId: user.id,
-    email: user.email,
     name: user.name,
-    phone: cleanPhone,
+    email: user.email,
+    phone: user.phone || cleanPhone,
     barCouncilId: cleanBarId,
-    emailVerified: true,
-    message: "Your lawyer account has been created successfully. Complete your professional profile and submit your credentials for administrator verification to activate your Lawyer Portal.",
+    emailVerified: user.emailVerified,
+    status: user.status,
+    createdAt: user.createdAt.toISOString(),
+    termsAccepted: true,
+    message: "Your lawyer account has been created successfully. You can now log in using your registered email address and password.",
   };
 }
 
@@ -1118,6 +1125,174 @@ export async function registerTrainerAccount(input: {
     userId: user.id,
     email: user.email,
     message: "Your trainer account has been created successfully. You can now log in using your registered email address and password.",
+  };
+}
+
+export async function requestGlowRegistrationOtp(rawEmail: string, clientIp = "unknown") {
+  const email = rawEmail.toLowerCase().trim();
+  await rateLimit(`glow-otp-ip:${clientIp}`, 20, 15 * 60 * 1000);
+  await rateLimit(`glow-otp:${email}`, 8, 15 * 60 * 1000);
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) throw new AppError("An account with this email already exists.", 409, "EMAIL_IN_USE");
+  const recentOtp = await prisma.otpCode.findFirst({
+    where: { target: email, purpose: GLOW_OTP_PURPOSE, createdAt: { gt: new Date(Date.now() - DOCTOR_OTP_COOLDOWN_MS) } },
+    orderBy: { createdAt: "desc" },
+  });
+  if (recentOtp) {
+    const waitSeconds = Math.max(1, Math.ceil((DOCTOR_OTP_COOLDOWN_MS - (Date.now() - recentOtp.createdAt.getTime())) / 1000));
+    throw new AppError(`Please wait ${waitSeconds} seconds before requesting a new OTP.`, 429, "OTP_COOLDOWN");
+  }
+  const now = new Date();
+  await prisma.otpCode.updateMany({
+    where: { target: email, purpose: GLOW_OTP_PURPOSE, consumedAt: null, expiresAt: { gt: now } },
+    data: { expiresAt: now },
+  });
+  const code = randomOtp();
+  const otpRow = await prisma.otpCode.create({
+    data: { userId: null, target: email, purpose: GLOW_OTP_PURPOSE, codeHash: hashSecret(code), expiresAt: new Date(Date.now() + DOCTOR_OTP_TTL_MS) },
+  });
+  const emailContent = renderOtpEmail({
+    greeting: "Hello,",
+    role: "Glow Space partner",
+    moduleName: "Glow Space",
+    subject: "Your Fight D Fear Glow Space Registration OTP",
+    otp: code,
+    validityMinutes: Math.round(DOCTOR_OTP_TTL_MS / 60000),
+  });
+  try {
+    const result = await sendEmail({
+      to: email,
+      subject: emailContent.subject,
+      body: emailContent.text,
+      html: emailContent.html,
+      attachments: [emailContent.attachment],
+    });
+    if (!result.delivered && process.env.APP_ENV === "production") {
+      await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+      throw new AppError("Email service is not configured. Please contact support.", 503, "SMTP_NOT_CONFIGURED");
+    }
+  } catch (error) {
+    await prisma.otpCode.update({ where: { id: otpRow.id }, data: { expiresAt: new Date() } }).catch(() => {});
+    if (error instanceof AppError) throw error;
+    throw new AppError("Failed to send OTP email. Please try again later.", 502, "EMAIL_DELIVERY_FAILED");
+  }
+  return {
+    sent: true,
+    email,
+    cooldownSeconds: Math.round(DOCTOR_OTP_COOLDOWN_MS / 1000),
+    expiresInSeconds: Math.round(DOCTOR_OTP_TTL_MS / 1000),
+    message: "A verification code has been sent to your email.",
+    ...devExtras({ devOtp: code, otpId: otpRow.id }),
+  };
+}
+
+export async function verifyGlowRegistrationOtp(rawEmail: string, code: string) {
+  const email = rawEmail.toLowerCase().trim();
+  await rateLimit(`otp-verify:${email}`, 10, 15 * 60 * 1000);
+  const otp = await prisma.otpCode.findFirst({ where: { target: email, purpose: GLOW_OTP_PURPOSE }, orderBy: { createdAt: "desc" } });
+  if (!otp || otp.consumedAt || otp.expiresAt.getTime() <= Date.now()) {
+    throw new AppError(otp && otp.expiresAt.getTime() <= Date.now() ? "This OTP has expired. Request a new code." : "The OTP is invalid or has expired.", 400, "INVALID_OTP");
+  }
+  if (otp.attempts >= DOCTOR_OTP_MAX_ATTEMPTS) throw new AppError("Too many incorrect OTP attempts. Please request a new OTP.", 429, "OTP_ATTEMPTS_EXCEEDED");
+  if (!secretsMatch(otp.codeHash, code)) {
+    await prisma.otpCode.update({ where: { id: otp.id }, data: { attempts: { increment: 1 } } });
+    throw new AppError("Incorrect OTP. Please try again.", 400, "INVALID_OTP");
+  }
+  await prisma.otpCode.update({ where: { id: otp.id }, data: { consumedAt: new Date() } });
+  return { verified: true, email, emailVerificationToken: signDoctorEmailToken(email, otp.id), message: "Email verified successfully." };
+}
+
+export async function registerGlowAccount(input: {
+  name: string;
+  salonName?: string;
+  providerType: "SALON" | "INDEPENDENT";
+  phone: string;
+  email: string;
+  password: string;
+  confirmPassword: string;
+  emailVerificationToken: string;
+  clientIp?: string;
+}) {
+  const email = input.email.toLowerCase().trim();
+  const ip = input.clientIp || "unknown";
+  await rateLimit(`register:${ip}`, 20, 15 * 60 * 1000);
+  await rateLimit(`register-email:${email}`, 5, 15 * 60 * 1000);
+  const parsedToken = parseDoctorEmailToken(email, input.emailVerificationToken);
+  if (!parsedToken) throw new AppError("Please verify your email address with OTP before creating your account.", 400, "EMAIL_NOT_VERIFIED");
+  const verifiedOtp = await prisma.otpCode.findUnique({ where: { id: parsedToken.otpId } });
+  if (!verifiedOtp || verifiedOtp.target !== email || verifiedOtp.purpose !== GLOW_OTP_PURPOSE || !verifiedOtp.consumedAt || verifiedOtp.consumedAt.getTime() < Date.now() - DOCTOR_VERIFICATION_TOKEN_TTL_MS) {
+    throw new AppError("Email OTP verification has expired. Please verify your email again.", 400, "EMAIL_NOT_VERIFIED");
+  }
+  if (input.confirmPassword !== input.password) throw new AppError("Password and Confirm Password do not match.", 400, "PASSWORD_MISMATCH");
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) throw new AppError("An account with this email already exists.", 409, "EMAIL_IN_USE");
+  const cleanPhone = input.phone.trim().replace(/[\s()-]/g, "");
+  if (!/^[6-9]\d{9}$/.test(cleanPhone)) throw new AppError("Enter a valid 10-digit Indian mobile number.", 400, "VALIDATION_ERROR");
+  const existingPhone = await prisma.user.findUnique({ where: { phone: cleanPhone } });
+  if (existingPhone) throw new AppError("An account with this phone number already exists.", 409, "PHONE_IN_USE");
+  const salonName = input.providerType === "SALON" ? (input.salonName || "").trim() : input.name.trim();
+  if (salonName.length < 2) throw new AppError("Enter the salon or business name.", 400, "VALIDATION_ERROR");
+  const passwordHash = await hashPassword(input.password);
+  const user = await prisma.$transaction(async (tx) => {
+    const created = await tx.user.create({
+      data: { name: input.name.trim(), email, phone: cleanPhone, passwordHash, role: "SALON_OWNER", status: "PENDING_VERIFICATION", emailVerified: true },
+    });
+    await tx.verificationRequest.create({ data: { userId: created.id, module: "GLOW_SPACE", status: "DRAFT" } });
+    await tx.salon.create({
+      data: {
+        ownerId: created.id,
+        name: salonName,
+        description: "Profile pending",
+        address: "Pending",
+        city: "Pending",
+        phone: cleanPhone,
+        hygieneNotes: "Pending",
+        hours: [],
+        providerType: input.providerType,
+        designation: input.providerType === "INDEPENDENT" ? "Independent Stylist" : "Salon Owner",
+        profileData: {
+          identity: { providerType: input.providerType, businessName: input.providerType === "SALON" ? salonName : "", ownerName: input.name.trim(), designation: input.providerType === "INDEPENDENT" ? "Independent Stylist" : "Salon Owner" },
+        },
+      },
+    });
+    return created;
+  });
+  const profileUrl = `${resolveAppOrigin()}/salons/login`;
+  const welcome = renderBrandedEmail({
+    subject: "Welcome to Fight D Fear — Glow Space Account Created",
+    moduleName: "Glow Space",
+    heading: "Welcome to Glow Space",
+    subHeading: "Your beauty and wellness partner account has been created.",
+    greeting: `Hello ${user.name},`,
+    statusLabel: "PROFILE PENDING",
+    statusTone: "warning",
+    paragraphs: [
+      "Your Glow Space account is ready. Complete your professional profile and submit it for administrator review before accepting bookings.",
+      "Registration does not publish your studio or activate payouts.",
+    ],
+    infoTitle: "Account Summary",
+    infoItems: [
+      { label: "Provider type", value: input.providerType === "SALON" ? "Salon / Beauty & Wellness Business" : "Independent Stylist" },
+      { label: "Name", value: user.name },
+      { label: "Business", value: salonName },
+      { label: "Email", value: user.email },
+    ],
+    ctaLabel: "Sign In to Complete Profile",
+    ctaUrl: profileUrl,
+  });
+  await sendEmail({ to: user.email, subject: welcome.subject, body: welcome.text, html: welcome.html, attachments: [welcome.attachment] }).catch((err) => {
+    console.error("Failed to send Glow Space welcome email:", err);
+  });
+  await notify({ userId: user.id, type: "REGISTRATION", title: "Glow Space account created", body: "Complete your professional profile to request verification.", href: "/salons/profile-completion" });
+  await audit({ actorId: user.id, action: "REGISTER", resourceType: "User", resourceId: user.id });
+  return {
+    userId: user.id,
+    email: user.email,
+    name: user.name,
+    phone: cleanPhone,
+    providerType: input.providerType,
+    salonName,
+    message: "Your Glow Space account has been created successfully.",
   };
 }
 
@@ -1632,7 +1807,14 @@ export async function verifyOtp(email: string, code: string, purpose: string) {
     type: "REGISTRATION",
     title: "Welcome to Fight D Fear",
     body: "Your email is verified. You can continue in your dashboard.",
-    href: updated.role === "MEMBER" ? "/dashboard" : updated.role === "MARTIAL_ARTS_CENTRE" ? "/centres/profile-completion" : "/partner",
+    href:
+      updated.role === "MEMBER"
+        ? "/dashboard"
+        : updated.role === "DOCTOR"
+          ? "/doctors/profile-completion"
+          : updated.role === "MARTIAL_ARTS_CENTRE"
+            ? "/centres/profile-completion"
+            : "/partner",
   });
   return { user: toPublicUser(updated) };
 }
@@ -1686,7 +1868,9 @@ export async function forgotPassword(
       ? "/doctors/reset-password"
       : user.role === "FITNESS_TRAINER"
         ? "/fitness/trainer/reset-password"
-        : "/reset-password";
+        : user.role === "SALON_OWNER"
+          ? "/salons/reset-password"
+          : "/reset-password";
   const resetPath = options?.resetPath || defaultPath;
   const link = `${baseOrigin}${resetPath}?token=${token}`;
   const resetEmail = renderBrandedEmail({

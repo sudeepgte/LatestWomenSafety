@@ -24,6 +24,7 @@ export const SERVICE_TYPE_LABELS: Record<string, string> = {
   FITNESS_PACKAGE: "Membership Package",
   EVENT_TICKET: "Event Ticket",
   SALON_SERVICE: "Salon Service",
+  SALON_PACKAGE: "Salon Package",
   ENROLLMENT: "Academy Enrollment",
 };
 
@@ -72,11 +73,11 @@ export const COMMISSION_MODULE_CATALOG: readonly CommissionModuleDefinition[] = 
     module: "GLOW_SPACE",
     label: "Glow Space",
     shortLabel: "Glow Space",
-    readiness: "INTEGRATION_PENDING",
+    readiness: "ACTIVE",
     isCommissionable: true,
     defaultRateBps: 1000,
-    allowedServiceTypes: ["ALL", "SALON_SERVICE"],
-    description: "Salon and wellness studio bookings (integration pending full rollout).",
+    allowedServiceTypes: ["ALL", "SALON_SERVICE", "SALON_PACKAGE"],
+    description: "Salon services, stylist appointments, and beauty packages. The rate comes from the admin commission rule in effect at purchase.",
   },
   {
     module: "MARTIAL_ARTS",
@@ -127,6 +128,7 @@ const REFERENCE_TO_SERVICE_TYPE: Record<string, string> = {
   FITNESS_PACKAGE: "FITNESS_PACKAGE",
   EVENT_TICKET: "EVENT_TICKET",
   SALON_SERVICE: "SALON_SERVICE",
+  SALON_PACKAGE: "SALON_PACKAGE",
   ENROLLMENT: "ENROLLMENT",
 };
 

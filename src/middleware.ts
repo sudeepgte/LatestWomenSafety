@@ -37,6 +37,8 @@ const PUBLIC_EXACT_ROUTES = new Set([
   "/fitness/trainer/verify-otp",
   "/salons/login",
   "/salons/register",
+  "/salons/forgot-password",
+  "/salons/reset-password",
   "/centres/login",
   "/centres/registerCentre",
   "/martial-arts/centre/login",

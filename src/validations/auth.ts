@@ -149,10 +149,35 @@ export const lawyerOtpRequestSchema = doctorOtpRequestSchema;
 export const lawyerOtpVerifySchema = doctorOtpVerifySchema;
 export const trainerOtpRequestSchema = doctorOtpRequestSchema;
 export const trainerOtpVerifySchema = doctorOtpVerifySchema;
+export const glowOtpRequestSchema = doctorOtpRequestSchema;
+export const glowOtpVerifySchema = doctorOtpVerifySchema;
+
+export const glowRegisterSchema = z
+  .object({
+    providerType: z.enum(["SALON", "INDEPENDENT"]),
+    salonName: z.string().trim().max(120).optional(),
+    name: z.string().trim().min(2).max(80).regex(/^[\p{L}\s.'-]+$/u, "Please enter a valid name."),
+    email: z.string().trim().email().max(160),
+    phone: z.string().trim().transform((val) => val.replace(/[\s()-]/g, "")).refine((val) => /^[6-9]\d{9}$/.test(val), "Enter a valid 10-digit Indian mobile number."),
+    password: z.string().min(6).max(72).refine((val) => /\d/.test(val) && /[!@#$%^&*]/.test(val), "At least 6 characters, including a number and a special character."),
+    confirmPassword: z.string().min(1),
+    emailVerificationToken: z.string().min(1),
+    acceptTerms: z.literal(true),
+    acceptPrivacy: z.literal(true),
+  })
+  .superRefine((data, ctx) => {
+    if (data.providerType === "SALON" && (!data.salonName || data.salonName.trim().length < 2)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["salonName"], message: "Enter the salon or business name." });
+    }
+    if (data.confirmPassword !== data.password) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["confirmPassword"], message: "Password and Confirm Password do not match." });
+    }
+  });
 export const centreOtpRequestSchema = doctorOtpRequestSchema;
 export const centreOtpVerifySchema = doctorOtpVerifySchema;
 
-export const BAR_COUNCIL_ID_REGEX = /^[A-Z]{1,6}\/\d{1,6}\/\d{4}$/i;
+export const BAR_COUNCIL_ID_REGEX = /^[A-Z]{1,6}(?:\/|-)\d{1,7}[A-Z]?(?:\/|-)\d{4}$/i;
+export const LAWYER_INDIAN_MOBILE_REGEX = /^[6-9]\d{9}$/;
 
 export const trainerRegisterSchema = z
   .object({
@@ -204,18 +229,19 @@ export const lawyerRegisterSchema = z
       .min(1, "Lawyer Name is required.")
       .min(2, "Lawyer Name must be at least 2 characters.")
       .max(80, "Lawyer Name must be 80 characters or fewer.")
-      .regex(/^[\p{L}\s.'-]+$/u, "Please enter a valid name."),
+      .regex(/^[\p{L}\s.'-]+$/u, "Please enter a valid lawyer name.")
+      .refine((val) => val.replace(/[\s.'-]/g, "").length >= 2, "Please enter a valid lawyer name."),
     barCouncilId: z
       .string()
       .trim()
-      .min(1, "Bar Council Enrollment ID is required.")
-      .transform((val) => val.toUpperCase())
+      .transform((val) => val.replace(/\s+/g, "").toUpperCase())
+      .refine((val) => val.length > 0, "Bar Council Enrollment ID is required.")
       .refine(
         (val) => BAR_COUNCIL_ID_REGEX.test(val),
         "Enter a valid Bar Council Enrollment ID (e.g. MAH/1234/2020, D/456/2019, KAR/789/2021).",
       )
       .refine((val) => {
-        const parts = val.split("/");
+        const parts = val.split(/[\/-]/);
         const year = Number(parts[parts.length - 1]);
         const currentYear = new Date().getFullYear();
         return Number.isInteger(year) && year >= 1950 && year <= currentYear;
@@ -224,13 +250,11 @@ export const lawyerRegisterSchema = z
       .string()
       .trim()
       .transform((val) => val.replace(/[\s()-]/g, ""))
-      .refine(
-        (val) => /^[6-9]\d{9}$/.test(val),
-        "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.",
-      ),
+      .refine((val) => LAWYER_INDIAN_MOBILE_REGEX.test(val), "Please enter a valid 10-digit mobile number."),
     email: z
       .string()
       .trim()
+      .toLowerCase()
       .min(1, "Email is required.")
       .email("Enter a valid email address.")
       .max(160),
