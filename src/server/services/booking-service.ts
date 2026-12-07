@@ -1,13 +1,15 @@
 import type { BookingStatus, ModuleKey, Prisma } from "@prisma/client";
 import { ACTIVE_BOOKING_STATUSES, assertTransition, cancellationDecision, type BookingStatus as Status } from "@/lib/booking-state";
+import { evaluateConsultationEligibility } from "@/lib/consultation-lifecycle";
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/server/database/prisma";
 import { audit } from "@/server/services/audit-service";
 import { enqueue } from "@/server/services/job-service";
 import { notify } from "@/server/services/notification-service";
 import { invalidateModuleRecord } from "@/server/redis/invalidate";
-import { publishUserEvent } from "@/server/redis/pubsub";
+import { publishDoctorAvailability, publishUserEvent } from "@/server/redis/pubsub";
 import { attachProviderOrder, createPaymentOrder } from "@/server/services/payment-service";
+import { getDoctorAvailabilitySnapshot } from "@/server/services/doctor-availability-service";
 
 type Tx = Prisma.TransactionClient;
 
@@ -60,6 +62,7 @@ export async function createReservedBooking(input: {
   meetingLink?: string;
   idempotencyKey?: string;
   holdSlot?: boolean;
+  bufferMinutes?: number;
 }) {
   if (input.memberId === input.providerId) {
     throw new AppError("You cannot book your own service.", 409, "SELF_BOOKING");
@@ -67,6 +70,10 @@ export async function createReservedBooking(input: {
   if (input.endsAt.getTime() <= input.startsAt.getTime()) {
     throw new AppError("The selected time is invalid.", 400, "INVALID_SLOT");
   }
+  const bufferMs = Math.max(0, input.bufferMinutes ?? 0) * 60 * 1000;
+  const checkStart = new Date(input.startsAt.getTime() - bufferMs);
+  const checkEnd = new Date(input.endsAt.getTime() + bufferMs);
+
   const created = await prisma.$transaction(async (tx) => {
     if (input.idempotencyKey) {
       const existing = await tx.booking.findUnique({
@@ -85,8 +92,8 @@ export async function createReservedBooking(input: {
         providerId: input.providerId,
         resourceId: input.resourceId,
         status: { in: [...ACTIVE_BOOKING_STATUSES] },
-        startsAt: { lt: input.endsAt },
-        endsAt: { gt: input.startsAt },
+        startsAt: { lt: checkEnd },
+        endsAt: { gt: checkStart },
       },
     });
     if (overlap) throw new AppError("That time is no longer available.", 409, "SLOT_TAKEN");
@@ -179,12 +186,14 @@ function dashboardHref(module: ModuleKey) {
 }
 
 export async function ensureConversation(subjectId: string, module: ModuleKey, memberId: string, providerId: string, subjectType = "BOOKING") {
+  const canonicalType = module === "DOCTORS" ? "DOCTOR_MEMBER" : subjectType;
+  const canonicalId = module === "DOCTORS" ? `${providerId}:${memberId}` : subjectId;
   const conversation = await prisma.conversation.upsert({
-    where: { module_subjectType_subjectId: { module, subjectType, subjectId } },
+    where: { module_subjectType_subjectId: { module, subjectType: canonicalType, subjectId: canonicalId } },
     create: {
       module,
-      subjectType,
-      subjectId,
+      subjectType: canonicalType,
+      subjectId: canonicalId,
       participants: { create: [{ userId: memberId }, { userId: providerId }] },
     },
     update: {},
@@ -206,13 +215,38 @@ export async function changeBookingStatus(input: {
   if (!booking) throw new AppError("Booking not found.", 404, "NOT_FOUND");
   const allowed = input.actorIsProvider ? booking.providerId === input.actorId : booking.memberId === input.actorId;
   if (!allowed) throw new AppError("You do not have access to this booking.", 403, "FORBIDDEN");
+
+  if (booking.module === "DOCTORS") {
+    if (input.next === "COMPLETED") {
+      if (booking.status === "COMPLETED") {
+        throw new AppError("This appointment has already been completed.", 409, "INVALID_STATE");
+      }
+      if (["CANCELLED", "REJECTED", "REFUNDED", "NO_SHOW"].includes(booking.status)) {
+        throw new AppError("Cancelled appointments cannot be completed.", 409, "INVALID_STATE");
+      }
+      const eligibility = evaluateConsultationEligibility(
+        {
+          status: booking.status,
+          startsAt: booking.startsAt,
+          endsAt: booking.endsAt,
+          amountMinor: booking.amountMinor,
+          paymentStatus: booking.paymentOrder?.status ?? null,
+        },
+        Date.now(),
+      );
+      if (!eligibility.canComplete) {
+        throw new AppError(eligibility.reason, 409, "NOT_ELIGIBLE_YET");
+      }
+    }
+  }
+
   try {
     assertTransition(booking.status, input.next);
   } catch (error) {
     throw new AppError(error instanceof Error ? error.message : "That status change is not allowed.", 409, "INVALID_STATE");
   }
   let refundEligible = true;
-  if (input.next === "CANCELLED" && !input.actorIsProvider) {
+  if (input.next === "CANCELLED" && !input.actorIsProvider && booking.status !== "PENDING_PAYMENT") {
     const window = await prisma.platformSetting.findUnique({ where: { key: "cancel_window_hours" } });
     const decision = cancellationDecision(booking.startsAt, new Date(), Number(window?.value ?? 24));
     if (!decision.allowed) throw new AppError("This booking can no longer be cancelled.", 409, "CANCEL_WINDOW");
@@ -248,28 +282,55 @@ export async function changeBookingStatus(input: {
   const refCode = booking.id.slice(0, 10);
   const titleMap: Partial<Record<Status, string>> = {
     CONFIRMED: "Booking confirmed",
+    IN_PROGRESS: "Consultation started",
     CANCELLED: "Appointment cancelled",
     REJECTED: "Booking rejected",
-    COMPLETED: "Consultation completed",
+    COMPLETED: "Consultation Completed",
   };
 
-  await notify({
-    userId: recipientId,
-    type,
-    title: titleMap[input.next] || "Booking updated",
-    body: `${recipientIsProvider ? booking.member.name : booking.provider.name} · Ref ${refCode} is now ${input.next.replaceAll("_", " ").toLowerCase()}${input.reason ? ` (${input.reason})` : ""}.`,
-    href: recipientIsProvider ? providerHref : memberHref,
-  });
+  const customDoctorBody =
+    booking.module === "DOCTORS" && !recipientIsProvider
+      ? input.next === "IN_PROGRESS"
+        ? "Your doctor has started your scheduled consultation."
+        : input.next === "COMPLETED"
+          ? "Your consultation has been completed. Share your experience by submitting a review."
+          : null
+      : null;
+
+  let memberNotified = false;
+  try {
+    await notify({
+      userId: recipientId,
+      type,
+      title: titleMap[input.next] || "Booking updated",
+      body:
+        customDoctorBody ||
+        `${recipientIsProvider ? booking.member.name : booking.provider.name} · Ref ${refCode} is now ${input.next.replaceAll("_", " ").toLowerCase()}${input.reason ? ` (${input.reason})` : ""}.`,
+      href:
+        booking.module === "DOCTORS" && !recipientIsProvider && input.next === "IN_PROGRESS" && ["CHAT", "VIDEO", "AUDIO", "ONLINE"].includes(booking.mode || "")
+          ? `/messages?with=${booking.providerId}`
+          : recipientIsProvider
+            ? providerHref
+            : memberHref,
+    });
+    memberNotified = true;
+  } catch (err) {
+    console.error("Failed to send booking status notification:", err);
+  }
 
   if (input.next === "COMPLETED" && booking.memberId !== input.actorId) {
-    await notify({
-      userId: input.actorId,
-      type: "GENERAL",
-      title: "Consultation completed",
-      body: `Consultation with ${booking.member.name} (Ref ${refCode}) has been marked completed.`,
-      href: providerHref,
-      email: false,
-    });
+    try {
+      await notify({
+        userId: input.actorId,
+        type: "GENERAL",
+        title: "Consultation Completed",
+        body: `Consultation with ${booking.member.name} (Ref ${refCode}) has been marked completed.`,
+        href: providerHref,
+        email: false,
+      });
+    } catch (err) {
+      console.error("Failed to send provider completion notification:", err);
+    }
   }
 
   await audit({
@@ -282,7 +343,12 @@ export async function changeBookingStatus(input: {
   await invalidateModuleRecord(booking.module, booking.providerId);
   await publishUserEvent(booking.memberId, { kind: "booking", module: booking.module, id: booking.id, status: input.next });
   await publishUserEvent(booking.providerId, { kind: "booking", module: booking.module, id: booking.id, status: input.next });
-  return updated;
+  if (booking.module === "DOCTORS") {
+    void getDoctorAvailabilitySnapshot(booking.providerId)
+      .then((snap) => publishDoctorAvailability(snap))
+      .catch(() => {});
+  }
+  return { ...updated, memberNotified };
 }
 
 export async function rescheduleBooking(input: {
@@ -294,8 +360,32 @@ export async function rescheduleBooking(input: {
   const original = await prisma.booking.findUnique({ where: { id: input.bookingId }, include: { paymentOrder: true } });
   if (!original || original.memberId !== input.memberId) throw new AppError("Booking not found.", 404, "NOT_FOUND");
   if (original.status !== "CONFIRMED") throw new AppError("Only confirmed bookings can be rescheduled.", 409, "INVALID_STATE");
+  if (input.startsAt.getTime() <= Date.now()) {
+    throw new AppError("Cannot reschedule an appointment to a past date or time.", 400, "PAST_DATE");
+  }
+  let doctorBufferMinutes = 0;
+  let targetEndsAt = input.endsAt;
+  if (original.module === "DOCTORS") {
+    const { doctorSlots, extractDoctorSlotConfig } = await import("@/server/services/doctor-service");
+    const docProfile = await prisma.doctorProfile.findUnique({
+      where: { userId: original.providerId },
+      select: { professionalData: true },
+    });
+    const cfg = extractDoctorSlotConfig((docProfile?.professionalData as Record<string, unknown> | null) || null);
+    doctorBufferMinutes = cfg.bufferMinutes;
+    const validSlots = await doctorSlots(original.providerId);
+    const matched = validSlots.find((s) => s.start.toISOString() === input.startsAt.toISOString());
+    if (!matched) {
+      throw new AppError("The selected time is not an available slot.", 409, "SLOT_UNAVAILABLE");
+    }
+    targetEndsAt = matched.end;
+  }
   const decision = cancellationDecision(original.startsAt, new Date(), 0);
   if (!decision.allowed) throw new AppError("This booking can no longer be rescheduled.", 409, "CANCEL_WINDOW");
+
+  const bufferMs = Math.max(0, doctorBufferMinutes) * 60 * 1000;
+  const checkStart = new Date(input.startsAt.getTime() - bufferMs);
+  const checkEnd = new Date(targetEndsAt.getTime() + bufferMs);
 
   const created = await prisma.$transaction(async (tx) => {
     await lockResource(tx, original.providerId, original.resourceId);
@@ -306,8 +396,8 @@ export async function rescheduleBooking(input: {
         providerId: original.providerId,
         resourceId: original.resourceId,
         status: { in: [...ACTIVE_BOOKING_STATUSES] },
-        startsAt: { lt: input.endsAt },
-        endsAt: { gt: input.startsAt },
+        startsAt: { lt: checkEnd },
+        endsAt: { gt: checkStart },
       },
     });
     if (overlap) throw new AppError("That time is no longer available.", 409, "SLOT_TAKEN");
@@ -321,7 +411,7 @@ export async function rescheduleBooking(input: {
         resourceType: original.resourceType,
         resourceId: original.resourceId,
         startsAt: input.startsAt,
-        endsAt: input.endsAt,
+        endsAt: targetEndsAt,
         status: "CONFIRMED",
         amountMinor: original.amountMinor,
         currency: original.currency,
@@ -343,6 +433,7 @@ export async function rescheduleBooking(input: {
     }
     return next;
   });
+  await invalidateModuleRecord(original.module, original.providerId);
   await notify({
     userId: original.providerId,
     type: "BOOKING_RESCHEDULED",
@@ -372,6 +463,69 @@ export async function settingsNumber(key: string, fallback: number) {
   const row = await prisma.platformSetting.findUnique({ where: { key } });
   const value = Number(row?.value ?? fallback);
   return Number.isFinite(value) ? value : fallback;
+}
+
+export async function getConsultationLifecycleTimestamps(bookingIds: string[]): Promise<
+  Map<
+    string,
+    {
+      consultationStartedAt: string | null;
+      consultationCompletedAt: string | null;
+      consultationDurationSeconds: number | null;
+    }
+  >
+> {
+  const result = new Map<
+    string,
+    {
+      consultationStartedAt: string | null;
+      consultationCompletedAt: string | null;
+      consultationDurationSeconds: number | null;
+    }
+  >();
+  if (bookingIds.length === 0) return result;
+
+  const logs = await prisma.auditLog.findMany({
+    where: {
+      resourceType: "Booking",
+      resourceId: { in: bookingIds },
+      action: { in: ["BOOKING_IN_PROGRESS", "BOOKING_COMPLETED"] },
+    },
+    select: {
+      resourceId: true,
+      action: true,
+      createdAt: true,
+    },
+    orderBy: { createdAt: "asc" },
+  });
+
+  const grouped = new Map<string, { start?: Date; end?: Date }>();
+  for (const log of logs) {
+    if (!log.resourceId) continue;
+    const cur = grouped.get(log.resourceId) || {};
+    if (log.action === "BOOKING_IN_PROGRESS" && !cur.start) {
+      cur.start = log.createdAt;
+    } else if (log.action === "BOOKING_COMPLETED") {
+      cur.end = log.createdAt;
+    }
+    grouped.set(log.resourceId, cur);
+  }
+
+  for (const id of bookingIds) {
+    const entry = grouped.get(id);
+    const start = entry?.start ?? null;
+    const end = entry?.end ?? null;
+    const durationSeconds =
+      start && end && end.getTime() >= start.getTime()
+        ? Math.round((end.getTime() - start.getTime()) / 1000)
+        : null;
+    result.set(id, {
+      consultationStartedAt: start ? start.toISOString() : null,
+      consultationCompletedAt: end ? end.toISOString() : null,
+      consultationDurationSeconds: durationSeconds,
+    });
+  }
+  return result;
 }
 
 void cancelWindow;

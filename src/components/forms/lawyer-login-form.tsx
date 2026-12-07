@@ -3,11 +3,17 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Eye, EyeOff } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+type AuthMeResponse = {
+  user?: { role?: string };
+  verification?: { status?: string } | null;
+  lawyerProfileComplete?: boolean;
+};
 
 export function LawyerLoginForm({ defaultEmail = "" }: { defaultEmail?: string }) {
   const router = useRouter();
@@ -18,6 +24,7 @@ export function LawyerLoginForm({ defaultEmail = "" }: { defaultEmail?: string }
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string; form?: string }>({});
+  const [onboardingPrompt, setOnboardingPrompt] = useState(false);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -47,12 +54,33 @@ export function LawyerLoginForm({ defaultEmail = "" }: { defaultEmail?: string }
       });
 
       const role = res.user?.role;
+      if (role === "LAWYER") {
+        try {
+          const me = await api<AuthMeResponse>("/api/auth/me");
+          if (!me.lawyerProfileComplete) {
+            setOnboardingPrompt(true);
+            setPending(false);
+            return;
+          }
+          if (me.verification?.status !== "APPROVED") {
+            router.push("/lawyer/verification-status");
+            router.refresh();
+            return;
+          }
+        } catch {
+          // Fall through to dashboard if /me fails
+        }
+        router.push("/lawyer/dashboard");
+        router.refresh();
+        return;
+      }
+
       const targetUrl =
         role === "ADMIN" || role === "SUPER_ADMIN"
           ? "/admin/dashboard"
           : role === "DOCTOR"
             ? "/doctors/dashboard"
-            : "/lawyer/dashboard";
+            : "/dashboard";
 
       router.push(targetUrl);
       router.refresh();
@@ -141,6 +169,39 @@ export function LawyerLoginForm({ defaultEmail = "" }: { defaultEmail?: string }
           Register here
         </Link>
       </p>
+
+      {onboardingPrompt ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="lawyer-login-onboarding-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-emerald-200 bg-white p-6 text-center shadow-2xl">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 ring-8 ring-emerald-50/70">
+              <ShieldCheck className="h-8 w-8" />
+            </div>
+            <h2 id="lawyer-login-onboarding-title" className="mt-4 text-xl font-bold text-[var(--navy)]">
+              Login Successful
+            </h2>
+            <p className="mt-2 text-sm leading-6 text-[var(--text-gray)]">
+              Welcome to Fight D Fear. Complete your professional profile to begin the verification process.
+            </p>
+            <div className="mt-6">
+              <button
+                type="button"
+                onClick={() => {
+                  router.push("/lawyer/profile-completion");
+                  router.refresh();
+                }}
+                className="inline-flex w-full min-h-[44px] items-center justify-center rounded-xl bg-[#f43f5e] px-4 text-sm font-bold text-white shadow-sm transition hover:bg-[#e11d48]"
+              >
+                Complete Professional Profile
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </form>
   );
 }

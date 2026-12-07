@@ -17,9 +17,19 @@ const PPT_MIMES = new Map<string, string[]>([
   ["application/vnd.openxmlformats-officedocument.presentationml.presentation", ["PK\u0003\u0004"]],
 ]);
 
+const AUDIO_MIMES = new Map<string, string[]>([
+  ["audio/webm", ["\u001a\u0045\u00df\u00a3"]],
+  ["audio/ogg", ["OggS"]],
+  ["audio/wav", ["RIFF"]],
+  ["audio/mp4", ["\u0000\u0000\u0000"]],
+  ["audio/mpeg", ["ID3", "\u00ff\u00fb", "\u00ff\u00f3", "\u00ff\u00f2"]],
+]);
+
 function maxBytesForPurpose(purpose?: string): number {
   if (purpose === "entrepreneur_pitch_deck") return 50 * 1024 * 1024;
-  if (purpose === "entrepreneur_logo" || purpose === "entrepreneur_showcase") return 10 * 1024 * 1024;
+  if (purpose === "entrepreneur_logo" || purpose === "entrepreneur_showcase" || purpose === "chat_attachment" || purpose === "chat_voice") {
+    return 10 * 1024 * 1024;
+  }
   return MAX_BYTES;
 }
 
@@ -37,21 +47,27 @@ export function assertUpload(bytes: Buffer, mimeType: string, fileName: string, 
     throw new AppError("Profile photo must be a JPG or PNG image.", 400, "INVALID_FILE");
   }
   if (
-    (purpose === "entrepreneur_logo" || purpose === "entrepreneur_showcase") &&
+    (purpose === "entrepreneur_logo" ||
+      purpose === "entrepreneur_showcase" ||
+      purpose === "doctor_gallery") &&
     mimeType !== "image/jpeg" &&
     mimeType !== "image/png" &&
     mimeType !== "image/webp"
   ) {
     throw new AppError("Upload a JPG, PNG, or WEBP image.", 400, "INVALID_FILE");
   }
+  const baseMime = mimeType.split(";")[0].trim().toLowerCase();
   const signatures =
-    ALLOWED.get(mimeType) ??
-    (purpose === "entrepreneur_pitch_deck" ? PPT_MIMES.get(mimeType) : undefined);
+    ALLOWED.get(baseMime) ??
+    (purpose === "entrepreneur_pitch_deck" ? PPT_MIMES.get(baseMime) : undefined) ??
+    (purpose === "chat_voice" ? AUDIO_MIMES.get(baseMime) : undefined);
   if (!signatures) {
     throw new AppError(
       purpose === "entrepreneur_pitch_deck"
         ? "Upload a PDF, PPT, PPTX, JPG, PNG, or WEBP file."
-        : "Upload a PDF, JPEG, or PNG file.",
+        : purpose === "chat_voice"
+          ? "Unsupported audio format."
+          : "Upload a PDF, JPEG, or PNG file.",
       400,
       "INVALID_FILE",
     );
@@ -152,6 +168,37 @@ export async function getOwnedFile(fileId: string, userId: string, allowAdmin: b
     select: { id: true },
   });
   if (martialCert) return file;
+
+  // Allow conversation participants to download chat attachments and voice notes
+  if ((file.purpose === "chat_attachment" || file.purpose === "chat_voice") && userId) {
+    const sharedMessage = await prisma.message.findFirst({
+      where: {
+        body: { contains: fileId },
+        conversation: { participants: { some: { userId } } },
+      },
+      select: { id: true },
+    });
+    if (sharedMessage) return file;
+  }
+
+  // Allow authenticated users to view approved doctors' clinic gallery images
+  if (file.purpose === "doctor_gallery" && userId) {
+    const approvedDoctor = await prisma.doctorProfile.findFirst({
+      where: {
+        userId: file.ownerId,
+        user: {
+          status: "ACTIVE",
+          verificationRequests: { some: { module: "DOCTORS", status: "APPROVED" } },
+        },
+      },
+      select: { professionalData: true },
+    });
+    const gallery = (approvedDoctor?.professionalData as { gallery?: { images?: Array<{ fileId?: string }> } } | null)
+      ?.gallery?.images;
+    if (Array.isArray(gallery) && gallery.some((img) => img.fileId === fileId)) {
+      return file;
+    }
+  }
 
   throw new AppError("You do not have access to this file.", 403, "FORBIDDEN");
 }

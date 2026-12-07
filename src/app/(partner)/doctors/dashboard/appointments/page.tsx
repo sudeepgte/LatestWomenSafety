@@ -3,6 +3,7 @@ import { formatPaise } from "@/lib/money";
 import { formatWhen } from "@/lib/time";
 import { requireCompletedDoctorProfile } from "@/server/auth/page-guard";
 import { doctorPracticeSummary, doctorVerification } from "@/server/services/doctor-service";
+import type { DoctorProfessionalData } from "@/lib/doctor-profile";
 import { AppointmentActions } from "@/components/forms/appointment-actions";
 import { VerificationBanner } from "@/components/common/status-badge";
 import { BookingPill, EmptyState, MetricCard, PageHeader, modeLabel } from "@/components/doctors/ui";
@@ -54,12 +55,23 @@ export default async function DoctorAppointmentsPage({
     );
   });
 
+  const pData = (summary.profile?.professionalData as DoctorProfessionalData | null) ?? null;
+  const selectedModes = pData?.consultation?.selectedModes;
+  const modeStr = summary.profile?.modes || "BOTH";
+  const inPersonEnabled = Array.isArray(selectedModes) && selectedModes.length > 0
+    ? selectedModes.includes("IN_PERSON")
+    : modeStr === "IN_PERSON" || modeStr === "BOTH";
+  const onlineEnabled = Array.isArray(selectedModes) && selectedModes.length > 0
+    ? selectedModes.some((m) => ["VIDEO", "AUDIO", "ONLINE"].includes(m))
+    : modeStr === "ONLINE" || modeStr === "BOTH";
+
   const feeInPerson = summary.profile?.feeInPersonMinor ?? 0;
   const feeOnline = summary.profile?.feeOnlineMinor ?? 0;
-  const consultationFeeText =
-    feeInPerson > 0 || feeOnline > 0
-      ? `${formatPaise(feeInPerson)} / ${formatPaise(feeOnline)}`
-      : "Free / Custom";
+  const enabledFeeParts: string[] = [];
+  if (inPersonEnabled) enabledFeeParts.push(`In-Person ${feeInPerson === 0 ? "Free" : formatPaise(feeInPerson)}`);
+  if (onlineEnabled) enabledFeeParts.push(`Online ${feeOnline === 0 ? "Free" : formatPaise(feeOnline)}`);
+  const consultationFeeText = enabledFeeParts.length > 0 ? enabledFeeParts.join(" · ") : "Configured in Profile";
+  const serverNowIso = new Date().toISOString();
 
   return (
     <section className="space-y-6">
@@ -192,8 +204,14 @@ export default async function DoctorAppointmentsPage({
                       {approved ? (
                         <AppointmentActions
                           bookingId={item.id}
+                          memberId={item.memberId}
                           status={item.status}
                           mode={item.mode}
+                          startsAt={item.startsAt.toISOString()}
+                          endsAt={item.endsAt.toISOString()}
+                          amountMinor={item.amountMinor}
+                          paymentStatus={item.paymentOrder?.status || null}
+                          serverNow={serverNowIso}
                           patientName={item.member.name}
                           appointmentTime={formatWhen(item.startsAt)}
                           cancelReason={item.cancelReason}

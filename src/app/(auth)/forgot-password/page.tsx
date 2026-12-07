@@ -16,7 +16,7 @@ function ForgotPasswordContent() {
   const push = useToasts((state) => state.push);
   const searchParams = useSearchParams();
   const redirectTarget = safeRedirectPath(searchParams.get("redirect") || searchParams.get("next"));
-  const [link, setLink] = useState("");
+  const [sentTo, setSentTo] = useState("");
   const [pending, setPending] = useState(false);
 
   return (
@@ -30,15 +30,16 @@ function ForgotPasswordContent() {
         onSubmit={async (event) => {
           event.preventDefault();
           if (pending) return;
-          const email = new FormData(event.currentTarget).get("email");
+          const email = String(new FormData(event.currentTarget).get("email") || "").trim().toLowerCase();
+          if (!email) return;
           setPending(true);
           try {
-            const result = await api<{ devResetUrl?: string }>("/api/auth/forgot-password", {
+            await api<{ sent?: boolean }>("/api/auth/forgot-password", {
               method: "POST",
               body: JSON.stringify({ email }),
             });
-            push("If an account exists, a reset message was created.", "ok");
-            if (result.devResetUrl) setLink(result.devResetUrl);
+            setSentTo(email);
+            push("If an account exists, a password reset link has been sent to your email.", "ok");
           } catch (error) {
             push(error instanceof Error ? error.message : "Could not continue.", "err");
           } finally {
@@ -54,10 +55,10 @@ function ForgotPasswordContent() {
           {pending ? "Sending…" : "Send reset link"}
         </button>
       </form>
-      {link ? (
-        <p className="mt-3 text-sm break-all">
-          Development reset link: <a className="font-semibold text-[var(--primary-button)] underline" href={link}>{link}</a>
-        </p>
+      {sentTo ? (
+        <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+          If an account exists for <span className="font-semibold">{sentTo}</span>, a password reset link has been sent to your email. It expires in 30 minutes.
+        </div>
       ) : null}
       <p className="mt-4 text-sm text-[var(--text-gray)]">
         Remembered your password?{" "}

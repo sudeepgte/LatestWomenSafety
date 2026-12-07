@@ -1,3 +1,7 @@
+export const DOCTOR_EXPERIENCE_MIN = 0;
+export const DOCTOR_EXPERIENCE_MAX = 60;
+export const DOCTOR_QUALIFICATION_MIN_YEAR = 1900;
+
 export type DoctorAvailabilitySlot = {
   startTime: string; // HH:MM
   endTime: string;   // HH:MM
@@ -93,6 +97,13 @@ export type DoctorProfessionalData = {
     degreeCertFileId?: string;
     uploadedDocumentIds?: string[];
   };
+  gallery?: {
+    images?: Array<{
+      fileId: string;
+      cover?: boolean;
+      caption?: string;
+    }>;
+  };
   payout?: {
     upiId?: string;
     accountType?: "SAVINGS" | "CURRENT";
@@ -108,6 +119,10 @@ export type DoctorProfessionalData = {
     ownershipOfCredentials?: boolean;
     agreeToPartnerTerms?: boolean;
     understandVerificationPolicy?: boolean;
+  };
+  availabilityStatus?: {
+    manualOnline?: boolean;
+    updatedAt?: string;
   };
 };
 

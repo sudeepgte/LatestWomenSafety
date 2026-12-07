@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Plus, X, AlertCircle } from "lucide-react";
+import { localDateKey } from "@/lib/slots";
 
 interface BlockedDatesCalendarPickerProps {
   blockedDates: string[];
@@ -16,8 +17,7 @@ function toIsoDate(year: number, monthIndex: number, day: number): string {
 }
 
 function todayIso(): string {
-  const now = new Date();
-  return toIsoDate(now.getFullYear(), now.getMonth(), now.getDate());
+  return localDateKey(new Date());
 }
 
 function formatReadable(iso: string): string {

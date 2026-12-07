@@ -209,15 +209,25 @@ export const lawyerRegisterSchema = z
       .string()
       .trim()
       .min(1, "Bar Council Enrollment ID is required.")
-      .regex(
-        BAR_COUNCIL_ID_REGEX,
+      .transform((val) => val.toUpperCase())
+      .refine(
+        (val) => BAR_COUNCIL_ID_REGEX.test(val),
         "Enter a valid Bar Council Enrollment ID (e.g. MAH/1234/2020, D/456/2019, KAR/789/2021).",
-      ),
+      )
+      .refine((val) => {
+        const parts = val.split("/");
+        const year = Number(parts[parts.length - 1]);
+        const currentYear = new Date().getFullYear();
+        return Number.isInteger(year) && year >= 1950 && year <= currentYear;
+      }, "Bar Council enrollment year cannot be in the future or before 1950."),
     phone: z
       .string()
       .trim()
       .transform((val) => val.replace(/[\s()-]/g, ""))
-      .refine((val) => /^\d{10}$/.test(val), "Enter a valid 10-digit mobile number."),
+      .refine(
+        (val) => /^[6-9]\d{9}$/.test(val),
+        "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.",
+      ),
     email: z
       .string()
       .trim()
@@ -313,11 +323,12 @@ export const userRegisterSchema = z
 
 export const forgotSchema = z.object({
   email: z.string().trim().email(),
+  resetPath: z.enum(["/reset-password", "/doctors/reset-password", "/fitness/trainer/reset-password"]).optional(),
 });
 
 export const resetSchema = z.object({
   token: z.string().min(20),
-  password: z.string().min(10).max(72),
+  password: z.string().min(6).max(72),
 });
 
 export const profileSettingsSchema = z.object({

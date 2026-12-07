@@ -3,16 +3,26 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AlertCircle,
+  Building2,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock3,
+  Edit3,
+  IndianRupee,
   Loader2,
   Plus,
   Save,
+  Scale,
   Send,
+  ShieldCheck,
   Trash2,
   Upload,
+  UserCheck,
+  Video,
+  Wallet,
   X,
 } from "lucide-react";
 import { api } from "@/lib/api-client";
@@ -20,15 +30,18 @@ import { useToasts } from "@/components/ui/toast";
 import { LANGUAGE_OPTIONS, WEEKDAYS } from "@/lib/locations";
 import { ClinicMapPicker } from "@/components/doctors/clinic-map-picker";
 
-const STEPS = [
-  "Identity & Enrollment",
-  "Legal Expertise",
-  "Chamber & Location",
-  "Consultation Modes",
-  "Availability & Timings",
-  "Consultation Fees",
-  "Payout & Submit",
+const WIZARD_STEPS = [
+  { id: "identity", short: "Identity & Enrollment", description: "Advocate details, headshot, State Bar Council & languages", icon: UserCheck },
+  { id: "expertise", short: "Legal Expertise", description: "Practice areas, experience, courts & professional bio", icon: Scale },
+  { id: "chamber", short: "Chamber & Location", description: "Office address, 6-digit PIN code & chamber facilities", icon: Building2 },
+  { id: "modes", short: "Consultation Modes", description: "Select Online Video/Chat and/or In-Person visits", icon: Video },
+  { id: "availability", short: "Availability & Timings", description: "Weekly working hours, breaks & blocked dates", icon: Clock3 },
+  { id: "fees", short: "Consultation Fees", description: "Configure fees for your enabled consultation modes", icon: IndianRupee },
+  { id: "payout", short: "Payout & Declarations", description: "Bank/UPI payout details & statutory declarations", icon: Wallet },
+  { id: "review", short: "Review & Submit", description: "Verify all entered details before submitting for Admin approval", icon: ShieldCheck },
 ] as const;
+
+const STEPS = WIZARD_STEPS.map((s) => s.short);
 
 const PRACTICE_AREAS = [
   "Domestic Violence & POCSO",
@@ -112,14 +125,25 @@ const DEFAULT_SCHEDULE: DaySchedule[] = WEEKDAYS.map((w) => ({
   slots: [{ startTime: "10:00", endTime: "13:00" }, { startTime: "15:00", endTime: "18:00" }],
 }));
 
-export function LawyerOnboardingForm() {
+export function LawyerOnboardingForm({
+  mode = "onboarding",
+  initialStep = 0,
+  onCancelEdit,
+  onSaveSuccess,
+}: {
+  mode?: "onboarding" | "edit";
+  initialStep?: number;
+  onCancelEdit?: () => void;
+  onSaveSuccess?: () => Promise<void> | void;
+} = {}) {
   const router = useRouter();
   const push = useToasts((state) => state.push);
 
   const [loading, setLoading] = useState(true);
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(initialStep);
   const [savingDraft, setSavingDraft] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [updatedModal, setUpdatedModal] = useState(false);
   const [uploadingHeadshot, setUploadingHeadshot] = useState(false);
   const [uploadingChamber, setUploadingChamber] = useState(false);
   const [verificationStatus, setVerificationStatus] = useState("DRAFT");
@@ -423,30 +447,33 @@ export function LawyerOnboardingForm() {
     };
   }
 
-  function validateStep(targetStep: number): Record<string, string> {
+  function validateSingleStep(targetStep: number): Record<string, string> {
     const errs: Record<string, string> = {};
-    if (targetStep === 0 || targetStep === 6) {
+    if (targetStep === 0) {
       if (!fullName.trim() || fullName.trim().length < 2) errs.fullName = "Full Name is required.";
       if (!designation.trim()) errs.designation = "Designation / Title is required.";
-      if (phone.trim().replace(/\D/g, "").length < 10) errs.phone = "Valid 10-digit phone is required.";
+      if (!/^[6-9]\d{9}$/.test(phone.trim().replace(/\D/g, ""))) errs.phone = "Valid 10-digit Indian mobile number is required.";
       if (!barCouncilId.trim()) errs.barCouncilId = "Bar Council ID is required.";
       if (languages.length === 0) errs.languages = "Select at least one language.";
       if (!avatarFileId) errs.avatarFileId = "Advocate Professional Headshot is required.";
     }
-    if (targetStep === 1 || targetStep === 6) {
+    if (targetStep === 1) {
       if (practiceAreas.length === 0) errs.practiceAreas = "Select at least one practice area.";
+      if (!Number.isInteger(Number(experienceYears)) || Number(experienceYears) < 0 || Number(experienceYears) > 60) {
+        errs.experienceYears = "Enter valid years of experience (0–60).";
+      }
       if (bio.trim().length < 25) errs.bio = "Bio must be at least 25 characters.";
       if (clientFocus.length === 0) errs.clientFocus = "Select at least one client focus.";
     }
-    if (targetStep === 2 || targetStep === 6) {
+    if (targetStep === 2) {
       if (officeAddress.trim().length < 5) errs.officeAddress = "Chamber address is required (min 5 characters).";
       if (!city.trim()) errs.city = "District / City is required.";
-      if (!pinCode.trim()) errs.pinCode = "Postal Pincode is required.";
+      if (!/^\d{6}$/.test(pinCode.trim())) errs.pinCode = "Enter a valid 6-digit Indian PIN code.";
     }
-    if (targetStep === 3 || targetStep === 6) {
+    if (targetStep === 3) {
       if (selectedModes.length === 0) errs.selectedModes = "Select at least one consultation mode.";
     }
-    if (targetStep === 4 || targetStep === 6) {
+    if (targetStep === 4) {
       const enabled = schedule.filter((d) => d.enabled);
       if (enabled.length === 0) {
         errs.schedule = "Enable at least one available day.";
@@ -482,7 +509,7 @@ export function LawyerOnboardingForm() {
         }
       }
     }
-    if (targetStep === 5 || targetStep === 6) {
+    if (targetStep === 5) {
       if (selectedModes.includes("IN_PERSON") && (feeInPerson === "" || Number(feeInPerson) < 0 || Number.isNaN(Number(feeInPerson)))) {
         errs.feeInPerson = "Enter a valid non-negative offline fee.";
       }
@@ -502,8 +529,35 @@ export function LawyerOnboardingForm() {
       if (accountNumber.trim() && accountNumber.trim() !== confirmAccountNumber.trim()) {
         errs.confirmAccountNumber = "Account numbers do not match.";
       }
+      if (!accurateInfo) {
+        errs.accurateInfo = "Please confirm that your Bar Council enrollment and credentials are accurate.";
+      }
+      if (!ownershipOfCredentials) {
+        errs.ownershipOfCredentials = "Please confirm sole ownership of your uploaded certificates.";
+      }
+      if (!agreeToPartnerTerms) {
+        errs.agreeToPartnerTerms = "Please agree to Fight D Fear Legal Partner Terms.";
+      }
+      if (!advocateConductAgreement) {
+        errs.advocateConductAgreement = "Please confirm your compliance with Bar Council Professional Conduct & Etiquette before submitting your application.";
+      }
+      if (!clientConfidentialityAgreement) {
+        errs.clientConfidentialityAgreement = "Please confirm your adherence to Client Privilege & Confidentiality.";
+      }
+      if (errs.accurateInfo || errs.ownershipOfCredentials || errs.agreeToPartnerTerms || errs.advocateConductAgreement || errs.clientConfidentialityAgreement) {
+        errs.declarations = "All 5 statutory declarations must be accepted before submission.";
+      }
     }
     return errs;
+  }
+
+  function validateStep(targetStep: number): Record<string, string> {
+    if (targetStep < 7) return validateSingleStep(targetStep);
+    const merged: Record<string, string> = {};
+    for (let i = 0; i < 7; i += 1) {
+      Object.assign(merged, validateSingleStep(i));
+    }
+    return merged;
   }
 
   async function handleSaveDraft() {
@@ -524,7 +578,7 @@ export function LawyerOnboardingForm() {
   }
 
   async function handleSaveChanges() {
-    const errs = validateStep(6);
+    const errs = validateSingleStep(step);
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
       push("Please fix the highlighted fields before saving.", "err");
@@ -537,8 +591,13 @@ export function LawyerOnboardingForm() {
         method: "PUT",
         body: JSON.stringify(buildPayload(false)),
       });
-      await loadDraft();
-      setReviewReadyModal(true);
+      if (mode === "edit") {
+        setUpdatedModal(true);
+        await onSaveSuccess?.();
+      } else {
+        await loadDraft();
+        setReviewReadyModal(true);
+      }
     } catch (error) {
       push(error instanceof Error ? error.message : "Could not save profile.", "err");
     } finally {
@@ -548,11 +607,14 @@ export function LawyerOnboardingForm() {
 
   async function handleSubmitForVerification() {
     if (submitting) return;
-    const errs = validateStep(6);
-    if (Object.keys(errs).length > 0) {
-      setErrors(errs);
-      push("Please complete all required fields before submitting.", "err");
-      return;
+    for (let idx = 0; idx < 7; idx += 1) {
+      const stepErrs = validateSingleStep(idx);
+      if (Object.keys(stepErrs).length > 0) {
+        setErrors(stepErrs);
+        setStep(idx);
+        push(`Please complete ${WIZARD_STEPS[idx].short} before submitting.`, "err");
+        return;
+      }
     }
     setSubmitting(true);
     try {
@@ -579,62 +641,155 @@ export function LawyerOnboardingForm() {
     );
   }
 
+  const sectionValidations = WIZARD_STEPS.map((_, idx) => validateSingleStep(idx));
+  const completedSectionsCount = sectionValidations.slice(0, 7).filter((e) => Object.keys(e).length === 0).length;
+  const computedPct = Math.round((completedSectionsCount / 7) * 100);
+  const ActiveIcon = WIZARD_STEPS[step].icon;
+
   return (
     <>
       <div className="space-y-5">
         {reviewNote && (verificationStatus === "CHANGES_REQUESTED" || verificationStatus === "REJECTED") ? (
-          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
-            <span className="font-bold">Admin Feedback:</span> {reviewNote}
+          <div className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <div>
+              <span className="font-bold">Administrator Feedback: </span>
+              <span>{reviewNote}</span>
+            </div>
           </div>
         ) : null}
 
-        {/* Progress & Completion Header */}
-        <div className="surface p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-bold text-[var(--primary-button)] uppercase">
-                Step {step + 1} of {STEPS.length}: {STEPS[step]}
-              </p>
-              <p className="text-xs text-muted">Profile completion: {completionPct}%</p>
+        {/* Top Progress & Status Header Card */}
+        <div className="surface p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FECDD3] bg-[#FFF1F2] px-3 py-1 text-xs font-bold text-[#E11D48]">
+                {verificationStatus === "PENDING_REVIEW"
+                  ? "Under Verification"
+                  : verificationStatus === "CHANGES_REQUESTED"
+                    ? "Changes Requested"
+                    : verificationStatus === "APPROVED"
+                      ? "Verified"
+                      : "Profile Incomplete"}
+              </span>
+              <span className="text-xs font-semibold text-[var(--navy)]">
+                {completedSectionsCount} of 7 core sections complete
+              </span>
             </div>
-            <button
-              type="button"
-              disabled={savingDraft}
-              onClick={() => void handleSaveDraft()}
-              className="btn-secondary inline-flex items-center gap-1.5 text-xs font-semibold"
-            >
-              <Save className="h-3.5 w-3.5" />
-              <span>{savingDraft ? "Saving…" : "Save Draft"}</span>
-            </button>
-          </div>
-
-          <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-            <div className="h-full rounded-full bg-[var(--primary-button)] transition-all" style={{ width: `${completionPct}%` }} />
-          </div>
-
-          <nav className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-7" aria-label="Lawyer profile steps">
-            {STEPS.map((label, idx) => (
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-bold text-[var(--primary-button)]">{computedPct}%</span>
               <button
-                key={label}
                 type="button"
-                onClick={() => setStep(idx)}
-                className={`flex items-center justify-center gap-1 rounded-xl border px-2 py-2 text-xs font-semibold transition ${
-                  idx === step
-                    ? "border-[var(--primary-button)] bg-[var(--rose-soft)] text-[var(--primary-button)]"
-                    : idx < step
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-line bg-white text-[var(--text-gray)]"
-                }`}
+                disabled={savingDraft}
+                onClick={() => void handleSaveDraft()}
+                className="btn-secondary inline-flex items-center gap-1.5 text-xs font-semibold"
               >
-                {idx < step ? <Check className="h-3 w-3 shrink-0" /> : <span>{idx + 1}.</span>}
-                <span className="truncate">{label}</span>
+                <Save className="h-3.5 w-3.5" />
+                <span>{savingDraft ? "Saving…" : "Save Draft"}</span>
               </button>
-            ))}
-          </nav>
+            </div>
+          </div>
+
+          <div className="h-2 overflow-hidden rounded-full bg-[var(--rose-soft)]">
+            <div
+              className="h-full rounded-full bg-[var(--primary-button)] transition-all duration-500"
+              style={{ width: `${computedPct}%` }}
+            />
+          </div>
         </div>
 
-        {/* Step Content */}
-        <div className="surface p-6 space-y-5">
+        {/* Responsive Mobile Step Selector (< lg) */}
+        <div className="surface p-3 lg:hidden">
+          <label htmlFor="mobile-lawyer-step" className="block text-[11px] font-bold uppercase tracking-wider text-muted">
+            Jump to Profile Section
+          </label>
+          <select
+            id="mobile-lawyer-step"
+            value={step}
+            onChange={(e) => setStep(Number(e.target.value))}
+            className="mt-1.5 w-full rounded-xl border border-line bg-white px-3 py-2 text-sm font-semibold text-[var(--navy)]"
+          >
+            {WIZARD_STEPS.map((item, idx) => {
+              const isComplete = idx < 7 ? Object.keys(sectionValidations[idx]).length === 0 : completedSectionsCount === 7;
+              return (
+                <option key={item.id} value={idx}>
+                  {idx + 1}. {item.short} ({isComplete ? "Complete" : "Incomplete"})
+                </option>
+              );
+            })}
+          </select>
+        </div>
+
+        {/* 2-Column Wizard Layout */}
+        <div className="grid items-start gap-4 lg:grid-cols-[260px_1fr]">
+          <nav
+            className="surface hidden h-max p-3 lg:sticky lg:top-20 lg:block lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto"
+            aria-label="Lawyer onboarding sections"
+          >
+            <div className="mb-2 px-2 text-[11px] font-bold uppercase tracking-wider text-muted">
+              Profile Sections
+            </div>
+            <div className="grid gap-1">
+              {WIZARD_STEPS.map((item, index) => {
+                const Icon = item.icon;
+                const isCurrent = index === step;
+                const isComplete =
+                  index < 7 ? Object.keys(sectionValidations[index]).length === 0 : completedSectionsCount === 7;
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setStep(index)}
+                    className={`group flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
+                      isCurrent
+                        ? "border-[var(--rose-border)] bg-[var(--rose-soft)] text-[var(--primary-button)] shadow-xs"
+                        : "border-transparent bg-transparent text-[var(--navy)] hover:bg-slate-50"
+                    }`}
+                  >
+                    <span
+                      className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg text-xs font-bold transition ${
+                        isCurrent
+                          ? "bg-[var(--primary-button)] text-white"
+                          : isComplete
+                            ? "bg-emerald-100 text-emerald-700"
+                            : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {isComplete && !isCurrent ? <Check className="h-3.5 w-3.5" /> : <span>{index + 1}</span>}
+                    </span>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <Icon className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                        <span className="truncate text-xs font-semibold">{item.short}</span>
+                      </div>
+                      <span
+                        className={`mt-0.5 block text-[10px] font-semibold uppercase tracking-wide ${
+                          isComplete ? "text-emerald-700" : "text-muted"
+                        }`}
+                      >
+                        {isComplete ? "Complete" : "Incomplete"}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+
+          {/* Right Form Workspace */}
+          <div className="surface min-w-0 p-5 sm:p-7 space-y-5">
+            <div className="border-b border-line pb-4">
+              <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-[var(--primary-button)]">
+                <ActiveIcon className="h-4 w-4" />
+                <span>
+                  SECTION {step + 1} OF {WIZARD_STEPS.length}
+                </span>
+              </div>
+              <h2 className="mt-1 text-xl font-bold text-[var(--navy)]">{WIZARD_STEPS[step].short}</h2>
+              <p className="mt-1 text-xs text-muted">{WIZARD_STEPS[step].description}</p>
+            </div>
           {step === 0 ? (
             <div className="space-y-4">
               <h2 className="text-base font-bold text-[var(--navy)]">Step 1 – Advocate Identity &amp; Enrollment</h2>
@@ -1226,12 +1381,220 @@ export function LawyerOnboardingForm() {
                 </div>
               </div>
 
-              <div className="border-t border-line pt-4 space-y-2 text-xs">
-                <label className="flex items-center gap-2"><input type="checkbox" checked={accurateInfo} onChange={(e) => setAccurateInfo(e.target.checked)} /> I confirm my Bar Council enrollment and credentials are accurate.</label>
-                <label className="flex items-center gap-2"><input type="checkbox" checked={ownershipOfCredentials} onChange={(e) => setOwnershipOfCredentials(e.target.checked)} /> I confirm sole ownership of uploaded certificates.</label>
-                <label className="flex items-center gap-2"><input type="checkbox" checked={agreeToPartnerTerms} onChange={(e) => setAgreeToPartnerTerms(e.target.checked)} /> I agree to Fight D Fear Legal Partner Terms.</label>
-                <label className="flex items-center gap-2"><input type="checkbox" checked={advocateConductAgreement} onChange={(e) => setAdvocateConductAgreement(e.target.checked)} /> I comply with Bar Council Professional Conduct &amp; Etiquette.</label>
-                <label className="flex items-center gap-2"><input type="checkbox" checked={clientConfidentialityAgreement} onChange={(e) => setClientConfidentialityAgreement(e.target.checked)} /> I adhere to Client Privilege &amp; Confidentiality.</label>
+              {/* Mandatory Professional Declarations (5 Individual Checkbox Cards) */}
+              {(() => {
+                const declarationItems = [
+                  {
+                    key: "accurateInfo" as const,
+                    title: "Accuracy of Bar Council Credentials",
+                    text: "I confirm my Bar Council enrollment and credentials are accurate.",
+                    checked: accurateInfo,
+                    toggle: (v: boolean) => setAccurateInfo(v),
+                    error: errors.accurateInfo,
+                  },
+                  {
+                    key: "ownershipOfCredentials" as const,
+                    title: "Certificate Ownership & Authenticity",
+                    text: "I confirm sole ownership of uploaded certificates.",
+                    checked: ownershipOfCredentials,
+                    toggle: (v: boolean) => setOwnershipOfCredentials(v),
+                    error: errors.ownershipOfCredentials,
+                  },
+                  {
+                    key: "agreeToPartnerTerms" as const,
+                    title: "Legal Partner Terms",
+                    text: "I agree to Fight D Fear Legal Partner Terms.",
+                    checked: agreeToPartnerTerms,
+                    toggle: (v: boolean) => setAgreeToPartnerTerms(v),
+                    error: errors.agreeToPartnerTerms,
+                  },
+                  {
+                    key: "advocateConductAgreement" as const,
+                    title: "Bar Council Conduct & Etiquette",
+                    text: "I comply with Bar Council Professional Conduct & Etiquette.",
+                    checked: advocateConductAgreement,
+                    toggle: (v: boolean) => setAdvocateConductAgreement(v),
+                    error: errors.advocateConductAgreement,
+                  },
+                  {
+                    key: "clientConfidentialityAgreement" as const,
+                    title: "Client Privilege & Confidentiality",
+                    text: "I adhere to Client Privilege & Confidentiality.",
+                    checked: clientConfidentialityAgreement,
+                    toggle: (v: boolean) => setClientConfidentialityAgreement(v),
+                    error: errors.clientConfidentialityAgreement,
+                  },
+                ];
+                const acceptedCount = declarationItems.filter((d) => d.checked).length;
+
+                return (
+                  <div className="border-t border-line pt-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-[#0F172A]">Professional Declarations</h3>
+                        <p className="text-xs text-[#64748B]">All five declarations are mandatory before submitting for verification.</p>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
+                          acceptedCount === 5
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                            : "border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48]"
+                        }`}
+                      >
+                        {acceptedCount === 5 ? <CheckCircle2 className="h-3.5 w-3.5" /> : null}
+                        <span>{acceptedCount} of 5 declarations accepted</span>
+                      </span>
+                    </div>
+
+                    <div className="grid gap-3">
+                      {declarationItems.map((item) => (
+                        <label
+                          key={item.key}
+                          className={`flex cursor-pointer items-start gap-3.5 rounded-2xl border p-4 transition ${
+                            item.error
+                              ? "border-red-300 bg-red-50/50"
+                              : item.checked
+                                ? "border-emerald-200 bg-emerald-50/40"
+                                : "border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#FECDD3]"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={item.checked}
+                            onChange={(e) => {
+                              item.toggle(e.target.checked);
+                              setErrors((prev) => {
+                                const next = { ...prev };
+                                delete next[item.key];
+                                delete next.declarations;
+                                return next;
+                              });
+                            }}
+                            className="mt-1 h-4 w-4 shrink-0 accent-[#F43F5E]"
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
+                                <ShieldCheck className={`h-3.5 w-3.5 ${item.checked ? "text-emerald-600" : "text-[#F43F5E]"}`} />
+                                <span>{item.title}</span>
+                                <span className="text-[#F43F5E]">*</span>
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                  item.checked
+                                    ? "bg-emerald-100 text-emerald-700"
+                                    : "bg-amber-100 text-amber-800"
+                                }`}
+                              >
+                                {item.checked ? "Accepted" : "Pending"}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#334155] leading-5">{item.text}</p>
+                            {item.error ? <p className="text-xs font-medium text-red-600">{item.error}</p> : null}
+                          </div>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          ) : null}
+
+          {step === 7 ? (
+            <div className="space-y-4">
+              {/* Summary Hero Card */}
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#FECDD3] bg-[#FFF1F2]/60 p-4">
+                <div className="flex items-center gap-3.5">
+                  {avatarFileId ? (
+                    <img
+                      src={`/api/files/${avatarFileId}`}
+                      alt={fullName}
+                      className="h-14 w-14 rounded-2xl border border-line object-cover"
+                    />
+                  ) : (
+                    <span className="grid h-14 w-14 place-items-center rounded-2xl bg-[#0F172A] text-sm font-bold text-white">
+                      {fullName.slice(0, 2).toUpperCase() || "AD"}
+                    </span>
+                  )}
+                  <div>
+                    <h3 className="text-base font-bold text-[#0F172A]">{fullName || "Advocate"}</h3>
+                    <p className="text-xs font-semibold text-[#E11D48]">{practiceAreas[0] || "Primary Practice Area Pending"}</p>
+                    <p className="text-xs text-[#64748B]">
+                      Bar Council ID: <span className="font-mono font-semibold text-[#0F172A]">{barCouncilId || "Pending"}</span> · {experienceYears} yrs experience
+                    </p>
+                  </div>
+                </div>
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-700">
+                  {computedPct}% Complete
+                </span>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 text-xs">
+                <div className="rounded-xl border border-line bg-[#F8FAFC] p-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[#0F172A]">Identity &amp; Enrollment</span>
+                    <button type="button" onClick={() => setStep(0)} className="inline-flex items-center gap-1 font-semibold text-[#E11D48] hover:underline">
+                      <Edit3 className="h-3 w-3" /> Edit
+                    </button>
+                  </div>
+                  <p className="text-[#334155] [overflow-wrap:anywhere]">{stateBarCouncil} · {barCouncilId}</p>
+                  <p className="text-[#64748B]">Languages: {languages.join(", ") || "None"}</p>
+                </div>
+
+                <div className="rounded-xl border border-line bg-[#F8FAFC] p-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[#0F172A]">Legal Expertise</span>
+                    <button type="button" onClick={() => setStep(1)} className="inline-flex items-center gap-1 font-semibold text-[#E11D48] hover:underline">
+                      <Edit3 className="h-3 w-3" /> Edit
+                    </button>
+                  </div>
+                  <p className="text-[#334155] [overflow-wrap:anywhere]">{practiceAreas.join(", ") || "None"}</p>
+                  <p className="text-[#64748B] line-clamp-2">{bio || "No bio provided"}</p>
+                </div>
+
+                <div className="rounded-xl border border-line bg-[#F8FAFC] p-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[#0F172A]">Chamber &amp; Location</span>
+                    <button type="button" onClick={() => setStep(2)} className="inline-flex items-center gap-1 font-semibold text-[#E11D48] hover:underline">
+                      <Edit3 className="h-3 w-3" /> Edit
+                    </button>
+                  </div>
+                  <p className="text-[#334155] [overflow-wrap:anywhere]">{officeAddress}, {city} – {pinCode}</p>
+                  <p className="text-[#64748B]">{stateName}, {country}</p>
+                </div>
+
+                <div className="rounded-xl border border-line bg-[#F8FAFC] p-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[#0F172A]">Modes, Fees &amp; Availability</span>
+                    <button type="button" onClick={() => setStep(5)} className="inline-flex items-center gap-1 font-semibold text-[#E11D48] hover:underline">
+                      <Edit3 className="h-3 w-3" /> Edit
+                    </button>
+                  </div>
+                  <p className="text-[#334155]">
+                    {selectedModes.includes("IN_PERSON") ? `In-Person: ₹${feeInPerson || 0}` : ""}
+                    {selectedModes.includes("IN_PERSON") && selectedModes.includes("ONLINE") ? " · " : ""}
+                    {selectedModes.includes("ONLINE") ? `Online: ₹${feeOnline || 0}` : ""}
+                  </p>
+                  <p className="text-[#64748B]">{schedule.filter((d) => d.enabled).length} active days/week · {durationMinutes}m slot</p>
+                </div>
+
+                <div className="rounded-xl border border-line bg-[#F8FAFC] p-3.5 space-y-1.5 sm:col-span-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[#0F172A]">Payout &amp; Declarations</span>
+                    <button type="button" onClick={() => setStep(6)} className="inline-flex items-center gap-1 font-semibold text-[#E11D48] hover:underline">
+                      <Edit3 className="h-3 w-3" /> Edit
+                    </button>
+                  </div>
+                  <p className="text-[#334155]">
+                    {accountHolderName} · {bankName} ({ifscCode}) · {accountNumberMasked || (accountNumber ? `••••${accountNumber.slice(-4)}` : "Account entered")}
+                  </p>
+                  <p className="text-emerald-700 font-semibold">
+                    {accurateInfo && ownershipOfCredentials && agreeToPartnerTerms && advocateConductAgreement && clientConfidentialityAgreement
+                      ? "All 5 statutory declarations accepted"
+                      : "Pending statutory declarations"}
+                  </p>
+                </div>
               </div>
             </div>
           ) : null}
@@ -1249,22 +1612,22 @@ export function LawyerOnboardingForm() {
             </button>
 
             <div className="flex flex-wrap gap-2">
-              {step < STEPS.length - 1 ? (
+              {step < WIZARD_STEPS.length - 1 ? (
                 <button
                   type="button"
                   onClick={() => {
-                    const errs = validateStep(step);
+                    const errs = validateSingleStep(step);
                     if (Object.keys(errs).length > 0) {
                       setErrors(errs);
                       push("Please fix the highlighted fields.", "err");
                       return;
                     }
                     setErrors({});
-                    setStep((s) => Math.min(STEPS.length - 1, s + 1));
+                    setStep((s) => Math.min(WIZARD_STEPS.length - 1, s + 1));
                   }}
                   className="bg-brand inline-flex items-center gap-1.5 text-xs font-bold"
                 >
-                  <span>Next</span>
+                  <span>{step === WIZARD_STEPS.length - 2 ? "Review Profile" : "Save & Continue"}</span>
                   <ChevronRight className="h-4 w-4" />
                 </button>
               ) : (
@@ -1280,9 +1643,9 @@ export function LawyerOnboardingForm() {
                   </button>
                   <button
                     type="button"
-                    disabled={submitting}
+                    disabled={submitting || completedSectionsCount < 7}
                     onClick={() => void handleSubmitForVerification()}
-                    className="bg-brand inline-flex items-center gap-1.5 text-xs font-bold"
+                    className="bg-brand inline-flex items-center gap-1.5 text-xs font-bold disabled:opacity-50"
                   >
                     <Send className="h-4 w-4" />
                     <span>{submitting ? "Submitting…" : "Submit for Verification"}</span>
@@ -1290,6 +1653,7 @@ export function LawyerOnboardingForm() {
                 </>
               )}
             </div>
+          </div>
           </div>
         </div>
       </div>
@@ -1326,11 +1690,37 @@ export function LawyerOnboardingForm() {
             </div>
             <h2 className="mt-4 text-center text-xl font-bold text-[var(--navy)]">Profile Submitted Successfully!</h2>
             <p className="mt-2 text-center text-sm text-[var(--text-gray)]">
-              Your professional profile has been submitted successfully to our team for verification. You will receive an update once the verification process is completed.
+              Your professional profile has been submitted for verification. Our administration team will review your credentials and notify you once the process is complete.
             </p>
             <div className="mt-6">
               <button type="button" onClick={() => router.push("/lawyer/dashboard")} className="bg-brand w-full justify-center text-sm font-bold">
                 Go to Dashboard
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {updatedModal ? (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <div className="surface relative w-full max-w-md rounded-2xl border border-emerald-200 bg-white p-6 text-center shadow-xl">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+              <CheckCircle2 className="h-7 w-7" />
+            </div>
+            <h2 className="mt-4 text-xl font-bold text-[var(--navy)]">Profile Updated Successfully</h2>
+            <p className="mt-2 text-sm text-[var(--text-gray)]">
+              Your professional profile changes have been saved successfully.
+            </p>
+            <div className="mt-6">
+              <button
+                type="button"
+                onClick={() => {
+                  setUpdatedModal(false);
+                  onCancelEdit?.();
+                }}
+                className="bg-brand w-full justify-center text-sm font-bold"
+              >
+                Return to Profile Preview
               </button>
             </div>
           </div>

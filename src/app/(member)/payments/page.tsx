@@ -126,7 +126,9 @@ export default async function PaymentsPage() {
                     <span className="text-sm font-extrabold text-[#0f172a]">
                       {formatPaise(order.amountMinor)}
                     </span>
-                    {isPaid && order.module === "FITNESS" && order.packagePurchaseId && (
+                    {isPaid &&
+                      ((order.module === "FITNESS" && order.packagePurchaseId) ||
+                        (order.module === "DOCTORS" && order.bookingId)) && (
                       <a
                         href={`/api/payments/orders/${order.id}/invoice`}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-[#fecdd3] bg-[#fff1f2] px-3 py-1.5 text-xs font-bold text-[#e11d48] hover:bg-[#ffe4e6] transition"

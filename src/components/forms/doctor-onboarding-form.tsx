@@ -1,34 +1,54 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlertCircle,
+  Building2,
+  Calendar,
   Check,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  CreditCard,
   Edit3,
   Eye,
   FileCheck2,
+  ImagePlus,
+  Landmark,
   Loader2,
+  Lock,
+  MapPin,
+  MessageSquare,
   Plus,
   Save,
   Send,
+  ShieldCheck,
+  Star,
+  Stethoscope,
   Trash2,
   Upload,
+  User,
+  Video,
   X,
 } from "lucide-react";
 import { api } from "@/lib/api-client";
+import { generateDayPreviewSlots } from "@/lib/slots";
 import { useToasts } from "@/components/ui/toast";
+import { SuccessModal } from "@/components/ui/success-modal";
+import { BlockedDatesCalendarPicker } from "@/components/fitness/blocked-dates-calendar-picker";
 import {
   DOCTOR_SERVICES_MASTER,
   LANGUAGE_OPTIONS,
   QUALIFICATION_OPTIONS,
   WEEKDAYS,
-  validatePincodeForCountry,
+  getPincodeError,
 } from "@/lib/locations";
-import type { DoctorDaySchedule, DoctorProfessionalData } from "@/lib/doctor-profile";
+import {
+  DOCTOR_EXPERIENCE_MAX,
+  DOCTOR_EXPERIENCE_MIN,
+  DOCTOR_QUALIFICATION_MIN_YEAR,
+  type DoctorDaySchedule,
+  type DoctorProfessionalData,
+} from "@/lib/doctor-profile";
 import { ClinicMapPicker } from "@/components/doctors/clinic-map-picker";
 
 export const SPECIALIZATION_OPTIONS = [
@@ -51,14 +71,54 @@ export const SPECIALIZATION_OPTIONS = [
 ] as const;
 
 const WIZARD_STEPS = [
-  { id: "personal", short: "Personal Information" },
-  { id: "professional", short: "Professional Details" },
-  { id: "clinic", short: "Clinic & Location" },
-  { id: "consultation", short: "Consultation & Fees" },
-  { id: "availability", short: "Availability" },
-  { id: "payout", short: "Payout" },
-  { id: "review", short: "Verification & Review" },
+  {
+    id: "personal",
+    short: "Personal Information",
+    description: "Your profile photo, full name, phone number and gender.",
+    icon: User,
+  },
+  {
+    id: "professional",
+    short: "Professional Details",
+    description: "Medical registration, degrees, specialization, bio, languages and services.",
+    icon: Stethoscope,
+  },
+  {
+    id: "clinic",
+    short: "Clinic & Location",
+    description: "Hospital or clinic address, region details and Google Maps pin.",
+    icon: MapPin,
+  },
+  {
+    id: "consultation",
+    short: "Consultation & Fees",
+    description: "Select consultation modes and configure fees for each active mode.",
+    icon: Video,
+  },
+  {
+    id: "availability",
+    short: "Availability",
+    description: "Appointment timing, weekly working hours, breaks and blocked dates.",
+    icon: Calendar,
+  },
+  {
+    id: "payout",
+    short: "Payout",
+    description: "UPI ID and bank account details for consultation settlements.",
+    icon: Landmark,
+  },
+  {
+    id: "review",
+    short: "Verification & Review",
+    description: "Mandatory credential documents, clinic gallery, declarations and summary.",
+    icon: ShieldCheck,
+  },
 ] as const;
+
+const CUSTOM_LANGUAGE_SENTINEL = "__OTHER_CUSTOM_LANGUAGE__";
+const MAX_GALLERY_IMAGES = 12;
+const MAX_GALLERY_BYTES = 5 * 1024 * 1024;
+const MAX_FEE_INR = 100000;
 
 type UploadedDoc = {
   id: string;
@@ -66,10 +126,16 @@ type UploadedDoc = {
   kind: string;
 };
 
+type GalleryImageItem = {
+  fileId: string;
+  cover: boolean;
+  caption?: string;
+};
+
 type QualificationRow = {
   id: string;
   degreeName: string;
-  stream: string;
+  stream?: string;
   university: string;
   completionYear: number;
 };
@@ -123,22 +189,116 @@ const DOC_SLOTS = [
   { kind: "MEDICAL_LICENSE", label: "Medical License" },
 ] as const;
 
-export function DoctorOnboardingForm() {
+function formatVerificationLabel(status: string, hasSavedProfile: boolean): {
+  label: string;
+  tone: string;
+} {
+  switch (status) {
+    case "PENDING_REVIEW":
+    case "SUBMITTED":
+      return { label: "Under Verification", tone: "bg-amber-50 text-amber-800 border-amber-200" };
+    case "CHANGES_REQUESTED":
+      return { label: "Changes Requested", tone: "bg-amber-50 text-amber-900 border-amber-300" };
+    case "APPROVED":
+      return { label: "Approved", tone: "bg-emerald-50 text-emerald-700 border-emerald-200" };
+    case "REJECTED":
+      return { label: "Verification Declined", tone: "bg-rose-50 text-rose-700 border-rose-200" };
+    default:
+      return hasSavedProfile
+        ? {
+            label: "Draft Saved",
+            tone: "bg-[var(--rose-soft)] text-[var(--primary-button)] border-[var(--rose-border)]",
+          }
+        : { label: "Profile Incomplete", tone: "bg-slate-100 text-slate-700 border-slate-200" };
+  }
+}
+
+function Field({
+  label,
+  required,
+  error,
+  help,
+  children,
+}: {
+  label: string;
+  required?: boolean;
+  error?: string | null;
+  help?: string | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="grid gap-1.5">
+      <label className="text-xs font-semibold text-[var(--navy)]">
+        {label}
+        {required ? (
+          <span className="ml-1 text-rose-500">*</span>
+        ) : (
+          <span className="ml-1.5 text-[10px] font-normal text-muted">(Optional)</span>
+        )}
+      </label>
+      {children}
+      {error ? (
+        <p className="flex items-center gap-1 text-[11px] font-medium text-rose-600">
+          <span aria-hidden="true">⚠</span>
+          <span>{error}</span>
+        </p>
+      ) : null}
+      {help ? <p className="text-[11px] leading-relaxed text-muted">{help}</p> : null}
+    </div>
+  );
+}
+
+const inputClass = (hasError?: boolean) =>
+  `w-full rounded-xl border px-3 py-2.5 text-sm transition outline-none font-normal ${
+    hasError
+      ? "border-rose-400 bg-rose-50/30 text-rose-900 focus:border-rose-500 focus:ring-1 focus:ring-rose-400"
+      : "border-line bg-white text-[var(--navy)] focus:border-[var(--primary-button)] focus:ring-1 focus:ring-[var(--primary-button)]"
+  }`;
+
+export type DoctorOnboardingFormProps = {
+  mode?: "onboarding" | "edit";
+  initialStep?: number;
+  initialFocusField?: string | null;
+  onCancelEdit?: () => void;
+  onSaveSuccess?: () => Promise<void> | void;
+};
+
+export function DoctorOnboardingForm({
+  mode = "onboarding",
+  initialStep = 0,
+  initialFocusField = null,
+  onCancelEdit,
+  onSaveSuccess,
+}: DoctorOnboardingFormProps = {}) {
+  const isEditMode = mode === "edit";
   const router = useRouter();
   const push = useToasts((state) => state.push);
+  const sectionCardRef = useRef<HTMLElement | null>(null);
+  const isDirtyRef = useRef(false);
+  const currentYear = useMemo(() => new Date().getFullYear(), []);
+  const yearOptions = useMemo(() => {
+    const yrs: number[] = [];
+    for (let y = currentYear; y >= DOCTOR_QUALIFICATION_MIN_YEAR; y -= 1) {
+      yrs.push(y);
+    }
+    return yrs;
+  }, [currentYear]);
 
-  const [step, setStep] = useState(0);
-  const [completedSteps, setCompletedSteps] = useState<number[]>([]);
+  const [step, setStep] = useState(initialStep);
+  const [isDirty, setIsDirty] = useState(false);
+  const [discardDialogOpen, setDiscardDialogOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [savingDraft, setSavingDraft] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [verificationStatus, setVerificationStatus] = useState<string>("DRAFT");
   const [reviewNote, setReviewNote] = useState<string | null>(null);
+  const [hasSavedProfile, setHasSavedProfile] = useState(false);
 
   // Step 1: Personal Information
   const [avatarFileId, setAvatarFileId] = useState<string>("");
   const [avatarUploading, setAvatarUploading] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
   const [doctorName, setDoctorName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -147,13 +307,15 @@ export function DoctorOnboardingForm() {
   // Step 2: Professional Information
   const [specialization, setSpecialization] = useState("Gynecology");
   const [qualifications, setQualifications] = useState<QualificationRow[]>([
-    { id: "q-1", degreeName: "MBBS", stream: "General Medicine", university: "", completionYear: 2018 },
+    { id: "q-1", degreeName: "MBBS", university: "", completionYear: Math.min(2018, currentYear) },
   ]);
   const [registrationNumber, setRegistrationNumber] = useState("");
   const [experienceYears, setExperienceYears] = useState<string>("0");
   const [bio, setBio] = useState("");
   const [languages, setLanguages] = useState<string[]>(["English", "Hindi"]);
-  const [languageSearch, setLanguageSearch] = useState("");
+  const [languageSelect, setLanguageSelect] = useState("");
+  const [customLanguageInput, setCustomLanguageInput] = useState("");
+  const [customLanguageError, setCustomLanguageError] = useState<string | null>(null);
   const [services, setServices] = useState<string[]>(["General Medical Consultation"]);
 
   // Step 3: Clinic & Location
@@ -192,7 +354,6 @@ export function DoctorOnboardingForm() {
   const [breakStart, setBreakStart] = useState<string>("13:00");
   const [breakEnd, setBreakEnd] = useState<string>("14:00");
   const [blockedDates, setBlockedDates] = useState<string[]>([]);
-  const [newBlockedDate, setNewBlockedDate] = useState<string>("");
   const [autoConfirm, setAutoConfirm] = useState<boolean>(true);
 
   // Step 6: Payout
@@ -206,9 +367,13 @@ export function DoctorOnboardingForm() {
   const [accountNumberMasked, setAccountNumberMasked] = useState("");
   const [ifscCode, setIfscCode] = useState("");
 
-  // Step 7: Documents & Declarations
+  // Step 7: Documents, Gallery & Declarations
   const [uploadedDocs, setUploadedDocs] = useState<UploadedDoc[]>([]);
   const [uploadingKind, setUploadingKind] = useState<string | null>(null);
+  const [galleryImages, setGalleryImages] = useState<GalleryImageItem[]>([]);
+  const [galleryUploading, setGalleryUploading] = useState(false);
+  const [galleryError, setGalleryError] = useState<string | null>(null);
+  const [galleryDragOver, setGalleryDragOver] = useState(false);
   const [declarations, setDeclarations] = useState({
     accurateInfo: true,
     agreeToPartnerTerms: true,
@@ -216,12 +381,18 @@ export function DoctorOnboardingForm() {
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [submittedModalOpen, setSubmittedModalOpen] = useState(false);
+  const [formBannerError, setFormBannerError] = useState<string | null>(null);
+  const [successModal, setSuccessModal] = useState<null | {
+    heading: string;
+    message: string;
+    buttonText: string;
+    href?: string;
+  }>(null);
 
   useEffect(() => {
     api<CountryMeta[]>("/api/locations/countries")
       .then((list) => setCountries(list))
-      .catch(() => { });
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -273,6 +444,7 @@ export function DoctorOnboardingForm() {
           }
         }
         if (data.profile) {
+          setHasSavedProfile(true);
           const prof = data.profile;
           setSpecialization(prof.specialization || "Gynecology");
           setRegistrationNumber(prof.registrationNumber || "");
@@ -348,6 +520,17 @@ export function DoctorOnboardingForm() {
                 setBlockedDates(pd.consultation.blockedDates);
               }
             }
+            if (pd.gallery?.images && Array.isArray(pd.gallery.images)) {
+              setGalleryImages(
+                pd.gallery.images
+                  .filter((img) => Boolean(img?.fileId))
+                  .map((img) => ({
+                    fileId: img.fileId,
+                    cover: Boolean(img.cover),
+                    caption: img.caption || "",
+                  })),
+              );
+            }
             if (pd.payout) {
               if (pd.payout.upiId) setUpiId(pd.payout.upiId);
               if (pd.payout.accountType) setAccountType(pd.payout.accountType);
@@ -368,12 +551,34 @@ export function DoctorOnboardingForm() {
     void loadDraft();
   }, []);
 
-  const filteredLanguages = useMemo(() => {
-    const q = languageSearch.trim().toLowerCase();
-    return LANGUAGE_OPTIONS.filter(
-      (lang) => !languages.includes(lang) && (!q || lang.toLowerCase().includes(q)),
-    );
-  }, [languageSearch, languages]);
+  useEffect(() => {
+    setStep(initialStep);
+  }, [initialStep]);
+
+  useEffect(() => {
+    if (!loading && initialFocusField) {
+      scrollToField(initialFocusField);
+    }
+  }, [loading, initialFocusField]);
+
+  useEffect(() => {
+    isDirtyRef.current = isDirty;
+  }, [isDirty]);
+
+  useEffect(() => {
+    if (!isEditMode || !isDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isEditMode, isDirty]);
+
+  const availablePredefinedLanguages = useMemo(
+    () => LANGUAGE_OPTIONS.filter((lang) => !languages.some((l) => l.toLowerCase() === lang.toLowerCase())),
+    [languages],
+  );
 
   const currentCountryMeta = useMemo(
     () => countries.find((c) => c.name === country),
@@ -401,13 +606,13 @@ export function DoctorOnboardingForm() {
       specialization: specialization.trim(),
       qualifications: qualString || "MBBS",
       registrationNumber: registrationNumber.trim(),
-      experienceYears: Number(experienceYears || 0),
+      experienceYears: Number(experienceYears === "" ? 0 : experienceYears),
       clinicName: clinicName.trim(),
       clinicAddress: clinicAddress.trim(),
       city: district.trim(),
       bio: bio.trim(),
-      feeInPerson: feeInPerson.trim() || "0",
-      feeOnline: feeOnline.trim() || "0",
+      feeInPerson: selectedModes.includes("IN_PERSON") ? feeInPerson.trim() || "0" : "0",
+      feeOnline: selectedModes.includes("VIDEO") ? feeOnline.trim() || "0" : "0",
       modes: derivedModeEnum(),
       professionalData: {
         schemaVersion: 2,
@@ -424,7 +629,13 @@ export function DoctorOnboardingForm() {
         },
         education: {
           primaryDegree: qualifications[0]?.degreeName || "MBBS",
-          qualificationsList: qualifications,
+          qualificationsList: qualifications.map((q) => ({
+            id: q.id,
+            degreeName: q.degreeName,
+            ...(q.stream ? { stream: q.stream } : {}),
+            university: q.university,
+            completionYear: q.completionYear,
+          })),
         },
         specialization: {
           primary: specialization.trim(),
@@ -432,7 +643,7 @@ export function DoctorOnboardingForm() {
           bio: bio.trim(),
         },
         experience: {
-          totalYears: Number(experienceYears || 0),
+          totalYears: Number(experienceYears === "" ? 0 : experienceYears),
         },
         clinic: {
           name: clinicName.trim(),
@@ -450,9 +661,9 @@ export function DoctorOnboardingForm() {
         consultation: {
           modes: derivedModeEnum(),
           selectedModes,
-          feeInPerson: feeInPerson.trim() || "0",
-          feeOnline: feeOnline.trim() || "0",
-          feeChat: feeChat.trim() || "0",
+          feeInPerson: selectedModes.includes("IN_PERSON") ? feeInPerson.trim() || "0" : "0",
+          feeOnline: selectedModes.includes("VIDEO") ? feeOnline.trim() || "0" : "0",
+          feeChat: selectedModes.includes("CHAT") ? feeChat.trim() || "0" : "0",
           durationMinutes: Number(durationMinutes || 30),
           bufferMinutes: Number(bufferMinutes || 0),
           breakStart,
@@ -469,6 +680,13 @@ export function DoctorOnboardingForm() {
           medicalLicenseFileId: uploadedDocs.find((d) => d.kind === "MEDICAL_LICENSE")?.id || "",
           uploadedDocumentIds: uploadedDocs.map((d) => d.id),
         },
+        gallery: {
+          images: galleryImages.map((img) => ({
+            fileId: img.fileId,
+            cover: img.cover,
+            ...(img.caption ? { caption: img.caption } : {}),
+          })),
+        },
         payout: {
           upiId: upiId.trim(),
           accountType,
@@ -478,9 +696,9 @@ export function DoctorOnboardingForm() {
           ifscCode: ifscCode.trim().toUpperCase(),
           ...(accountNumber.trim()
             ? {
-              accountNumber: accountNumber.replace(/\s+/g, ""),
-              confirmAccountNumber: confirmAccountNumber.replace(/\s+/g, ""),
-            }
+                accountNumber: accountNumber.replace(/\s+/g, ""),
+                confirmAccountNumber: confirmAccountNumber.replace(/\s+/g, ""),
+              }
             : {}),
         },
         declarations,
@@ -502,13 +720,33 @@ export function DoctorOnboardingForm() {
       if (!specialization.trim()) e.specialization = "Specialization is required.";
       if (qualifications.length === 0 || qualifications.some((q) => !q.degreeName.trim())) {
         e.qualifications = "At least one valid qualification is required.";
+      } else {
+        for (const q of qualifications) {
+          const yr = Number(q.completionYear);
+          if (!Number.isInteger(yr) || String(yr).length !== 4) {
+            e.qualifications = "Please enter a valid four-digit graduation year.";
+            break;
+          }
+          if (yr > currentYear) {
+            e.qualifications = "Graduation year cannot be in the future.";
+            break;
+          }
+          if (yr < DOCTOR_QUALIFICATION_MIN_YEAR) {
+            e.qualifications = `Please select a year within the permitted range (${DOCTOR_QUALIFICATION_MIN_YEAR}–${currentYear}).`;
+            break;
+          }
+        }
       }
       if (registrationNumber.trim().length < 3 || registrationNumber.trim().length > 60) {
         e.registrationNumber = "Medical Registration Number must be between 3 and 60 characters.";
       }
-      const expNum = Number(experienceYears);
-      if (!Number.isInteger(expNum) || expNum < 0 || expNum > 50) {
-        e.experienceYears = "Years of experience must be a whole number between 0 and 50.";
+      if (experienceYears.trim() === "" || !/^\d{1,2}$/.test(experienceYears.trim())) {
+        e.experienceYears = `Enter whole years between ${DOCTOR_EXPERIENCE_MIN} and ${DOCTOR_EXPERIENCE_MAX}.`;
+      } else {
+        const expNum = Number(experienceYears);
+        if (expNum < DOCTOR_EXPERIENCE_MIN || expNum > DOCTOR_EXPERIENCE_MAX) {
+          e.experienceYears = `Years of experience must be between ${DOCTOR_EXPERIENCE_MIN} and ${DOCTOR_EXPERIENCE_MAX}.`;
+        }
       }
       if (bio.trim().length < 50 || bio.trim().length > 2000) {
         e.bio = "Professional Bio must be between 50 and 2,000 characters.";
@@ -523,27 +761,43 @@ export function DoctorOnboardingForm() {
       if (!country) e.country = "Country is required.";
       if (!stateName) e.stateName = "State / UT is required.";
       if (!district) e.district = "District / City is required.";
-      if (!pinCode.trim() || !validatePincodeForCountry(country, pinCode)) {
-        e.pinCode = currentCountryMeta?.pincodeHint
-          ? `Invalid pincode. Expected: ${currentCountryMeta.pincodeHint}`
-          : "Enter a valid pincode.";
-      }
+      const pinErr = getPincodeError(country, pinCode);
+      if (pinErr) e.pinCode = pinErr;
     }
 
     if (stepIdx === 3) {
-      if (selectedModes.length === 0) e.modes = "Select at least one consultation mode.";
-      for (const [key, val, label] of [
-        ["feeInPerson", feeInPerson, "Consultation Fee"],
-        ["feeOnline", feeOnline, "Video Call Fee"],
-        ["feeChat", feeChat, "Chat Fee"],
-      ] as const) {
-        if (!val.trim() || !/^\d+(\.\d{1,2})?$/.test(val.trim()) || Number(val) < 0) {
-          e[key] = `${label} must be a valid non-negative amount.`;
+      if (selectedModes.length === 0) {
+        e.modes = "Select at least one consultation mode.";
+      }
+      const activeFeeChecks: Array<[string, string, string]> = [];
+      if (selectedModes.includes("IN_PERSON")) {
+        activeFeeChecks.push(["feeInPerson", feeInPerson, "In-Person Consultation Fee"]);
+      }
+      if (selectedModes.includes("VIDEO")) {
+        activeFeeChecks.push(["feeOnline", feeOnline, "Video Consultation Fee"]);
+      }
+      if (selectedModes.includes("CHAT")) {
+        activeFeeChecks.push(["feeChat", feeChat, "Chat Consultation Fee"]);
+      }
+      for (const [key, val, label] of activeFeeChecks) {
+        const trimmed = val.trim();
+        if (!trimmed || !/^\d+(\.\d{1,2})?$/.test(trimmed)) {
+          e[key] = `${label} must be a valid monetary amount in INR (up to 2 decimals).`;
+        } else if (Number(trimmed) < 0 || Number(trimmed) > MAX_FEE_INR) {
+          e[key] = `${label} must be between ₹0 and ₹${MAX_FEE_INR.toLocaleString("en-IN")}.`;
         }
       }
     }
 
     if (stepIdx === 4) {
+      const dur = Number(durationMinutes);
+      if (!Number.isInteger(dur) || dur < 10 || dur > 120) {
+        e.durationMinutes = "Appointment duration must be between 10 and 120 minutes.";
+      }
+      const buf = Number(bufferMinutes);
+      if (!Number.isInteger(buf) || buf < 0 || buf > 60) {
+        e.bufferMinutes = "Buffer time must be between 0 and 60 minutes.";
+      }
       const enabledDays = schedule.filter((d) => d.enabled);
       if (enabledDays.length === 0) {
         e.availability = "Select at least one available day.";
@@ -570,15 +824,30 @@ export function DoctorOnboardingForm() {
                 e.availability = `Start time must be earlier than end time on ${day.day}.`;
                 break;
               }
-              if (bStart !== null && bEnd !== null && s < bEnd && en > bStart) {
-                e.availability = `Appointment slot on ${day.day} overlaps with break timings.`;
+              if (Number.isInteger(dur) && dur >= 10 && en - s < dur) {
+                e.availability = `Working interval on ${day.day} must be at least ${dur} minutes long to fit one appointment.`;
                 break;
               }
               if (mins.some((m) => s < m.en && en > m.s)) {
-                e.availability = `Overlapping appointment slots on ${day.day}.`;
+                e.availability = `Overlapping working intervals on ${day.day}.`;
                 break;
               }
               mins.push({ s, en });
+            }
+            if (!e.availability && mins.length > 0 && Number.isInteger(dur) && dur >= 10) {
+              const bRange =
+                bStart !== null && bEnd !== null && bEnd > bStart
+                  ? { startMinute: bStart, endMinute: bEnd }
+                  : null;
+              const generated = generateDayPreviewSlots({
+                intervals: mins.map((m) => ({ startMinute: m.s, endMinute: m.en })),
+                durationMinutes: dur,
+                bufferMinutes: Number.isInteger(buf) && buf >= 0 ? buf : 0,
+                breakRange: bRange,
+              });
+              if (generated.length === 0) {
+                e.availability = `Working intervals on ${day.day} must accommodate at least one complete ${dur}-minute appointment outside break timings.`;
+              }
             }
             if (e.availability) break;
           }
@@ -629,25 +898,80 @@ export function DoctorOnboardingForm() {
     return e;
   }
 
-  function validateAll(): Record<string, string> {
-    return {
-      ...validateStep(0),
-      ...validateStep(1),
-      ...validateStep(2),
-      ...validateStep(3),
-      ...validateStep(4),
-      ...validateStep(5),
-      ...validateStep(6),
-    };
+  function scrollToField(fieldKey: string) {
+    if (typeof window === "undefined") return;
+    requestAnimationFrame(() => {
+      const target = document.querySelector<HTMLElement>(`[data-field="${fieldKey}"]`);
+      const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (target) {
+        target.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "center" });
+        const focusable = target.matches("input, select, textarea, button")
+          ? target
+          : target.querySelector<HTMLElement>("input, select, textarea, button");
+        focusable?.focus({ preventScroll: true });
+      } else {
+        sectionCardRef.current?.scrollIntoView({
+          behavior: prefersReduced ? "auto" : "smooth",
+          block: "start",
+        });
+      }
+    });
+  }
+
+  function clearError(fieldKey: string) {
+    setIsDirty(true);
+    setFormBannerError(null);
+    setErrors((prev) => {
+      if (!prev[fieldKey]) return prev;
+      const next = { ...prev };
+      delete next[fieldKey];
+      return next;
+    });
+  }
+
+  function handleAddCustomLanguage() {
+    setCustomLanguageError(null);
+    const trimmed = customLanguageInput.trim();
+    if (!trimmed) {
+      setCustomLanguageError("Enter a language name.");
+      return;
+    }
+    if (trimmed.length < 2 || trimmed.length > 40) {
+      setCustomLanguageError("Language name must be between 2 and 40 characters.");
+      return;
+    }
+    if (/^(other|other\s*\/\s*add custom language)$/i.test(trimmed)) {
+      setCustomLanguageError("Enter the actual language name.");
+      return;
+    }
+    const lower = trimmed.toLowerCase();
+    if (languages.some((l) => l.toLowerCase() === lower)) {
+      setCustomLanguageError("This language is already selected.");
+      return;
+    }
+    const matchedPredefined = LANGUAGE_OPTIONS.find((l) => l.toLowerCase() === lower);
+    if (matchedPredefined) {
+      setLanguages((prev) => [...prev, matchedPredefined]);
+    } else {
+      setLanguages((prev) => [...prev, trimmed]);
+    }
+    setCustomLanguageInput("");
+    setLanguageSelect("");
+    clearError("languages");
   }
 
   async function handleAvatarUpload(file: File) {
+    setAvatarError(null);
     if (!["image/jpeg", "image/png"].includes(file.type)) {
-      push("Profile photo must be JPG or PNG.", "err");
+      const msg = "Profile photo must be JPG or PNG.";
+      setAvatarError(msg);
+      push(msg, "err");
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      push("Profile photo must be 5 MB or smaller.", "err");
+      const msg = "Profile photo must be 5 MB or smaller.";
+      setAvatarError(msg);
+      push(msg, "err");
       return;
     }
     setAvatarUploading(true);
@@ -660,9 +984,81 @@ export function DoctorOnboardingForm() {
       setAvatarFileId(uploaded.id);
       push("Profile photo uploaded.", "ok");
     } catch (error) {
-      push(error instanceof Error ? error.message : "Could not upload photo.", "err");
+      const msg = error instanceof Error ? error.message : "Could not upload photo.";
+      setAvatarError(msg);
+      push(msg, "err");
     } finally {
       setAvatarUploading(false);
+    }
+  }
+
+  async function handleGalleryFilesUpload(files: FileList | File[], replaceIndex?: number) {
+    setGalleryError(null);
+    const list = Array.from(files);
+    if (list.length === 0) return;
+
+    if (replaceIndex === undefined && galleryImages.length + list.length > MAX_GALLERY_IMAGES) {
+      const msg = `You can upload up to ${MAX_GALLERY_IMAGES} clinic gallery images.`;
+      setGalleryError(msg);
+      push(msg, "err");
+      return;
+    }
+
+    for (const file of list) {
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+        const msg = "Gallery images must be JPG, PNG, or WEBP.";
+        setGalleryError(msg);
+        push(msg, "err");
+        return;
+      }
+      if (file.size > MAX_GALLERY_BYTES) {
+        const msg = "Each gallery image must be 5 MB or smaller.";
+        setGalleryError(msg);
+        push(msg, "err");
+        return;
+      }
+    }
+
+    setGalleryUploading(true);
+    try {
+      const uploadedItems: GalleryImageItem[] = [];
+      for (const file of list) {
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("purpose", "doctor_gallery");
+        fd.append("visibility", "PRIVATE");
+        const uploaded = await api<{ id: string }>("/api/uploads", { method: "POST", body: fd });
+        uploadedItems.push({ fileId: uploaded.id, cover: false, caption: "" });
+      }
+
+      if (replaceIndex !== undefined && uploadedItems[0]) {
+        setGalleryImages((prev) =>
+          prev.map((item, i) =>
+            i === replaceIndex ? { ...item, fileId: uploadedItems[0].fileId } : item,
+          ),
+        );
+        push("Clinic image replaced.", "ok");
+      } else {
+        setGalleryImages((prev) => {
+          const next = [...prev, ...uploadedItems];
+          if (next.length > 0 && !next.some((img) => img.cover)) {
+            next[0].cover = true;
+          }
+          return next;
+        });
+        push(
+          uploadedItems.length === 1
+            ? "Clinic image uploaded."
+            : `${uploadedItems.length} clinic images uploaded.`,
+          "ok",
+        );
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Could not upload gallery image.";
+      setGalleryError(msg);
+      push(msg, "err");
+    } finally {
+      setGalleryUploading(false);
     }
   }
 
@@ -679,22 +1075,21 @@ export function DoctorOnboardingForm() {
     try {
       const existing = uploadedDocs.find((d) => d.kind === kind);
       if (existing) {
-        await api(`/api/doctors/provider/documents/${existing.id}`, { method: "DELETE" }).catch(() => { });
+        await api(`/api/doctors/provider/documents/${existing.id}`, { method: "DELETE" }).catch(() => {});
       }
       const fd = new FormData();
       fd.append("file", file);
       fd.append("purpose", "verification");
       fd.append("kind", kind);
-      const uploaded = await api<{ id: string; fileName: string }>("/api/uploads", { method: "POST", body: fd });
+      const uploaded = await api<{ id: string; fileName: string }>("/api/uploads", {
+        method: "POST",
+        body: fd,
+      });
       setUploadedDocs((prev) => [
         ...prev.filter((d) => d.kind !== kind),
         { id: uploaded.id, name: uploaded.fileName, kind },
       ]);
-      setErrors((prev) => {
-        const next = { ...prev };
-        delete next[`doc_${kind}`];
-        return next;
-      });
+      clearError(`doc_${kind}`);
       push("Document uploaded.", "ok");
     } catch (error) {
       push(error instanceof Error ? error.message : "Could not upload document.", "err");
@@ -713,14 +1108,16 @@ export function DoctorOnboardingForm() {
     }
   }
 
-  async function handleSaveDraft() {
-    if (savingDraft) return;
+  async function persistDraft(showToast = true): Promise<boolean> {
+    if (savingDraft) return false;
     setSavingDraft(true);
     try {
       await api("/api/doctors/provider/profile", {
-        method: "POST",
-        body: JSON.stringify(buildPayload(true)),
+        method: isEditMode ? "PUT" : "POST",
+        body: JSON.stringify(buildPayload(!isEditMode)),
       });
+      setHasSavedProfile(true);
+      setIsDirty(false);
       setLastSavedAt(new Date().toISOString());
       if (accountNumber.trim()) {
         const clean = accountNumber.replace(/\s+/g, "");
@@ -728,40 +1125,125 @@ export function DoctorOnboardingForm() {
         setAccountNumber("");
         setConfirmAccountNumber("");
       }
-      push("Your profile has been saved as a draft.", "ok");
+      if (showToast) {
+        setSuccessModal({
+          heading: isEditMode ? "Changes saved" : "Draft saved",
+          message: isEditMode
+            ? "Your doctor profile changes have been saved."
+            : "Your doctor profile draft has been saved. You can continue now or resume later.",
+          buttonText: "Continue",
+        });
+      }
+      return true;
     } catch (error) {
-      push(error instanceof Error ? error.message : "Could not save draft.", "err");
+      const msg = error instanceof Error ? error.message : "Could not save draft.";
+      const mapped = mapBackendErrorToStep(msg);
+      if (mapped?.fieldKey) {
+        setErrors((prev) => ({ ...prev, [mapped.fieldKey!]: msg }));
+        scrollToField(mapped.fieldKey);
+      }
+      push(msg, "err");
+      return false;
     } finally {
       setSavingDraft(false);
     }
   }
 
-  function handleNext() {
+  async function handleSaveEditChanges(returnToReview = false) {
     const stepErrors = validateStep(step);
     if (Object.keys(stepErrors).length > 0) {
       setErrors(stepErrors);
-      push("Please fix the highlighted fields before continuing.", "err");
+      const firstKey = Object.keys(stepErrors)[0];
+      setFormBannerError(stepErrors[firstKey]);
+      push("Please fix the highlighted fields before saving.", "err");
+      scrollToField(firstKey);
       return;
     }
     setErrors({});
-    setCompletedSteps((prev) => (prev.includes(step) ? prev : [...prev, step]));
+    setFormBannerError(null);
+    const ok = await persistDraft(false);
+    if (!ok) return;
+    push("Profile changes saved successfully.", "ok");
+    if (returnToReview) {
+      await onSaveSuccess?.();
+    } else {
+      setSuccessModal({
+        heading: "Profile Updated",
+        message: "Your changes have been saved. You can continue editing other sections or return to Profile Review.",
+        buttonText: "Back to Profile Review",
+      });
+    }
+  }
+
+  function requestCancelEdit() {
+    if (isDirtyRef.current) {
+      setDiscardDialogOpen(true);
+      return;
+    }
+    onCancelEdit?.();
+  }
+
+  async function handleNext() {
+    const stepErrors = validateStep(step);
+    if (Object.keys(stepErrors).length > 0) {
+      setErrors(stepErrors);
+      const firstKey = Object.keys(stepErrors)[0];
+      setFormBannerError(stepErrors[firstKey]);
+      push("Please fix the highlighted fields before continuing.", "err");
+      scrollToField(firstKey);
+      return;
+    }
+    setErrors({});
+    setFormBannerError(null);
+    const saved = await persistDraft(false);
+    if (isEditMode && !saved) return;
     setStep((s) => Math.min(WIZARD_STEPS.length - 1, s + 1));
+    if (typeof window !== "undefined") {
+      const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, behavior: prefersReduced ? "auto" : "smooth" });
+    }
   }
 
   function handlePrevious() {
     setErrors({});
+    setFormBannerError(null);
     setStep((s) => Math.max(0, s - 1));
+  }
+
+  function mapBackendErrorToStep(message: string): { stepIdx: number; fieldKey?: string } | null {
+    if (/doctor name|name/i.test(message)) return { stepIdx: 0, fieldKey: "doctorName" };
+    if (/phone/i.test(message)) return { stepIdx: 0, fieldKey: "phone" };
+    if (/specialization/i.test(message)) return { stepIdx: 1, fieldKey: "specialization" };
+    if (/registration/i.test(message)) return { stepIdx: 1, fieldKey: "registrationNumber" };
+    if (/experience/i.test(message)) return { stepIdx: 1, fieldKey: "experienceYears" };
+    if (/graduation|qualification/i.test(message)) return { stepIdx: 1, fieldKey: "qualifications" };
+    if (/bio/i.test(message)) return { stepIdx: 1, fieldKey: "bio" };
+    if (/clinic|address|pincode/i.test(message)) return { stepIdx: 2, fieldKey: "clinicName" };
+    if (/mode|fee/i.test(message)) return { stepIdx: 3, fieldKey: "modes" };
+    if (/blocked date|slot|break|availability/i.test(message)) return { stepIdx: 4, fieldKey: "availability" };
+    if (/upi|account|ifsc|bank/i.test(message)) return { stepIdx: 5, fieldKey: "upiId" };
+    if (/document|declaration/i.test(message)) return { stepIdx: 6 };
+    return null;
   }
 
   async function handleSubmitForVerification() {
     if (submitting) return;
-    const allErrors = validateAll();
-    if (Object.keys(allErrors).length > 0) {
-      setErrors(allErrors);
+    const stepErrorMaps = WIZARD_STEPS.map((_, idx) => validateStep(idx));
+    const firstInvalidStep = stepErrorMaps.findIndex((m) => Object.keys(m).length > 0);
+    if (firstInvalidStep >= 0) {
+      const merged = Object.assign({}, ...stepErrorMaps);
+      const firstKey = Object.keys(stepErrorMaps[firstInvalidStep])[0];
+      setErrors(merged);
+      setStep(firstInvalidStep);
+      setFormBannerError(
+        `Please complete ${WIZARD_STEPS[firstInvalidStep].short}: ${stepErrorMaps[firstInvalidStep][firstKey]}`,
+      );
       push("Please complete all required fields and documents before submitting.", "err");
+      scrollToField(firstKey);
       return;
     }
     setErrors({});
+    setFormBannerError(null);
     setSubmitting(true);
     try {
       await api("/api/doctors/provider/profile", {
@@ -770,1239 +1252,2247 @@ export function DoctorOnboardingForm() {
       });
       await api("/api/doctors/provider/submit", { method: "POST" });
       setVerificationStatus("PENDING_REVIEW");
-      setSubmittedModalOpen(true);
+      setSuccessModal({
+        heading: "Application Submitted Successfully",
+        message:
+          "Your professional doctor profile has been submitted for administrator verification and is awaiting approval.",
+        buttonText: "View Verification Status",
+        href: "/doctors/verification-status",
+      });
     } catch (error) {
-      push(error instanceof Error ? error.message : "Could not submit profile.", "err");
+      const msg = error instanceof Error ? error.message : "Could not submit profile.";
+      const mapped = mapBackendErrorToStep(msg);
+      if (mapped) {
+        setStep(mapped.stepIdx);
+        if (mapped.fieldKey) {
+          setErrors((prev) => ({ ...prev, [mapped.fieldKey!]: msg }));
+          scrollToField(mapped.fieldKey);
+        }
+      }
+      setFormBannerError(msg);
+      push(msg, "err");
     } finally {
       setSubmitting(false);
     }
   }
 
+  const sectionValidations = useMemo(
+    () => WIZARD_STEPS.map((_, idx) => validateStep(idx)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      doctorName,
+      phone,
+      specialization,
+      qualifications,
+      registrationNumber,
+      experienceYears,
+      bio,
+      languages,
+      services,
+      clinicName,
+      clinicAddress,
+      country,
+      stateName,
+      district,
+      pinCode,
+      selectedModes,
+      feeInPerson,
+      feeOnline,
+      feeChat,
+      durationMinutes,
+      bufferMinutes,
+      schedule,
+      breakStart,
+      breakEnd,
+      upiId,
+      accountHolderName,
+      accountNumber,
+      confirmAccountNumber,
+      accountNumberMasked,
+      ifscCode,
+      bankName,
+      branchName,
+      uploadedDocs,
+      declarations,
+    ],
+  );
+
+  const completedCount = sectionValidations.filter((m) => Object.keys(m).length === 0).length;
+  const completionPct = Math.round((completedCount / WIZARD_STEPS.length) * 100);
+  const allMissingMessages = sectionValidations.flatMap((m) => Object.values(m));
+  const statusMeta = formatVerificationLabel(verificationStatus, hasSavedProfile);
+
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-14 text-sm text-muted">
+      <div className="surface flex items-center justify-center py-16 text-sm text-muted">
         <Loader2 className="mr-2 h-5 w-5 animate-spin text-[var(--primary-button)]" />
         Loading your doctor profile…
       </div>
     );
   }
 
-  const progressPct = Math.round(((step + 1) / WIZARD_STEPS.length) * 100);
-  const allValidationErrors = validateAll();
+  const ActiveIcon = WIZARD_STEPS[step].icon;
+  const coverGalleryImage = galleryImages.find((g) => g.cover) || galleryImages[0] || null;
 
   return (
     <div className="space-y-5">
-      {/* Compact Status + Progress Indicator */}
-      <div className="space-y-3 border-b border-line pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+      {isEditMode ? (
+        <div className="surface flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
+          <div className="min-w-0">
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--primary-button)]">
+              Editing Doctor Profile
+            </p>
+            <p className="text-xs text-muted">
+              Update any section below. Your existing saved data and documents are preserved.
+            </p>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-[var(--rose-soft)] px-2.5 py-0.5 font-bold text-[var(--primary-button)]">
-              {verificationStatus.replaceAll("_", " ")}
+            <button
+              type="button"
+              disabled={savingDraft || submitting}
+              onClick={requestCancelEdit}
+              className="btn-secondary inline-flex items-center gap-1.5 text-xs font-semibold"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span>Back to Profile Review</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Progress & Status Header Card */}
+      <div className="surface p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${statusMeta.tone}`}
+            >
+              {statusMeta.label}
             </span>
-            {reviewNote ? (
-              <span className="text-amber-800">
-                <strong>Admin Feedback:</strong> {reviewNote}
+            <span className="text-xs font-semibold text-[var(--navy)]">
+              {completedCount} of {WIZARD_STEPS.length} sections complete
+            </span>
+          </div>
+          <div className="flex items-center gap-3 text-xs">
+            {lastSavedAt ? (
+              <span className="text-muted">
+                Last saved: {new Date(lastSavedAt).toLocaleString("en-IN")}
               </span>
             ) : null}
-          </div>
-          <div className="flex items-center gap-3 text-muted">
-            {lastSavedAt ? <span>Last saved: {new Date(lastSavedAt).toLocaleString("en-IN")}</span> : null}
-            <span className="font-bold text-[var(--navy)]">{progressPct}% complete</span>
+            <span className="font-bold text-[var(--primary-button)]">{completionPct}%</span>
           </div>
         </div>
 
-        {/* Mobile Progress Bar */}
-        <div className="md:hidden space-y-1.5">
-          <div className="flex items-center justify-between text-xs font-semibold text-[var(--navy)]">
-            <span>
-              Step {step + 1} of {WIZARD_STEPS.length}: {WIZARD_STEPS[step].short}
-            </span>
-            <span>{progressPct}%</span>
-          </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-            <div
-              className="h-full rounded-full bg-[var(--primary-button)] transition-all"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
+        <div className="mt-3 h-2 overflow-hidden rounded-full bg-[var(--rose-soft)]">
+          <div
+            className="h-full rounded-full bg-[var(--primary-button)] transition-all duration-500 motion-reduce:transition-none"
+            style={{ width: `${completionPct}%` }}
+          />
         </div>
 
-        {/* Desktop Compact Horizontal Stepper */}
-        <ol className="hidden md:grid md:grid-cols-7 gap-1.5" aria-label="Profile completion steps">
-          {WIZARD_STEPS.map((item, idx) => {
-            const isCurrent = idx === step;
-            const isDone = completedSteps.includes(idx) && idx !== step;
-            const canClick = idx <= step || completedSteps.includes(idx);
-            return (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  disabled={!canClick}
-                  onClick={() => {
-                    if (canClick) {
-                      setErrors({});
-                      setStep(idx);
-                    }
-                  }}
-                  className={`flex w-full items-center gap-1.5 rounded-xl border px-2.5 py-2 text-left text-[11px] font-semibold transition ${isCurrent
-                    ? "border-[var(--primary-button)] bg-[var(--rose-soft)] text-[var(--primary-button)]"
-                    : isDone
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                      : "border-line bg-white text-muted opacity-75"
-                    }`}
-                >
-                  <span
-                    className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-bold ${isCurrent
-                      ? "bg-[var(--primary-button)] text-white"
-                      : isDone
-                        ? "bg-emerald-600 text-white"
-                        : "bg-slate-200 text-slate-700"
-                      }`}
-                  >
-                    {isDone ? <Check className="h-3 w-3" /> : idx + 1}
-                  </span>
-                  <span className="truncate">{item.short}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ol>
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          {allMissingMessages.length > 0 ? (
+            <p className="text-muted">
+              Still needed: {allMissingMessages.slice(0, 3).join(" · ")}
+              {allMissingMessages.length > 3 ? ` (+${allMissingMessages.length - 3} more)` : ""}
+            </p>
+          ) : (
+            <p className="font-medium text-emerald-700">
+              All required profile information is complete and ready for verification.
+            </p>
+          )}
+        </div>
+
+        {reviewNote ? (
+          <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <div>
+              <span className="font-bold">Administrator Feedback: </span>
+              <span>{reviewNote}</span>
+            </div>
+          </div>
+        ) : null}
       </div>
 
-      {/* STEP 1 – Personal Information */}
-      {step === 0 ? (
-        <section className="space-y-4">
-          <h2 className="text-base font-bold text-[var(--navy)]">Step 1: Personal Information</h2>
-          <div className="flex flex-wrap items-center gap-4">
-            {avatarFileId ? (
-              <img
-                src={`/api/files/${avatarFileId}`}
-                alt="Doctor profile photo"
-                className="h-20 w-20 rounded-2xl border border-line object-cover"
-              />
-            ) : (
-              <div className="grid h-20 w-20 place-items-center rounded-2xl border border-dashed border-line bg-[#f8fafc] text-xs text-muted">
-                No photo
-              </div>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="btn-secondary cursor-pointer inline-flex items-center gap-2 text-xs font-semibold">
-                <Upload className="h-3.5 w-3.5" />
-                <span>{avatarUploading ? "Uploading…" : avatarFileId ? "Replace Photo" : "Upload Photo"}</span>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png"
-                  className="sr-only"
-                  disabled={avatarUploading}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleAvatarUpload(f);
-                  }}
-                />
-              </label>
-              {avatarFileId ? (
-                <button
-                  type="button"
-                  onClick={() => setAvatarFileId("")}
-                  className="rounded-xl border border-red-200 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50"
-                >
-                  Remove Photo
-                </button>
-              ) : null}
-            </div>
-          </div>
-          <p className="text-xs text-muted">Accepted formats: JPG, PNG. Maximum file size: 5 MB.</p>
+      {/* Responsive Mobile Step Selector (< lg) */}
+      <div className="surface p-3 lg:hidden">
+        <label htmlFor="mobile-doctor-step" className="block text-[11px] font-bold uppercase tracking-wider text-muted">
+          Jump to Profile Section
+        </label>
+        <select
+          id="mobile-doctor-step"
+          value={step}
+          onChange={(e) => {
+            setFormBannerError(null);
+            setStep(Number(e.target.value));
+          }}
+          className="mt-1.5 w-full rounded-xl border border-line bg-white px-3 py-2 text-sm font-semibold text-[var(--navy)]"
+        >
+          {WIZARD_STEPS.map((item, idx) => {
+            const isComplete = Object.keys(sectionValidations[idx]).length === 0;
+            return (
+              <option key={item.id} value={idx}>
+                {idx + 1}. {item.short} ({isComplete ? "Complete" : "Incomplete"})
+              </option>
+            );
+          })}
+        </select>
+      </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Doctor Name <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <input
-                type="text"
-                value={doctorName}
-                onChange={(e) => setDoctorName(e.target.value)}
-                placeholder="Dr. Priya Sharma"
-                className="mt-1.5 w-full text-sm"
-              />
-              {errors.doctorName ? <p className="mt-1 text-xs text-red-600">{errors.doctorName}</p> : null}
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Registered Email (Read-only)
-              </label>
-              <input
-                type="email"
-                value={email}
-                readOnly
-                disabled
-                className="mt-1.5 w-full bg-[#f1f5f9] text-sm text-muted cursor-not-allowed"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Phone Number <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <input
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+91 98765 43210"
-                className="mt-1.5 w-full text-sm"
-              />
-              {errors.phone ? <p className="mt-1 text-xs text-red-600">{errors.phone}</p> : null}
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Gender
-              </label>
-              <select
-                value={gender}
-                onChange={(e) =>
-                  setGender(e.target.value as "FEMALE" | "MALE" | "OTHER" | "PREFER_NOT_TO_SAY")
-                }
-                className="mt-1.5 w-full text-sm"
-              >
-                <option value="FEMALE">Female</option>
-                <option value="MALE">Male</option>
-                <option value="OTHER">Other</option>
-                <option value="PREFER_NOT_TO_SAY">Prefer not to say</option>
-              </select>
-            </div>
+      {/* 2-Column Wizard Layout (Sticky Left Section Navigation + Scrolling Right Form Card) */}
+      <div className="grid items-start gap-4 lg:grid-cols-[260px_1fr]">
+        <nav
+          className="surface hidden h-max p-3 lg:sticky lg:top-20 lg:block lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto"
+          aria-label="Doctor onboarding sections"
+        >
+          <div className="mb-2 px-2 text-[11px] font-bold uppercase tracking-wider text-muted">
+            Profile Sections
           </div>
-        </section>
-      ) : null}
+          <div className="grid gap-1">
+            {WIZARD_STEPS.map((item, index) => {
+              const Icon = item.icon;
+              const isCurrent = index === step;
+              const isComplete = Object.keys(sectionValidations[index]).length === 0;
+              const hasStepError = Object.keys(errors).some((errKey) =>
+                Object.prototype.hasOwnProperty.call(sectionValidations[index], errKey),
+              );
 
-      {/* STEP 2 – Professional Information */}
-      {step === 1 ? (
-        <section className="space-y-4">
-          <h2 className="text-base font-bold text-[var(--navy)]">Step 2: Professional Information</h2>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Specialization <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <select
-                value={specialization}
-                onChange={(e) => setSpecialization(e.target.value)}
-                className="mt-1.5 w-full text-sm"
-              >
-                {SPECIALIZATION_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
-              {errors.specialization ? <p className="mt-1 text-xs text-red-600">{errors.specialization}</p> : null}
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Medical Registration Number <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <input
-                type="text"
-                value={registrationNumber}
-                onChange={(e) => setRegistrationNumber(e.target.value)}
-                placeholder="NMC-2020-12345"
-                className="mt-1.5 w-full text-sm"
-              />
-              {errors.registrationNumber ? (
-                <p className="mt-1 text-xs text-red-600">{errors.registrationNumber}</p>
-              ) : null}
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Years of Experience <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={50}
-                value={experienceYears}
-                onChange={(e) => setExperienceYears(e.target.value)}
-                className="mt-1.5 w-full text-sm"
-              />
-              {errors.experienceYears ? (
-                <p className="mt-1 text-xs text-red-600">{errors.experienceYears}</p>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Qualifications <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <button
-                type="button"
-                onClick={() =>
-                  setQualifications((prev) => [
-                    ...prev,
-                    { id: `q-${Date.now()}`, degreeName: "MD", stream: "", university: "", completionYear: 2020 },
-                  ])
-                }
-                className="btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Add Another Degree</span>
-              </button>
-            </div>
-            {qualifications.map((q, idx) => (
-              <div key={q.id} className="grid gap-2 rounded-xl border border-line bg-[#f8fafc] p-3 sm:grid-cols-4">
-                <select
-                  value={q.degreeName}
-                  onChange={(e) =>
-                    setQualifications((prev) =>
-                      prev.map((item, i) => (i === idx ? { ...item, degreeName: e.target.value } : item)),
-                    )
-                  }
-                  className="text-sm"
-                >
-                  {QUALIFICATION_OPTIONS.map((deg) => (
-                    <option key={deg} value={deg}>
-                      {deg}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={q.stream}
-                  onChange={(e) =>
-                    setQualifications((prev) =>
-                      prev.map((item, i) => (i === idx ? { ...item, stream: e.target.value } : item)),
-                    )
-                  }
-                  placeholder="Stream / Specialty"
-                  className="text-sm"
-                />
-                <input
-                  type="text"
-                  value={q.university}
-                  onChange={(e) =>
-                    setQualifications((prev) =>
-                      prev.map((item, i) => (i === idx ? { ...item, university: e.target.value } : item)),
-                    )
-                  }
-                  placeholder="University / Institution"
-                  className="text-sm"
-                />
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={1950}
-                    max={new Date().getFullYear()}
-                    value={q.completionYear}
-                    onChange={(e) =>
-                      setQualifications((prev) =>
-                        prev.map((item, i) =>
-                          i === idx ? { ...item, completionYear: Number(e.target.value || 2020) } : item,
-                        ),
-                      )
-                    }
-                    className="w-full text-sm"
-                  />
-                  {qualifications.length > 1 ? (
-                    <button
-                      type="button"
-                      onClick={() => setQualifications((prev) => prev.filter((_, i) => i !== idx))}
-                      aria-label="Remove degree"
-                      className="rounded-lg p-2 text-red-600 hover:bg-red-50"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            ))}
-            {errors.qualifications ? <p className="text-xs text-red-600">{errors.qualifications}</p> : null}
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Professional Bio <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <span className="text-xs text-muted">{bio.trim().length} / 2000 characters (min 50)</span>
-            </div>
-            <textarea
-              rows={4}
-              maxLength={2000}
-              value={bio}
-              onChange={(e) => setBio(e.target.value)}
-              placeholder="Describe your clinical experience, specialization, services, and approach to patient care (at least 50 characters)..."
-              className="w-full text-sm"
-            />
-            {errors.bio ? <p className="text-xs text-red-600">{errors.bio}</p> : null}
-          </div>
-
-          <div className="space-y-2">
-            <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-              Consultation Languages <span className="text-[var(--primary-button)]">*</span>
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {languages.map((lang) => (
-                <span
-                  key={lang}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-[var(--rose-soft)] px-3 py-1 text-xs font-semibold text-[var(--primary-button)]"
-                >
-                  <span>{lang}</span>
-                  <button
-                    type="button"
-                    onClick={() => setLanguages((prev) => prev.filter((l) => l !== lang))}
-                    aria-label={`Remove ${lang}`}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </span>
-              ))}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="text"
-                value={languageSearch}
-                onChange={(e) => setLanguageSearch(e.target.value)}
-                placeholder="Search language to add..."
-                className="w-full sm:w-64 text-sm"
-              />
-              <select
-                value=""
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (val && !languages.includes(val)) setLanguages((prev) => [...prev, val]);
-                }}
-                className="text-sm"
-              >
-                <option value="">Select language…</option>
-                {filteredLanguages.map((lang) => (
-                  <option key={lang} value={lang}>
-                    {lang}
-                  </option>
-                ))}
-              </select>
-            </div>
-            {errors.languages ? <p className="text-xs text-red-600">{errors.languages}</p> : null}
-          </div>
-
-          <div className="space-y-2">
-            <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-              Services Offered <span className="text-[var(--primary-button)]">*</span>
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {DOCTOR_SERVICES_MASTER.map((svc) => {
-                const selected = services.includes(svc);
-                return (
-                  <button
-                    key={svc}
-                    type="button"
-                    onClick={() =>
-                      setServices((prev) =>
-                        prev.includes(svc) ? prev.filter((s) => s !== svc) : [...prev, svc],
-                      )
-                    }
-                    className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${selected
-                      ? "border-[var(--primary-button)] bg-[var(--primary-button)] text-white"
-                      : "border-line bg-white text-[var(--navy)] hover:border-[var(--rose-border)]"
-                      }`}
-                  >
-                    {svc}
-                  </button>
-                );
-              })}
-            </div>
-            {errors.services ? <p className="text-xs text-red-600">{errors.services}</p> : null}
-          </div>
-        </section>
-      ) : null}
-
-      {/* STEP 3 – Clinic & Location */}
-      {step === 2 ? (
-        <section className="space-y-4">
-          <h2 className="text-base font-bold text-[var(--navy)]">Step 3: Clinic & Location</h2>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Hospital / Clinic Name <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <input
-                type="text"
-                value={clinicName}
-                onChange={(e) => setClinicName(e.target.value)}
-                placeholder="City Women Health Clinic"
-                className="mt-1.5 w-full text-sm"
-              />
-              {errors.clinicName ? <p className="mt-1 text-xs text-red-600">{errors.clinicName}</p> : null}
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Clinic Address <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <input
-                type="text"
-                value={clinicAddress}
-                onChange={(e) => setClinicAddress(e.target.value)}
-                placeholder="Suite 401, Healthcare Towers, 14th Road"
-                className="mt-1.5 w-full text-sm"
-              />
-              {errors.clinicAddress ? <p className="mt-1 text-xs text-red-600">{errors.clinicAddress}</p> : null}
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Country <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <select value={country} onChange={(e) => setCountry(e.target.value)} className="mt-1.5 w-full text-sm">
-                {countries.map((c) => (
-                  <option key={c.name} value={c.name}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                State / UT <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <select
-                value={stateName}
-                onChange={(e) => setStateName(e.target.value)}
-                className="mt-1.5 w-full text-sm"
-              >
-                {states.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                District / City <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <select
-                value={district}
-                onChange={(e) => setDistrict(e.target.value)}
-                className="mt-1.5 w-full text-sm"
-              >
-                {districts.map((dist) => (
-                  <option key={dist} value={dist}>
-                    {dist}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Pincode <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <input
-                type="text"
-                value={pinCode}
-                onChange={(e) => setPinCode(e.target.value)}
-                placeholder={currentCountryMeta?.pincodeHint || "400001"}
-                className="mt-1.5 w-full text-sm"
-              />
-              {errors.pinCode ? <p className="mt-1 text-xs text-red-600">{errors.pinCode}</p> : null}
-            </div>
-          </div>
-          <div>
-            <label className="mb-1.5 block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-              Google Maps Clinic Location
-            </label>
-            <ClinicMapPicker
-              latitude={mapLoc.latitude}
-              longitude={mapLoc.longitude}
-              mapAddress={mapLoc.mapAddress}
-              googleMapsUrl={mapLoc.googleMapsUrl}
-              onSelect={setMapLoc}
-            />
-          </div>
-        </section>
-      ) : null}
-
-      {/* STEP 4 – Consultation & Fees */}
-      {step === 3 ? (
-        <section className="space-y-4">
-          <h2 className="text-base font-bold text-[var(--navy)]">Step 4: Consultation Modes & Fees</h2>
-          <div className="flex flex-wrap gap-3">
-            {[
-              { id: "VIDEO", label: "Online Video Consultation" },
-              { id: "CHAT", label: "Chat Consultation" },
-              { id: "IN_PERSON", label: "In-Person Clinic Visit" },
-            ].map((mode) => {
-              const active = selectedModes.includes(mode.id);
               return (
-                <label
-                  key={mode.id}
-                  className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold ${active
-                    ? "border-[var(--primary-button)] bg-[var(--rose-soft)] text-[var(--primary-button)]"
-                    : "border-line bg-white text-[var(--navy)]"
-                    }`}
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setFormBannerError(null);
+                    setStep(index);
+                  }}
+                  className={`group flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
+                    isCurrent
+                      ? "border-[var(--rose-border)] bg-[var(--rose-soft)] text-[var(--primary-button)] shadow-xs"
+                      : hasStepError
+                        ? "border-rose-200 bg-rose-50/50 text-rose-800 hover:bg-rose-50"
+                        : "border-transparent bg-transparent text-[var(--navy)] hover:bg-slate-50"
+                  }`}
                 >
-                  <input
-                    type="checkbox"
-                    checked={active}
-                    onChange={() =>
-                      setSelectedModes((prev) =>
-                        prev.includes(mode.id) ? prev.filter((m) => m !== mode.id) : [...prev, mode.id],
-                      )
-                    }
-                  />
-                  <span>{mode.label}</span>
-                </label>
+                  <span
+                    className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg text-xs font-bold transition ${
+                      isCurrent
+                        ? "bg-[var(--primary-button)] text-white"
+                        : isComplete
+                          ? "bg-emerald-100 text-emerald-700"
+                          : hasStepError
+                            ? "bg-rose-100 text-rose-700"
+                            : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {isComplete && !isCurrent ? <Check className="h-3.5 w-3.5" /> : <span>{index + 1}</span>}
+                  </span>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <Icon className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                      <span className="truncate text-xs font-semibold">{item.short}</span>
+                    </div>
+                    <span
+                      className={`mt-0.5 block text-[10px] font-semibold uppercase tracking-wide ${
+                        hasStepError
+                          ? "text-rose-600"
+                          : isComplete
+                            ? "text-emerald-700"
+                            : "text-muted"
+                      }`}
+                    >
+                      {hasStepError ? "Needs attention" : isComplete ? "Complete" : "Incomplete"}
+                    </span>
+                  </div>
+                </button>
               );
             })}
           </div>
-          {errors.modes ? <p className="text-xs text-red-600">{errors.modes}</p> : null}
+        </nav>
 
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                In-Person Consultation Fee (₹) <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <input
-                type="number"
-                min={0}
-                step="1"
-                value={feeInPerson}
-                onChange={(e) => setFeeInPerson(e.target.value)}
-                className="mt-1.5 w-full text-sm"
-              />
-              {errors.feeInPerson ? <p className="mt-1 text-xs text-red-600">{errors.feeInPerson}</p> : null}
+        {/* Active Section Form Card */}
+        <section ref={sectionCardRef} className="surface min-w-0 p-5 sm:p-7">
+          <div className="border-b border-line pb-4">
+            <div className="flex items-center gap-2 text-xs font-bold tracking-wide text-[var(--primary-button)]">
+              <ActiveIcon className="h-4 w-4" />
+              <span>
+                SECTION {step + 1} OF {WIZARD_STEPS.length}
+              </span>
             </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Video Consultation Fee (₹) <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <input
-                type="number"
-                min={0}
-                step="1"
-                value={feeOnline}
-                onChange={(e) => setFeeOnline(e.target.value)}
-                className="mt-1.5 w-full text-sm"
-              />
-              {errors.feeOnline ? <p className="mt-1 text-xs text-red-600">{errors.feeOnline}</p> : null}
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Chat Consultation Fee (₹) <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <input
-                type="number"
-                min={0}
-                step="1"
-                value={feeChat}
-                onChange={(e) => setFeeChat(e.target.value)}
-                className="mt-1.5 w-full text-sm"
-              />
-              {errors.feeChat ? <p className="mt-1 text-xs text-red-600">{errors.feeChat}</p> : null}
-            </div>
+            <h2 className="mt-1 text-xl font-bold text-[var(--navy)]">{WIZARD_STEPS[step].short}</h2>
+            <p className="mt-1 text-xs text-muted">{WIZARD_STEPS[step].description}</p>
           </div>
 
-          <label className="flex items-center gap-2 pt-2 text-xs font-semibold text-[var(--navy)] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={emergencyAvailable}
-              onChange={(e) => setEmergencyAvailable(e.target.checked)}
-            />
-            <span>Emergency / Instant Consultation Available</span>
-          </label>
-        </section>
-      ) : null}
+          {formBannerError ? (
+            <div
+              role="alert"
+              className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <span>{formBannerError}</span>
+            </div>
+          ) : null}
 
-      {/* STEP 5 – Availability */}
-      {step === 4 ? (
-        <section className="space-y-4">
-          <h2 className="text-base font-bold text-[var(--navy)]">Step 5: Availability & Schedule</h2>
-          <div className="grid gap-4 sm:grid-cols-4">
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)]">Appointment Duration (min)</label>
-              <input
-                type="number"
-                min={10}
-                max={120}
-                value={durationMinutes}
-                onChange={(e) => setDurationMinutes(e.target.value)}
-                className="mt-1 w-full text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)]">Buffer Time (min)</label>
-              <input
-                type="number"
-                min={0}
-                max={60}
-                value={bufferMinutes}
-                onChange={(e) => setBufferMinutes(e.target.value)}
-                className="mt-1 w-full text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)]">Break Start</label>
-              <input
-                type="time"
-                value={breakStart}
-                onChange={(e) => setBreakStart(e.target.value)}
-                className="mt-1 w-full text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)]">Break End</label>
-              <input
-                type="time"
-                value={breakEnd}
-                onChange={(e) => setBreakEnd(e.target.value)}
-                className="mt-1 w-full text-sm"
-              />
-            </div>
-          </div>
+          <div
+            key={WIZARD_STEPS[step].id}
+            className="mt-5 transition-opacity duration-200 motion-reduce:transition-none"
+          >
+            {/* STEP 1 – Personal Information */}
+            {step === 0 ? (
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="col-span-full rounded-2xl border border-line bg-[#f8fafc] p-4">
+                  <Field
+                    label="Profile Photograph"
+                    error={avatarError}
+                    help="Upload a clear professional photograph in JPG or PNG format, within the permitted 5 MB file size."
+                  >
+                    <div className="mt-1 flex flex-wrap items-center gap-4">
+                      {avatarFileId ? (
+                        <img
+                          src={`/api/files/${avatarFileId}`}
+                          alt="Doctor profile preview"
+                          className="h-20 w-20 rounded-full border border-line object-cover shadow-xs"
+                        />
+                      ) : (
+                        <div className="flex h-20 w-20 items-center justify-center rounded-full border border-dashed border-slate-300 bg-white text-xs font-medium text-muted">
+                          No Photo
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="btn-secondary inline-flex cursor-pointer items-center gap-2 text-xs font-semibold">
+                          {avatarUploading ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--primary-button)]" />
+                          ) : (
+                            <Upload className="h-3.5 w-3.5" />
+                          )}
+                          <span>
+                            {avatarUploading
+                              ? "Uploading…"
+                              : avatarFileId
+                                ? "Replace Photo"
+                                : "Upload Photo"}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png"
+                            className="sr-only"
+                            disabled={avatarUploading}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void handleAvatarUpload(f);
+                              e.currentTarget.value = "";
+                            }}
+                          />
+                        </label>
+                        {avatarFileId ? (
+                          <button
+                            type="button"
+                            onClick={() => setAvatarFileId("")}
+                            className="rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
+                          >
+                            Remove Photo
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  </Field>
+                </div>
 
-          <div className="space-y-2">
-            {schedule.map((dayItem, dayIdx) => {
-              const label = WEEKDAYS.find((w) => w.key === dayItem.day)?.label || dayItem.day;
-              return (
-                <div key={dayItem.day} className="rounded-xl border border-line bg-[#f8fafc] p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="flex items-center gap-2 text-sm font-semibold text-[var(--navy)]">
+                <div data-field="doctorName">
+                  <Field
+                    label="Doctor Name"
+                    required
+                    error={errors.doctorName}
+                    help="Enter your full professional name as it appears on your medical registration documents."
+                  >
+                    <input
+                      type="text"
+                      value={doctorName}
+                      onChange={(e) => {
+                        setDoctorName(e.target.value);
+                        clearError("doctorName");
+                      }}
+                      placeholder="Dr. Priya Sharma"
+                      className={inputClass(Boolean(errors.doctorName))}
+                    />
+                  </Field>
+                </div>
+
+                <div>
+                  <Field
+                    label="Registered Email"
+                    required
+                    help="This email was verified during registration and cannot be edited here."
+                  >
+                    <div className="relative flex items-center">
+                      <Lock className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-muted" />
                       <input
-                        type="checkbox"
-                        checked={dayItem.enabled}
-                        onChange={(e) =>
-                          setSchedule((prev) =>
-                            prev.map((d, i) => (i === dayIdx ? { ...d, enabled: e.target.checked } : d)),
-                          )
-                        }
+                        type="email"
+                        value={email}
+                        readOnly
+                        disabled
+                        className="w-full cursor-not-allowed rounded-xl border border-line bg-slate-100 py-2.5 pl-9 pr-3 text-sm text-muted"
                       />
-                      <span>{label}</span>
-                    </label>
-                    {dayItem.enabled ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSchedule((prev) =>
-                            prev.map((d, i) =>
-                              i === dayIdx
-                                ? { ...d, slots: [...d.slots, { startTime: "15:00", endTime: "18:00" }] }
-                                : d,
-                            ),
-                          )
-                        }
-                        className="btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold"
+                    </div>
+                  </Field>
+                </div>
+
+                <div data-field="phone">
+                  <Field
+                    label="Phone Number"
+                    required
+                    error={errors.phone}
+                    help="Enter a valid contact number using 10 to 15 digits (e.g. +91 98765 43210)."
+                  >
+                    <input
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => {
+                        setPhone(e.target.value);
+                        clearError("phone");
+                      }}
+                      placeholder="+91 98765 43210"
+                      className={inputClass(Boolean(errors.phone))}
+                    />
+                  </Field>
+                </div>
+
+                <div>
+                  <Field
+                    label="Gender"
+                    help="Select your gender for patient discovery and profile preferences."
+                  >
+                    <select
+                      value={gender}
+                      onChange={(e) =>
+                        setGender(e.target.value as "FEMALE" | "MALE" | "OTHER" | "PREFER_NOT_TO_SAY")
+                      }
+                      className={inputClass()}
+                    >
+                      <option value="FEMALE">Female</option>
+                      <option value="MALE">Male</option>
+                      <option value="OTHER">Other</option>
+                      <option value="PREFER_NOT_TO_SAY">Prefer not to say</option>
+                    </select>
+                  </Field>
+                </div>
+              </div>
+            ) : null}
+
+            {/* STEP 2 – Professional Details */}
+            {step === 1 ? (
+              <div className="space-y-5">
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <div data-field="specialization">
+                    <Field
+                      label="Specialization"
+                      required
+                      error={errors.specialization}
+                      help="Select your primary area of medical specialization."
+                    >
+                      <select
+                        value={specialization}
+                        onChange={(e) => {
+                          setSpecialization(e.target.value);
+                          clearError("specialization");
+                        }}
+                        className={inputClass(Boolean(errors.specialization))}
                       >
-                        <Plus className="h-3 w-3" />
-                        <span>Add Slot</span>
-                      </button>
+                        {SPECIALIZATION_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  </div>
+
+                  <div data-field="registrationNumber">
+                    <Field
+                      label="Medical Registration Number"
+                      required
+                      error={errors.registrationNumber}
+                      help="Enter the registration number issued by your medical registration authority (3–60 characters)."
+                    >
+                      <input
+                        type="text"
+                        value={registrationNumber}
+                        onChange={(e) => {
+                          setRegistrationNumber(e.target.value);
+                          clearError("registrationNumber");
+                        }}
+                        placeholder="NMC-2020-12345"
+                        className={inputClass(Boolean(errors.registrationNumber))}
+                      />
+                    </Field>
+                  </div>
+
+                  <div data-field="experienceYears">
+                    <Field
+                      label="Years of Experience"
+                      required
+                      error={errors.experienceYears}
+                      help={`Enter your total years of professional medical experience (${DOCTOR_EXPERIENCE_MIN}–${DOCTOR_EXPERIENCE_MAX} years).`}
+                    >
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={2}
+                        value={experienceYears}
+                        onChange={(e) => {
+                          const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 2);
+                          if (digitsOnly !== "" && Number(digitsOnly) > DOCTOR_EXPERIENCE_MAX) {
+                            setErrors((prev) => ({
+                              ...prev,
+                              experienceYears: `Years of experience must be between ${DOCTOR_EXPERIENCE_MIN} and ${DOCTOR_EXPERIENCE_MAX}.`,
+                            }));
+                            return;
+                          }
+                          setExperienceYears(digitsOnly);
+                          clearError("experienceYears");
+                        }}
+                        placeholder="0"
+                        className={inputClass(Boolean(errors.experienceYears))}
+                      />
+                    </Field>
+                  </div>
+                </div>
+
+                {/* Qualifications (without Stream / Specialty) */}
+                <div data-field="qualifications" className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <label className="text-xs font-semibold text-[var(--navy)]">
+                        Qualifications <span className="ml-1 text-rose-500">*</span>
+                      </label>
+                      <p className="text-[11px] text-muted">
+                        Select your completed medical qualification, awarding institution, and passed-out year.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQualifications((prev) => [
+                          ...prev,
+                          {
+                            id: `q-${Date.now()}`,
+                            degreeName: "MD",
+                            university: "",
+                            completionYear: currentYear,
+                          },
+                        ])
+                      }
+                      className="btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Add Another Degree</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {qualifications.map((q, idx) => (
+                      <div
+                        key={q.id}
+                        className="grid gap-3 rounded-xl border border-line bg-[#f8fafc] p-3.5 sm:grid-cols-[1fr_1.4fr_1fr]"
+                      >
+                        <Field
+                          label="Qualification"
+                          required
+                          help="Select your completed medical qualification."
+                        >
+                          <select
+                            value={q.degreeName}
+                            onChange={(e) => {
+                              setQualifications((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, degreeName: e.target.value } : item,
+                                ),
+                              );
+                              clearError("qualifications");
+                            }}
+                            className={inputClass(Boolean(errors.qualifications))}
+                          >
+                            {QUALIFICATION_OPTIONS.map((deg) => (
+                              <option key={deg} value={deg}>
+                                {deg}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+
+                        <Field
+                          label="University / Institution"
+                          help="Enter the name of the institution that awarded this qualification."
+                        >
+                          <input
+                            type="text"
+                            value={q.university}
+                            onChange={(e) =>
+                              setQualifications((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, university: e.target.value } : item,
+                                ),
+                              )
+                            }
+                            placeholder="e.g. AIIMS New Delhi"
+                            className={inputClass()}
+                          />
+                        </Field>
+
+                        <Field
+                          label="Passed-Out Year"
+                          required
+                          help={`Select the year in which you completed this qualification (${DOCTOR_QUALIFICATION_MIN_YEAR}–${currentYear}).`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <select
+                              value={q.completionYear}
+                              onChange={(e) => {
+                                const yr = Number(e.target.value);
+                                setQualifications((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, completionYear: yr } : item,
+                                  ),
+                                );
+                                clearError("qualifications");
+                              }}
+                              className={inputClass(Boolean(errors.qualifications))}
+                            >
+                              {yearOptions.map((yr) => (
+                                <option key={yr} value={yr}>
+                                  {yr}
+                                </option>
+                              ))}
+                            </select>
+                            {qualifications.length > 1 ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setQualifications((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                                aria-label="Remove degree"
+                                className="rounded-lg p-2 text-rose-600 hover:bg-rose-50"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            ) : null}
+                          </div>
+                        </Field>
+                      </div>
+                    ))}
+                  </div>
+                  {errors.qualifications ? (
+                    <p className="text-[11px] font-medium text-rose-600">⚠ {errors.qualifications}</p>
+                  ) : null}
+                </div>
+
+                {/* Professional Bio */}
+                <div data-field="bio">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-[var(--navy)]">
+                      Professional Biography <span className="ml-1 text-rose-500">*</span>
+                    </label>
+                    <span className="text-[11px] text-muted">
+                      {bio.trim().length} / 2000 characters (min 50)
+                    </span>
+                  </div>
+                  <textarea
+                    rows={4}
+                    maxLength={2000}
+                    value={bio}
+                    onChange={(e) => {
+                      setBio(e.target.value);
+                      clearError("bio");
+                    }}
+                    placeholder="Describe your clinical background, expertise and approach to patient care..."
+                    className={inputClass(Boolean(errors.bio))}
+                  />
+                  {errors.bio ? (
+                    <p className="mt-1 text-[11px] font-medium text-rose-600">⚠ {errors.bio}</p>
+                  ) : null}
+                  <p className="mt-1 text-[11px] text-muted">
+                    Describe your professional background, clinical expertise and approach to patient care (50–2,000 characters).
+                  </p>
+                </div>
+
+                {/* Languages with Custom Language Support */}
+                <div data-field="languages" className="space-y-2">
+                  <Field
+                    label="Languages"
+                    required
+                    error={errors.languages}
+                    help="Select all languages in which you can comfortably communicate with patients."
+                  >
+                    <div className="flex flex-wrap gap-2">
+                      {languages.map((lang) => (
+                        <span
+                          key={lang}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rose-border)] bg-[var(--rose-soft)] px-3 py-1 text-xs font-semibold text-[var(--primary-button)]"
+                        >
+                          <span>{lang}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLanguages((prev) => prev.filter((l) => l !== lang));
+                              clearError("languages");
+                            }}
+                            aria-label={`Remove ${lang}`}
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <select
+                        value={languageSelect}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCustomLanguageError(null);
+                          if (val === CUSTOM_LANGUAGE_SENTINEL) {
+                            setLanguageSelect(CUSTOM_LANGUAGE_SENTINEL);
+                            return;
+                          }
+                          if (val && !languages.some((l) => l.toLowerCase() === val.toLowerCase())) {
+                            setLanguages((prev) => [...prev, val]);
+                            clearError("languages");
+                          }
+                          setLanguageSelect("");
+                        }}
+                        className="w-full rounded-xl border border-line bg-white px-3 py-2 text-sm text-[var(--navy)] outline-none focus:border-[var(--primary-button)] sm:w-72"
+                      >
+                        <option value="">Select a language…</option>
+                        {availablePredefinedLanguages.map((lang) => (
+                          <option key={lang} value={lang}>
+                            {lang}
+                          </option>
+                        ))}
+                        <option value={CUSTOM_LANGUAGE_SENTINEL}>Other / Add Custom Language</option>
+                      </select>
+                    </div>
+
+                    {languageSelect === CUSTOM_LANGUAGE_SENTINEL ? (
+                      <div className="mt-2 rounded-xl border border-[var(--rose-border)] bg-[var(--rose-soft)]/40 p-3 space-y-2">
+                        <label
+                          htmlFor="custom-language-input"
+                          className="block text-xs font-semibold text-[var(--navy)]"
+                        >
+                          Custom Language Name
+                        </label>
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                          <input
+                            id="custom-language-input"
+                            type="text"
+                            maxLength={40}
+                            value={customLanguageInput}
+                            onChange={(e) => {
+                              setCustomLanguageInput(e.target.value);
+                              setCustomLanguageError(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                handleAddCustomLanguage();
+                              }
+                            }}
+                            placeholder="e.g. Konkani, Tulu, Maithili"
+                            className="flex-1 rounded-xl border border-line bg-white px-3 py-2 text-sm text-[var(--navy)] outline-none focus:border-[var(--primary-button)]"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddCustomLanguage}
+                            className="bg-brand inline-flex shrink-0 items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>Add Language</span>
+                          </button>
+                        </div>
+                        {customLanguageError ? (
+                          <p className="text-[11px] font-medium text-rose-600">⚠ {customLanguageError}</p>
+                        ) : (
+                          <p className="text-[11px] text-muted">
+                            Enter a language not listed above (2–40 characters). Duplicate languages are prevented.
+                          </p>
+                        )}
+                      </div>
+                    ) : null}
+                  </Field>
+                </div>
+
+                {/* Services Offered */}
+                <div data-field="services">
+                  <Field
+                    label="Services Offered"
+                    required
+                    error={errors.services}
+                    help="Select one or more clinical services you provide to patients."
+                  >
+                    <div className="flex flex-wrap gap-2">
+                      {DOCTOR_SERVICES_MASTER.map((svc) => {
+                        const selected = services.includes(svc);
+                        return (
+                          <button
+                            key={svc}
+                            type="button"
+                            onClick={() => {
+                              setServices((prev) =>
+                                prev.includes(svc) ? prev.filter((s) => s !== svc) : [...prev, svc],
+                              );
+                              clearError("services");
+                            }}
+                            className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                              selected
+                                ? "border-[var(--primary-button)] bg-[var(--primary-button)] text-white shadow-xs"
+                                : "border-line bg-white text-[var(--navy)] hover:border-[var(--rose-border)] hover:bg-[var(--rose-soft)]/50"
+                            }`}
+                          >
+                            {svc}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </Field>
+                </div>
+              </div>
+            ) : null}
+
+            {/* STEP 3 – Clinic & Location */}
+            {step === 2 ? (
+              <div className="space-y-5">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div data-field="clinicName">
+                    <Field
+                      label="Hospital / Clinic Name"
+                      required
+                      error={errors.clinicName}
+                      help="Enter the official name of the hospital or clinic where you practice."
+                    >
+                      <input
+                        type="text"
+                        value={clinicName}
+                        onChange={(e) => {
+                          setClinicName(e.target.value);
+                          clearError("clinicName");
+                        }}
+                        placeholder="City Women Health Clinic"
+                        className={inputClass(Boolean(errors.clinicName))}
+                      />
+                    </Field>
+                  </div>
+
+                  <div data-field="clinicAddress">
+                    <Field
+                      label="Clinic Address"
+                      required
+                      error={errors.clinicAddress}
+                      help="Enter the complete practice address, including relevant landmarks."
+                    >
+                      <input
+                        type="text"
+                        value={clinicAddress}
+                        onChange={(e) => {
+                          setClinicAddress(e.target.value);
+                          clearError("clinicAddress");
+                        }}
+                        placeholder="Suite 401, Healthcare Towers, 14th Road"
+                        className={inputClass(Boolean(errors.clinicAddress))}
+                      />
+                    </Field>
+                  </div>
+
+                  <div data-field="country">
+                    <Field
+                      label="Country"
+                      required
+                      error={errors.country}
+                      help="Select the country where your primary practice is located."
+                    >
+                      <select
+                        value={country}
+                        onChange={(e) => {
+                          setCountry(e.target.value);
+                          clearError("country");
+                        }}
+                        className={inputClass(Boolean(errors.country))}
+                      >
+                        {countries.map((c) => (
+                          <option key={c.name} value={c.name}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  </div>
+
+                  <div data-field="stateName">
+                    <Field
+                      label="State / UT"
+                      required
+                      error={errors.stateName}
+                      help="Select the state or union territory of your clinic."
+                    >
+                      <select
+                        value={stateName}
+                        onChange={(e) => {
+                          setStateName(e.target.value);
+                          clearError("stateName");
+                        }}
+                        className={inputClass(Boolean(errors.stateName))}
+                      >
+                        {states.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  </div>
+
+                  <div data-field="district">
+                    <Field
+                      label="District / City"
+                      required
+                      error={errors.district}
+                      help="Select the city or district where patients can visit your clinic."
+                    >
+                      <select
+                        value={district}
+                        onChange={(e) => {
+                          setDistrict(e.target.value);
+                          clearError("district");
+                        }}
+                        className={inputClass(Boolean(errors.district))}
+                      >
+                        {districts.map((dist) => (
+                          <option key={dist} value={dist}>
+                            {dist}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  </div>
+
+                  <div data-field="pinCode">
+                    <Field
+                      label="Pincode"
+                      required
+                      error={errors.pinCode}
+                      help={
+                        country.trim().toLowerCase() === "india"
+                          ? "Enter your clinic's valid 6-digit postal PIN code."
+                          : currentCountryMeta?.pincodeHint
+                            ? `Enter the valid postal code (${currentCountryMeta.pincodeHint}).`
+                            : "Enter your clinic's valid postal code."
+                      }
+                    >
+                      <input
+                        type="text"
+                        inputMode={country.trim().toLowerCase() === "india" ? "numeric" : "text"}
+                        maxLength={country.trim().toLowerCase() === "india" ? 6 : 12}
+                        value={pinCode}
+                        onChange={(e) => {
+                          const isIndia = country.trim().toLowerCase() === "india";
+                          const nextVal = isIndia
+                            ? e.target.value.replace(/\D/g, "").slice(0, 6)
+                            : e.target.value.replace(/[^a-zA-Z0-9\s-]/g, "").slice(0, 12);
+                          setPinCode(nextVal);
+                          if (isIndia && nextVal.startsWith("0")) {
+                            setErrors((prev) => ({
+                              ...prev,
+                              pinCode: "Please enter a valid Indian PIN code.",
+                            }));
+                          } else {
+                            clearError("pinCode");
+                          }
+                        }}
+                        placeholder={country.trim().toLowerCase() === "india" ? "560001" : currentCountryMeta?.pincodeHint || "Postal code"}
+                        className={inputClass(Boolean(errors.pinCode))}
+                      />
+                    </Field>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-line bg-[#f8fafc] p-4">
+                  <label className="mb-1 block text-xs font-semibold text-[var(--navy)]">
+                    Google Maps Clinic Location <span className="ml-1 text-[10px] font-normal text-muted">(Optional)</span>
+                  </label>
+                  <p className="mb-2.5 text-[11px] text-muted">
+                    Pin your clinic location on the map so patients can get accurate directions.
+                  </p>
+                  <ClinicMapPicker
+                    latitude={mapLoc.latitude}
+                    longitude={mapLoc.longitude}
+                    mapAddress={mapLoc.mapAddress}
+                    googleMapsUrl={mapLoc.googleMapsUrl}
+                    onSelect={setMapLoc}
+                  />
+                </div>
+              </div>
+            ) : null}
+
+            {/* STEP 4 – Consultation & Fees (Dynamic Fee Fields) */}
+            {step === 3 ? (
+              <div className="space-y-5">
+                <div data-field="modes">
+                  <Field
+                    label="Consultation Mode"
+                    required
+                    error={errors.modes}
+                    help="Select the consultation methods you offer to patients. Fee fields below update automatically for your selected modes."
+                  >
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      {[
+                        {
+                          id: "IN_PERSON",
+                          label: "In-Person Consultation",
+                          desc: "Face-to-face clinic visits at your practice address.",
+                          icon: Building2,
+                        },
+                        {
+                          id: "VIDEO",
+                          label: "Video Consultation",
+                          desc: "Scheduled remote video consultation (telemedicine).",
+                          icon: Video,
+                        },
+                        {
+                          id: "CHAT",
+                          label: "Chat Consultation",
+                          desc: "Private text-based consultation via secure messaging.",
+                          icon: MessageSquare,
+                        },
+                      ].map((mode) => {
+                        const ModeIcon = mode.icon;
+                        const active = selectedModes.includes(mode.id);
+                        return (
+                          <label
+                            key={mode.id}
+                            className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition ${
+                              active
+                                ? "border-[var(--primary-button)] bg-[var(--rose-soft)] text-[var(--navy)] shadow-2xs"
+                                : "border-line bg-white text-[var(--navy)] hover:border-[var(--rose-border)]"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={active}
+                              className="mt-0.5 accent-[var(--primary-button)]"
+                              onChange={() => {
+                                setSelectedModes((prev) =>
+                                  prev.includes(mode.id)
+                                    ? prev.filter((m) => m !== mode.id)
+                                    : [...prev, mode.id],
+                                );
+                                clearError("modes");
+                              }}
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 text-xs font-bold">
+                                <ModeIcon
+                                  className={`h-3.5 w-3.5 shrink-0 ${
+                                    active ? "text-[var(--primary-button)]" : "text-muted"
+                                  }`}
+                                />
+                                <span>{mode.label}</span>
+                              </div>
+                              <p className="mt-1 text-[11px] leading-snug text-muted">{mode.desc}</p>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </Field>
+                </div>
+
+                {/* Dynamic Fee Fields based on Selected Modes */}
+                {selectedModes.length > 0 ? (
+                  <div className="grid gap-4 sm:grid-cols-3 transition-all duration-200 motion-reduce:transition-none">
+                    {selectedModes.includes("IN_PERSON") ? (
+                      <div data-field="feeInPerson">
+                        <Field
+                          label="In-Person Consultation Fee (₹)"
+                          required
+                          error={errors.feeInPerson}
+                          help="Enter the amount in INR (₹) charged for an in-person clinic visit."
+                        >
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={feeInPerson}
+                            onChange={(e) => {
+                              const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+                              setFeeInPerson(cleaned);
+                              clearError("feeInPerson");
+                            }}
+                            placeholder="800"
+                            className={inputClass(Boolean(errors.feeInPerson))}
+                          />
+                        </Field>
+                      </div>
+                    ) : null}
+
+                    {selectedModes.includes("VIDEO") ? (
+                      <div data-field="feeOnline">
+                        <Field
+                          label="Video Consultation Fee (₹)"
+                          required
+                          error={errors.feeOnline}
+                          help="Enter the amount in INR (₹) charged for a video consultation."
+                        >
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={feeOnline}
+                            onChange={(e) => {
+                              const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+                              setFeeOnline(cleaned);
+                              clearError("feeOnline");
+                            }}
+                            placeholder="600"
+                            className={inputClass(Boolean(errors.feeOnline))}
+                          />
+                        </Field>
+                      </div>
+                    ) : null}
+
+                    {selectedModes.includes("CHAT") ? (
+                      <div data-field="feeChat">
+                        <Field
+                          label="Chat Consultation Fee (₹)"
+                          required
+                          error={errors.feeChat}
+                          help="Enter the amount in INR (₹) charged for a chat consultation (enter 0 if free)."
+                        >
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={feeChat}
+                            onChange={(e) => {
+                              const cleaned = e.target.value.replace(/[^0-9.]/g, "");
+                              setFeeChat(cleaned);
+                              clearError("feeChat");
+                            }}
+                            placeholder="400"
+                            className={inputClass(Boolean(errors.feeChat))}
+                          />
+                        </Field>
+                      </div>
                     ) : null}
                   </div>
-                  {dayItem.enabled ? (
-                    <div className="mt-2 space-y-2">
-                      {dayItem.slots.map((slot, slotIdx) => (
-                        <div key={slotIdx} className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="time"
-                            value={slot.startTime}
-                            onChange={(e) =>
-                              setSchedule((prev) =>
-                                prev.map((d, i) =>
-                                  i === dayIdx
-                                    ? {
-                                      ...d,
-                                      slots: d.slots.map((s, si) =>
-                                        si === slotIdx ? { ...s, startTime: e.target.value } : s,
-                                      ),
-                                    }
-                                    : d,
-                                ),
-                              )
-                            }
-                            className="text-xs"
-                          />
-                          <span className="text-xs text-muted">to</span>
-                          <input
-                            type="time"
-                            value={slot.endTime}
-                            onChange={(e) =>
-                              setSchedule((prev) =>
-                                prev.map((d, i) =>
-                                  i === dayIdx
-                                    ? {
-                                      ...d,
-                                      slots: d.slots.map((s, si) =>
-                                        si === slotIdx ? { ...s, endTime: e.target.value } : s,
-                                      ),
-                                    }
-                                    : d,
-                                ),
-                              )
-                            }
-                            className="text-xs"
-                          />
-                          {dayItem.slots.length > 1 ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSchedule((prev) =>
-                                  prev.map((d, i) =>
-                                    i === dayIdx
-                                      ? { ...d, slots: d.slots.filter((_, si) => si !== slotIdx) }
-                                      : d,
-                                  ),
-                                )
-                              }
-                              aria-label="Remove slot"
-                              className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                ) : (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                    Select at least one consultation mode above to configure its consultation fee.
+                  </div>
+                )}
+
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-line bg-[#f8fafc] px-4 py-3 text-xs text-[var(--navy)]">
+                  <input
+                    type="checkbox"
+                    checked={emergencyAvailable}
+                    className="mt-0.5 accent-[var(--primary-button)]"
+                    onChange={(e) => setEmergencyAvailable(e.target.checked)}
+                  />
+                  <div>
+                    <span className="font-semibold">Emergency / Instant Consultation Available</span>
+                    <p className="mt-0.5 text-[11px] text-muted">
+                      Indicate if you accept urgent same-day consultation requests when slots are open.
+                    </p>
+                  </div>
+                </label>
+              </div>
+            ) : null}
+
+            {/* STEP 5 – Availability */}
+            {step === 4 ? (
+              <div className="space-y-6">
+                {/* 1. Appointment Configuration */}
+                <div className="rounded-2xl border border-line bg-[#f8fafc] p-4 space-y-3">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--navy)]">
+                    Appointment Configuration
+                  </h3>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div data-field="durationMinutes">
+                      <Field
+                        label="Appointment Duration (minutes)"
+                        required
+                        error={errors.durationMinutes}
+                        help="Specify the duration of each patient appointment in minutes (10–120)."
+                      >
+                        <input
+                          type="number"
+                          min={10}
+                          max={120}
+                          value={durationMinutes}
+                          onChange={(e) => {
+                            setDurationMinutes(e.target.value);
+                            clearError("durationMinutes");
+                          }}
+                          className={inputClass(Boolean(errors.durationMinutes))}
+                        />
+                      </Field>
+                    </div>
+                    <div data-field="bufferMinutes">
+                      <Field
+                        label="Buffer Time (minutes)"
+                        error={errors.bufferMinutes}
+                        help="Specify the additional time required between consecutive appointments (0–60)."
+                      >
+                        <input
+                          type="number"
+                          min={0}
+                          max={60}
+                          value={bufferMinutes}
+                          onChange={(e) => {
+                            setBufferMinutes(e.target.value);
+                            clearError("bufferMinutes");
+                          }}
+                          className={inputClass(Boolean(errors.bufferMinutes))}
+                        />
+                      </Field>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. Break Configuration */}
+                <div className="rounded-2xl border border-line bg-[#f8fafc] p-4 space-y-3">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--navy)]">
+                      Break Configuration
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-muted">
+                      Appointments will not be available during your configured break period.
+                    </p>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2 max-w-md">
+                    <Field label="Break Start">
+                      <input
+                        type="time"
+                        value={breakStart}
+                        onChange={(e) => {
+                          setBreakStart(e.target.value);
+                          clearError("availability");
+                        }}
+                        className={inputClass()}
+                      />
+                    </Field>
+                    <Field label="Break End">
+                      <input
+                        type="time"
+                        value={breakEnd}
+                        onChange={(e) => {
+                          setBreakEnd(e.target.value);
+                          clearError("availability");
+                        }}
+                        className={inputClass()}
+                      />
+                    </Field>
+                  </div>
+                </div>
+
+                {/* 3. Weekly Working Schedule */}
+                <div data-field="availability" className="space-y-2.5">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--navy)]">
+                      Weekly Working Schedule <span className="ml-1 text-rose-500">*</span>
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-muted">
+                      Enable your working days and configure start/end consultation hours for each day.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    {schedule.map((dayItem, dayIdx) => {
+                      const label = WEEKDAYS.find((w) => w.key === dayItem.day)?.label || dayItem.day;
+                      return (
+                        <div
+                          key={dayItem.day}
+                          className={`rounded-xl border px-3.5 py-3 transition ${
+                            dayItem.enabled
+                              ? "border-[var(--rose-border)]/70 bg-white"
+                              : "border-line bg-[#f8fafc]"
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="flex cursor-pointer items-center gap-2.5 text-sm font-semibold text-[var(--navy)]">
+                              <input
+                                type="checkbox"
+                                checked={dayItem.enabled}
+                                className="accent-[var(--primary-button)]"
+                                onChange={(e) => {
+                                  setSchedule((prev) =>
+                                    prev.map((d, i) =>
+                                      i === dayIdx ? { ...d, enabled: e.target.checked } : d,
+                                    ),
+                                  );
+                                  clearError("availability");
+                                }}
+                              />
+                              <span>{label}</span>
+                            </label>
+                            {dayItem.enabled ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSchedule((prev) =>
+                                    prev.map((d, i) =>
+                                      i === dayIdx
+                                        ? {
+                                            ...d,
+                                            slots: [...d.slots, { startTime: "15:00", endTime: "18:00" }],
+                                          }
+                                        : d,
+                                    ),
+                                  );
+                                  clearError("availability");
+                                }}
+                                className="btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold"
+                              >
+                                <Plus className="h-3 w-3" />
+                                <span>Add Slot</span>
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-muted">Unavailable</span>
+                            )}
+                          </div>
+
+                          {dayItem.enabled ? (
+                            <div className="mt-2.5 flex flex-wrap gap-2">
+                              {dayItem.slots.map((slot, slotIdx) => (
+                                <div
+                                  key={slotIdx}
+                                  className="inline-flex items-center gap-2 rounded-xl border border-line bg-[#f8fafc] px-2.5 py-1.5"
+                                >
+                                  <input
+                                    type="time"
+                                    value={slot.startTime}
+                                    onChange={(e) => {
+                                      setSchedule((prev) =>
+                                        prev.map((d, i) =>
+                                          i === dayIdx
+                                            ? {
+                                                ...d,
+                                                slots: d.slots.map((s, si) =>
+                                                  si === slotIdx ? { ...s, startTime: e.target.value } : s,
+                                                ),
+                                              }
+                                            : d,
+                                        ),
+                                      );
+                                      clearError("availability");
+                                    }}
+                                    className="w-28 rounded-lg border border-line bg-white px-2 py-1 text-xs text-[var(--navy)]"
+                                  />
+                                  <span className="text-xs text-muted">to</span>
+                                  <input
+                                    type="time"
+                                    value={slot.endTime}
+                                    onChange={(e) => {
+                                      setSchedule((prev) =>
+                                        prev.map((d, i) =>
+                                          i === dayIdx
+                                            ? {
+                                                ...d,
+                                                slots: d.slots.map((s, si) =>
+                                                  si === slotIdx ? { ...s, endTime: e.target.value } : s,
+                                                ),
+                                              }
+                                            : d,
+                                        ),
+                                      );
+                                      clearError("availability");
+                                    }}
+                                    className="w-28 rounded-lg border border-line bg-white px-2 py-1 text-xs text-[var(--navy)]"
+                                  />
+                                  {dayItem.slots.length > 1 ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setSchedule((prev) =>
+                                          prev.map((d, i) =>
+                                            i === dayIdx
+                                              ? {
+                                                  ...d,
+                                                  slots: d.slots.filter((_, si) => si !== slotIdx),
+                                                }
+                                              : d,
+                                          ),
+                                        )
+                                      }
+                                      aria-label="Remove slot"
+                                      className="rounded-lg p-1 text-rose-600 hover:bg-rose-50"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  ) : null}
+                                </div>
+                              ))}
+                            </div>
                           ) : null}
+
+                          {dayItem.enabled ? (() => {
+                            const bStartMin = breakStart ? toMinutes(breakStart) : null;
+                            const bEndMin = breakEnd ? toMinutes(breakEnd) : null;
+                            const breakRange =
+                              bStartMin !== null && bEndMin !== null && bStartMin < bEndMin
+                                ? { startMinute: bStartMin, endMinute: bEndMin }
+                                : null;
+                            const parsedIntervals = dayItem.slots
+                              .map((s) => ({
+                                startMinute: toMinutes(s.startTime),
+                                endMinute: toMinutes(s.endTime),
+                              }))
+                              .filter(
+                                (x): x is { startMinute: number; endMinute: number } =>
+                                  x.startMinute !== null && x.endMinute !== null && x.endMinute > x.startMinute,
+                              );
+                            const durNum = Number(durationMinutes) || 30;
+                            const bufNum = Number(bufferMinutes) || 0;
+                            const dayPreviews = generateDayPreviewSlots({
+                              intervals: parsedIntervals,
+                              durationMinutes: durNum,
+                              bufferMinutes: bufNum,
+                              breakRange,
+                            });
+                            return (
+                              <div className="mt-2.5 rounded-xl border border-line bg-[#f8fafc] p-2.5">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-gray)]">
+                                  Generated Appointment Slots ({dayPreviews.length})
+                                </p>
+                                {dayPreviews.length > 0 ? (
+                                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                    {dayPreviews.map((slot) => (
+                                      <span
+                                        key={`${slot.startMinute}-${slot.endMinute}`}
+                                        className="rounded-lg border border-line bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--navy)]"
+                                      >
+                                        {slot.label}
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <p className="mt-1 text-[11px] text-amber-700">
+                                    No complete {durNum}-minute appointments fit in the configured intervals.
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })() : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {errors.availability ? (
+                    <p className="text-[11px] font-medium text-rose-600">⚠ {errors.availability}</p>
+                  ) : null}
+                </div>
+
+                {/* 4. Blocked Dates & Holidays */}
+                <div className="rounded-2xl border border-line bg-[#f8fafc] p-4 space-y-2.5">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--navy)]">
+                      Blocked Dates &amp; Holidays{" "}
+                      <span className="ml-1 text-[10px] font-normal normal-case text-muted">(Optional)</span>
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-muted">
+                      Select today or a future date when you will not be available for consultations.
+                    </p>
+                  </div>
+                  <BlockedDatesCalendarPicker
+                    blockedDates={blockedDates}
+                    onChange={(nextDates) => setBlockedDates(nextDates)}
+                  />
+                </div>
+
+                {/* 5. Appointment Confirmation Preferences */}
+                <div className="rounded-2xl border border-line bg-[#f8fafc] p-4 space-y-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--navy)]">
+                    Appointment Confirmation Preferences
+                  </h3>
+                  <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-[var(--navy)]">
+                    <input
+                      type="checkbox"
+                      checked={autoConfirm}
+                      className="accent-[var(--primary-button)]"
+                      onChange={(e) => setAutoConfirm(e.target.checked)}
+                    />
+                    <span>Auto-confirm appointments after payment</span>
+                  </label>
+                  <p className="text-[11px] text-muted">
+                    When enabled, paid bookings are confirmed automatically without manual approval.
+                  </p>
+                </div>
+              </div>
+            ) : null}
+
+            {/* STEP 6 – Payout Information */}
+            {step === 5 ? (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div data-field="upiId">
+                  <Field
+                    label="UPI ID"
+                    required
+                    error={errors.upiId}
+                    help="Enter a valid UPI ID (e.g. name@bank) for settlement payouts."
+                  >
+                    <input
+                      type="text"
+                      value={upiId}
+                      onChange={(e) => {
+                        setUpiId(e.target.value);
+                        clearError("upiId");
+                      }}
+                      placeholder="doctor@upi"
+                      className={inputClass(Boolean(errors.upiId))}
+                    />
+                  </Field>
+                </div>
+
+                <div>
+                  <Field
+                    label="Account Type"
+                    help="Select whether your settlement bank account is Savings or Current."
+                  >
+                    <select
+                      value={accountType}
+                      onChange={(e) => setAccountType(e.target.value as "SAVINGS" | "CURRENT")}
+                      className={inputClass()}
+                    >
+                      <option value="SAVINGS">Savings</option>
+                      <option value="CURRENT">Current</option>
+                    </select>
+                  </Field>
+                </div>
+
+                <div data-field="accountHolderName">
+                  <Field
+                    label="Account Holder Name"
+                    required
+                    error={errors.accountHolderName}
+                    help="Enter the exact name registered on your bank account."
+                  >
+                    <input
+                      type="text"
+                      value={accountHolderName}
+                      onChange={(e) => {
+                        setAccountHolderName(e.target.value);
+                        clearError("accountHolderName");
+                      }}
+                      placeholder="Dr. Priya Sharma"
+                      className={inputClass(Boolean(errors.accountHolderName))}
+                    />
+                  </Field>
+                </div>
+
+                <div data-field="bankName">
+                  <Field
+                    label="Bank Name"
+                    error={errors.bankName}
+                    help="Enter your bank name (required if bank account or IFSC details are provided)."
+                  >
+                    <input
+                      type="text"
+                      value={bankName}
+                      onChange={(e) => {
+                        setBankName(e.target.value);
+                        clearError("bankName");
+                      }}
+                      placeholder="State Bank of India"
+                      className={inputClass(Boolean(errors.bankName))}
+                    />
+                  </Field>
+                </div>
+
+                <div data-field="accountNumber">
+                  <Field
+                    label={
+                      accountNumberMasked
+                        ? `Account Number (Saved: ${accountNumberMasked})`
+                        : "Account Number"
+                    }
+                    required={!accountNumberMasked}
+                    error={errors.accountNumber}
+                    help="Enter 6 to 20 numeric digits. Account numbers are encrypted at rest."
+                  >
+                    <input
+                      type="password"
+                      value={accountNumber}
+                      onChange={(e) => {
+                        setAccountNumber(e.target.value);
+                        clearError("accountNumber");
+                      }}
+                      placeholder={
+                        accountNumberMasked ? "Enter new number to replace" : "Enter account number"
+                      }
+                      className={inputClass(Boolean(errors.accountNumber))}
+                    />
+                  </Field>
+                </div>
+
+                <div data-field="confirmAccountNumber">
+                  <Field
+                    label="Confirm Account Number"
+                    error={errors.confirmAccountNumber}
+                    help="Re-enter your account number to prevent payout typos."
+                  >
+                    <input
+                      type="password"
+                      value={confirmAccountNumber}
+                      onChange={(e) => {
+                        setConfirmAccountNumber(e.target.value);
+                        clearError("confirmAccountNumber");
+                      }}
+                      placeholder="Re-enter account number"
+                      className={inputClass(Boolean(errors.confirmAccountNumber))}
+                    />
+                  </Field>
+                </div>
+
+                <div data-field="ifscCode">
+                  <Field
+                    label="IFSC Code"
+                    error={errors.ifscCode}
+                    help="Enter the 11-character IFSC code for your bank branch (e.g. SBIN0001234)."
+                  >
+                    <input
+                      type="text"
+                      value={ifscCode}
+                      onChange={(e) => {
+                        setIfscCode(e.target.value.toUpperCase());
+                        clearError("ifscCode");
+                      }}
+                      placeholder="SBIN0001234"
+                      className={`${inputClass(Boolean(errors.ifscCode))} uppercase`}
+                    />
+                  </Field>
+                </div>
+
+                <div>
+                  <Field
+                    label="Branch Name"
+                    help="Enter the branch name of your bank account."
+                  >
+                    <input
+                      type="text"
+                      value={branchName}
+                      onChange={(e) => {
+                        setBranchName(e.target.value);
+                        clearError("bankName");
+                      }}
+                      placeholder="Main Branch"
+                      className={inputClass()}
+                    />
+                  </Field>
+                </div>
+              </div>
+            ) : null}
+
+            {/* STEP 7 – Verification Documents, Hospital/Clinic Gallery & Final Review */}
+            {step === 6 ? (
+              <div className="space-y-7">
+                {/* 1. Private Verification Documents */}
+                <div>
+                  <div className="flex items-center gap-2">
+                    <FileCheck2 className="h-4 w-4 text-[var(--primary-button)]" />
+                    <h3 className="text-sm font-bold text-[var(--navy)]">
+                      Verification Documents <span className="text-rose-500">*</span>
+                    </h3>
+                  </div>
+                  <p className="mt-1 text-xs text-muted">
+                    Upload clear JPG, PNG, or PDF files (max 5 MB each). These documents remain private for administrator verification only.
+                  </p>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                    {DOC_SLOTS.map((slot) => {
+                      const doc = uploadedDocs.find((d) => d.kind === slot.kind);
+                      const docErr = errors[`doc_${slot.kind}`];
+                      return (
+                        <div
+                          key={slot.kind}
+                          data-field={`doc_${slot.kind}`}
+                          className={`flex flex-col justify-between space-y-2.5 rounded-xl border p-3.5 ${
+                            docErr ? "border-rose-300 bg-rose-50/40" : "border-line bg-[#f8fafc]"
+                          }`}
+                        >
+                          <div>
+                            <p className="text-xs font-bold text-[var(--navy)]">
+                              {slot.label} <span className="text-rose-500">*</span>
+                            </p>
+                            {doc ? (
+                              <div className="mt-2 space-y-1.5">
+                                <p className="truncate text-xs font-medium text-emerald-700">{doc.name}</p>
+                                <div className="flex flex-wrap gap-3">
+                                  <a
+                                    href={`/api/files/${doc.id}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--primary-button)] hover:underline"
+                                  >
+                                    <Eye className="h-3.5 w-3.5" />
+                                    <span>Preview</span>
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteDocument(doc.id)}
+                                    className="text-xs font-semibold text-rose-600 hover:underline"
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <p className="mt-2 text-xs text-muted">No file uploaded yet.</p>
+                            )}
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label className="btn-secondary inline-flex w-full cursor-pointer items-center justify-center gap-1.5 text-xs font-semibold">
+                              {uploadingKind === slot.kind ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--primary-button)]" />
+                              ) : (
+                                <Upload className="h-3.5 w-3.5" />
+                              )}
+                              <span>
+                                {uploadingKind === slot.kind
+                                  ? "Uploading…"
+                                  : doc
+                                    ? "Replace File"
+                                    : "Upload File"}
+                              </span>
+                              <input
+                                type="file"
+                                accept=".pdf,.jpg,.jpeg,.png"
+                                className="sr-only"
+                                disabled={uploadingKind === slot.kind}
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) void handleDocumentUpload(slot.kind, f);
+                                  e.currentTarget.value = "";
+                                }}
+                              />
+                            </label>
+                            {docErr ? (
+                              <p className="text-[11px] font-medium text-rose-600">⚠ {docErr}</p>
+                            ) : null}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 2. Hospital / Clinic Gallery */}
+                <div data-field="gallery" className="space-y-3 border-t border-line pt-6">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <ImagePlus className="h-4 w-4 text-[var(--primary-button)]" />
+                        <h3 className="text-sm font-bold text-[var(--navy)]">
+                          Hospital / Clinic Gallery{" "}
+                          <span className="ml-1 text-[10px] font-normal text-muted">(Optional)</span>
+                        </h3>
+                      </div>
+                      <p className="mt-1 text-xs text-muted">
+                        Showcase your practice environment, consultation rooms and facilities to help patients understand your clinic before booking an appointment.
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-[var(--navy)]">
+                      {galleryImages.length} / {MAX_GALLERY_IMAGES} images
+                    </span>
+                  </div>
+
+                  {/* Drag-and-drop Upload Area */}
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setGalleryDragOver(true);
+                    }}
+                    onDragLeave={() => setGalleryDragOver(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setGalleryDragOver(false);
+                      if (e.dataTransfer.files?.length) {
+                        void handleGalleryFilesUpload(e.dataTransfer.files);
+                      }
+                    }}
+                    className={`rounded-2xl border-2 border-dashed p-5 text-center transition ${
+                      galleryDragOver
+                        ? "border-[var(--primary-button)] bg-[var(--rose-soft)]/50"
+                        : "border-slate-300 bg-[#f8fafc]"
+                    }`}
+                  >
+                    <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-white text-[var(--primary-button)] shadow-2xs">
+                      {galleryUploading ? (
+                        <Loader2 className="h-5 w-5 animate-spin" />
+                      ) : (
+                        <Upload className="h-5 w-5" />
+                      )}
+                    </div>
+                    <p className="mt-2 text-xs font-semibold text-[var(--navy)]">
+                      {galleryUploading
+                        ? "Uploading clinic photos…"
+                        : "Drag and drop clinic photos here, or browse files"}
+                    </p>
+                    <p className="mt-1 text-[11px] text-muted">
+                      Accepted formats: JPG, PNG, WEBP · Max 5 MB per image · Up to {MAX_GALLERY_IMAGES} images. Do not upload patient records or confidential documents.
+                    </p>
+                    <label className="btn-secondary mt-3 inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold">
+                      <ImagePlus className="h-3.5 w-3.5" />
+                      <span>Browse Files</span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        multiple
+                        className="sr-only"
+                        disabled={galleryUploading}
+                        onChange={(e) => {
+                          if (e.target.files?.length) {
+                            void handleGalleryFilesUpload(e.target.files);
+                          }
+                          e.currentTarget.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  {galleryError ? (
+                    <p className="text-[11px] font-medium text-rose-600">⚠ {galleryError}</p>
+                  ) : null}
+
+                  {galleryImages.length > 0 ? (
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {galleryImages.map((img, idx) => (
+                        <div
+                          key={img.fileId}
+                          className={`overflow-hidden rounded-xl border bg-white p-2.5 space-y-2.5 transition ${
+                            img.cover
+                              ? "border-[var(--primary-button)] ring-2 ring-[var(--rose-border)]"
+                              : "border-line"
+                          }`}
+                        >
+                          <div className="relative aspect-video overflow-hidden rounded-lg bg-slate-100">
+                            <img
+                              src={`/api/files/${img.fileId}`}
+                              alt={img.caption || `Clinic gallery image ${idx + 1}`}
+                              className="h-full w-full object-cover"
+                            />
+                            {img.cover ? (
+                              <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-md bg-[var(--primary-button)] px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                                <Star className="h-2.5 w-2.5 fill-white" />
+                                Cover Image
+                              </span>
+                            ) : null}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            {!img.cover ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setGalleryImages((prev) =>
+                                    prev.map((item, i) => ({ ...item, cover: i === idx })),
+                                  )
+                                }
+                                className="font-semibold text-[var(--primary-button)] hover:underline"
+                              >
+                                Set as Cover
+                              </button>
+                            ) : (
+                              <span className="font-semibold text-emerald-700">Primary Cover</span>
+                            )}
+
+                            <div className="flex items-center gap-3">
+                              <label className="cursor-pointer font-semibold text-[var(--navy)] hover:underline">
+                                Replace
+                                <input
+                                  type="file"
+                                  accept="image/jpeg,image/png,image/webp"
+                                  className="sr-only"
+                                  disabled={galleryUploading}
+                                  onChange={(e) => {
+                                    if (e.target.files?.length) {
+                                      void handleGalleryFilesUpload(e.target.files, idx);
+                                    }
+                                    e.currentTarget.value = "";
+                                  }}
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setGalleryImages((prev) => {
+                                    const filtered = prev.filter((_, i) => i !== idx);
+                                    if (filtered.length > 0 && !filtered.some((g) => g.cover)) {
+                                      filtered[0].cover = true;
+                                    }
+                                    return filtered;
+                                  })
+                                }
+                                className="font-semibold text-rose-600 hover:underline"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
                         </div>
                       ))}
                     </div>
                   ) : null}
                 </div>
-              );
-            })}
-            {errors.availability ? <p className="text-xs text-red-600">{errors.availability}</p> : null}
-          </div>
 
-          <div className="space-y-2">
-            <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-              Blocked Dates
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="date"
-                value={newBlockedDate}
-                onChange={(e) => setNewBlockedDate(e.target.value)}
-                className="text-sm"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!newBlockedDate) return;
-                  if (!blockedDates.includes(newBlockedDate)) {
-                    setBlockedDates((prev) => [...prev, newBlockedDate].sort());
-                  }
-                  setNewBlockedDate("");
-                }}
-                className="btn-secondary text-xs font-semibold"
-              >
-                Add Blocked Date
-              </button>
-            </div>
-            {blockedDates.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {blockedDates.map((d) => (
-                  <span
-                    key={d}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1 text-xs font-medium"
-                  >
-                    <span>{d}</span>
-                    <button
-                      type="button"
-                      onClick={() => setBlockedDates((prev) => prev.filter((item) => item !== d))}
-                      aria-label={`Remove blocked date ${d}`}
-                    >
-                      <X className="h-3 w-3 text-muted hover:text-red-600" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            ) : null}
-          </div>
+                {/* 3. Missing Required Information */}
+                {allMissingMessages.length > 0 ? (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800">
+                    <p className="font-bold">Missing or invalid required information:</p>
+                    <ul className="mt-1.5 list-disc space-y-0.5 pl-4">
+                      {allMissingMessages.map((msg, i) => (
+                        <li key={i}>{msg}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
 
-          <label className="flex items-center gap-2 pt-1 text-xs font-semibold text-[var(--navy)] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={autoConfirm}
-              onChange={(e) => setAutoConfirm(e.target.checked)}
-            />
-            <span>Auto-confirm appointments after payment</span>
-          </label>
-        </section>
-      ) : null}
-
-      {/* STEP 6 – Payout Information */}
-      {step === 5 ? (
-        <section className="space-y-4">
-          <div className="flex items-center gap-2">
-            <CreditCard className="h-4 w-4 text-[var(--primary-button)]" />
-            <h2 className="text-base font-bold text-[var(--navy)]">Step 6: Payout Information</h2>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                UPI ID <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <input
-                type="text"
-                value={upiId}
-                onChange={(e) => setUpiId(e.target.value)}
-                placeholder="doctor@upi"
-                className="mt-1.5 w-full text-sm"
-              />
-              {errors.upiId ? <p className="mt-1 text-xs text-red-600">{errors.upiId}</p> : null}
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Account Type
-              </label>
-              <select
-                value={accountType}
-                onChange={(e) => setAccountType(e.target.value as "SAVINGS" | "CURRENT")}
-                className="mt-1.5 w-full text-sm"
-              >
-                <option value="SAVINGS">Savings</option>
-                <option value="CURRENT">Current</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Account Holder Name <span className="text-[var(--primary-button)]">*</span>
-              </label>
-              <input
-                type="text"
-                value={accountHolderName}
-                onChange={(e) => setAccountHolderName(e.target.value)}
-                placeholder="Dr. Priya Sharma"
-                className="mt-1.5 w-full text-sm"
-              />
-              {errors.accountHolderName ? (
-                <p className="mt-1 text-xs text-red-600">{errors.accountHolderName}</p>
-              ) : null}
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Bank Name
-              </label>
-              <input
-                type="text"
-                value={bankName}
-                onChange={(e) => setBankName(e.target.value)}
-                placeholder="State Bank of India"
-                className="mt-1.5 w-full text-sm"
-              />
-              {errors.bankName ? <p className="mt-1 text-xs text-red-600">{errors.bankName}</p> : null}
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Account Number {accountNumberMasked ? `(Saved: ${accountNumberMasked})` : "*"}
-              </label>
-              <input
-                type="password"
-                value={accountNumber}
-                onChange={(e) => setAccountNumber(e.target.value)}
-                placeholder={accountNumberMasked ? "Enter new number to replace" : "Enter account number"}
-                className="mt-1.5 w-full text-sm"
-              />
-              {errors.accountNumber ? <p className="mt-1 text-xs text-red-600">{errors.accountNumber}</p> : null}
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Confirm Account Number
-              </label>
-              <input
-                type="password"
-                value={confirmAccountNumber}
-                onChange={(e) => setConfirmAccountNumber(e.target.value)}
-                placeholder="Re-enter account number"
-                className="mt-1.5 w-full text-sm"
-              />
-              {errors.confirmAccountNumber ? (
-                <p className="mt-1 text-xs text-red-600">{errors.confirmAccountNumber}</p>
-              ) : null}
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                IFSC Code
-              </label>
-              <input
-                type="text"
-                value={ifscCode}
-                onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
-                placeholder="SBIN0001234"
-                className="mt-1.5 w-full text-sm uppercase"
-              />
-              {errors.ifscCode ? <p className="mt-1 text-xs text-red-600">{errors.ifscCode}</p> : null}
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-[var(--navy)] uppercase tracking-wider">
-                Branch Name
-              </label>
-              <input
-                type="text"
-                value={branchName}
-                onChange={(e) => setBranchName(e.target.value)}
-                placeholder="Main Branch"
-                className="mt-1.5 w-full text-sm"
-              />
-            </div>
-          </div>
-        </section>
-      ) : null}
-
-      {/* STEP 7 – Verification Documents & Final Review */}
-      {step === 6 ? (
-        <section className="space-y-6">
-          <div>
-            <div className="flex items-center gap-2">
-              <FileCheck2 className="h-4 w-4 text-[var(--primary-button)]" />
-              <h2 className="text-base font-bold text-[var(--navy)]">
-                Step 7: Verification Documents & Final Review
-              </h2>
-            </div>
-            <p className="mt-1 text-xs text-muted">Upload JPG, PNG, or PDF files (max 5 MB each).</p>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-3">
-            {DOC_SLOTS.map((slot) => {
-              const doc = uploadedDocs.find((d) => d.kind === slot.kind);
-              return (
-                <div key={slot.kind} className="rounded-xl border border-line bg-[#f8fafc] p-3.5 space-y-2">
-                  <p className="text-xs font-bold text-[var(--navy)]">
-                    {slot.label} <span className="text-[var(--primary-button)]">*</span>
-                  </p>
-                  {doc ? (
-                    <div className="space-y-2">
-                      <p className="truncate text-xs text-emerald-700 font-medium">{doc.name}</p>
-                      <div className="flex flex-wrap gap-2">
-                        <a
-                          href={`/api/files/${doc.id}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--primary-button)] hover:underline"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          <span>Preview</span>
-                        </a>
+                {/* 4. Profile Summary */}
+                <div className="space-y-3 border-t border-line pt-6">
+                  <h3 className="text-sm font-bold text-[var(--navy)]">Profile Summary</h3>
+                  <div className="grid min-w-0 items-start gap-3 text-xs sm:grid-cols-2">
+                    <div className="h-fit min-w-0 space-y-1 rounded-xl border border-line bg-white p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[var(--navy)]">Personal Information</span>
                         <button
                           type="button"
-                          onClick={() => void handleDeleteDocument(doc.id)}
-                          className="text-xs font-semibold text-red-600 hover:underline"
+                          onClick={() => setStep(0)}
+                          className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--primary-button)] hover:underline"
                         >
-                          Delete
+                          <Edit3 className="h-3 w-3" /> Edit
                         </button>
                       </div>
+                      <p className="text-[var(--text-gray)] [overflow-wrap:anywhere]">
+                        {doctorName || "—"} · {email}
+                      </p>
+                      <p className="text-[var(--text-gray)] [overflow-wrap:anywhere]">
+                        {phone || "—"} ·{" "}
+                        {gender === "FEMALE"
+                          ? "Female"
+                          : gender === "MALE"
+                            ? "Male"
+                            : gender === "OTHER"
+                              ? "Other"
+                              : "Prefer not to say"}
+                      </p>
                     </div>
-                  ) : (
-                    <p className="text-xs text-muted">No file uploaded yet.</p>
-                  )}
-                  <label className="btn-secondary inline-flex w-full cursor-pointer items-center justify-center gap-1.5 text-xs font-semibold">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>
-                      {uploadingKind === slot.kind ? "Uploading…" : doc ? "Replace File" : "Upload File"}
-                    </span>
+
+                    <div className="h-fit min-w-0 space-y-1 rounded-xl border border-line bg-white p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[var(--navy)]">Professional Details</span>
+                        <button
+                          type="button"
+                          onClick={() => setStep(1)}
+                          className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--primary-button)] hover:underline"
+                        >
+                          <Edit3 className="h-3 w-3" /> Edit
+                        </button>
+                      </div>
+                      <p className="text-[var(--text-gray)] [overflow-wrap:anywhere]">
+                        {specialization} · Reg: {registrationNumber || "—"} · {experienceYears || 0} yrs
+                      </p>
+                      <p className="text-[var(--text-gray)] [overflow-wrap:anywhere]">
+                        Qualifications:{" "}
+                        {qualifications
+                          .map((q) => `${q.degreeName} (${q.completionYear})`)
+                          .join(", ")}
+                      </p>
+                      <p className="text-[var(--text-gray)] [overflow-wrap:anywhere]">
+                        Languages: {languages.join(", ") || "—"}
+                      </p>
+                    </div>
+
+                    <div className="h-fit min-w-0 space-y-1 rounded-xl border border-line bg-white p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[var(--navy)]">Clinic &amp; Location</span>
+                        <button
+                          type="button"
+                          onClick={() => setStep(2)}
+                          className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--primary-button)] hover:underline"
+                        >
+                          <Edit3 className="h-3 w-3" /> Edit
+                        </button>
+                      </div>
+                      <p className="text-[var(--text-gray)] [overflow-wrap:anywhere]">{clinicName || "—"}</p>
+                      <p className="text-[var(--text-gray)] [overflow-wrap:anywhere]">
+                        {clinicAddress || "—"}, {district}, {stateName}, {country} ({pinCode || "—"})
+                      </p>
+                    </div>
+
+                    <div className="h-fit min-w-0 space-y-1 rounded-xl border border-line bg-white p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[var(--navy)]">Consultation &amp; Fees</span>
+                        <button
+                          type="button"
+                          onClick={() => setStep(3)}
+                          className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--primary-button)] hover:underline"
+                        >
+                          <Edit3 className="h-3 w-3" /> Edit
+                        </button>
+                      </div>
+                      <p className="text-[var(--text-gray)] [overflow-wrap:anywhere]">
+                        {[
+                          selectedModes.includes("IN_PERSON")
+                            ? `In-Person (₹${feeInPerson || 0})`
+                            : null,
+                          selectedModes.includes("VIDEO")
+                            ? `Video (₹${feeOnline || 0})`
+                            : null,
+                          selectedModes.includes("CHAT")
+                            ? `Chat (₹${feeChat || 0})`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || "None selected"}
+                      </p>
+                    </div>
+
+                    <div className="h-fit min-w-0 space-y-1 rounded-xl border border-line bg-white p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[var(--navy)]">Availability</span>
+                        <button
+                          type="button"
+                          onClick={() => setStep(4)}
+                          className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--primary-button)] hover:underline"
+                        >
+                          <Edit3 className="h-3 w-3" /> Edit
+                        </button>
+                      </div>
+                      <p className="text-[var(--text-gray)] [overflow-wrap:anywhere]">
+                        Duration: {durationMinutes}m · Buffer: {bufferMinutes}m · Auto-confirm:{" "}
+                        {autoConfirm ? "Enabled" : "Manual"}
+                      </p>
+                      <p className="text-[var(--text-gray)] [overflow-wrap:anywhere]">
+                        Blocked Dates: {blockedDates.length > 0 ? blockedDates.join(", ") : "None"}
+                      </p>
+                    </div>
+
+                    <div className="h-fit min-w-0 space-y-1 rounded-xl border border-line bg-white p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[var(--navy)]">Payout &amp; Gallery</span>
+                        <button
+                          type="button"
+                          onClick={() => setStep(5)}
+                          className="inline-flex shrink-0 items-center gap-1 font-semibold text-[var(--primary-button)] hover:underline"
+                        >
+                          <Edit3 className="h-3 w-3" /> Edit Payout
+                        </button>
+                      </div>
+                      <p className="text-[var(--text-gray)] [overflow-wrap:anywhere]">
+                        UPI: {upiId || "—"} · Account: {accountNumberMasked || (accountNumber ? "Provided" : "—")}
+                      </p>
+                      <p className="text-[var(--text-gray)] [overflow-wrap:anywhere]">
+                        Clinic Gallery: {galleryImages.length} image(s)
+                        {coverGalleryImage ? " · Cover selected" : ""}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 5. Mandatory Declarations */}
+                <div
+                  data-field="declarations"
+                  className="space-y-2.5 rounded-xl border border-line bg-[#f8fafc] p-4 text-xs text-[var(--navy)]"
+                >
+                  <p className="font-bold text-[var(--navy)]">
+                    Declarations <span className="text-rose-500">*</span>
+                  </p>
+                  <label className="flex cursor-pointer items-start gap-2.5">
                     <input
-                      type="file"
-                      accept=".pdf,.jpg,.jpeg,.png"
-                      className="sr-only"
-                      disabled={uploadingKind === slot.kind}
+                      type="checkbox"
+                      checked={declarations.accurateInfo}
+                      className="mt-0.5 accent-[var(--primary-button)]"
                       onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) void handleDocumentUpload(slot.kind, f);
+                        setDeclarations((d) => ({ ...d, accurateInfo: e.target.checked }));
+                        clearError("declarations");
                       }}
                     />
+                    <span>I confirm that all information and documents submitted are accurate.</span>
                   </label>
-                  {errors[`doc_${slot.kind}`] ? (
-                    <p className="text-xs text-red-600">{errors[`doc_${slot.kind}`]}</p>
+                  <label className="flex cursor-pointer items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={declarations.agreeToPartnerTerms}
+                      className="mt-0.5 accent-[var(--primary-button)]"
+                      onChange={(e) => {
+                        setDeclarations((d) => ({ ...d, agreeToPartnerTerms: e.target.checked }));
+                        clearError("declarations");
+                      }}
+                    />
+                    <span>I agree to the Fight D Fear partner terms and clinical guidelines.</span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={declarations.understandVerificationPolicy}
+                      className="mt-0.5 accent-[var(--primary-button)]"
+                      onChange={(e) => {
+                        setDeclarations((d) => ({
+                          ...d,
+                          understandVerificationPolicy: e.target.checked,
+                        }));
+                        clearError("declarations");
+                      }}
+                    />
+                    <span>
+                      I understand my profile requires administrator approval before public listing.
+                    </span>
+                  </label>
+                  {errors.declarations ? (
+                    <p className="text-[11px] font-medium text-rose-600">⚠ {errors.declarations}</p>
                   ) : null}
                 </div>
-              );
-            })}
-          </div>
-
-          <div className="space-y-2 rounded-xl border border-line bg-[#f8fafc] p-4 text-xs text-[var(--navy)]">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={declarations.accurateInfo}
-                onChange={(e) => setDeclarations((d) => ({ ...d, accurateInfo: e.target.checked }))}
-              />
-              <span>I confirm that all information and documents submitted are accurate.</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={declarations.agreeToPartnerTerms}
-                onChange={(e) => setDeclarations((d) => ({ ...d, agreeToPartnerTerms: e.target.checked }))}
-              />
-              <span>I agree to the Fight D Fear partner terms and clinical guidelines.</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={declarations.understandVerificationPolicy}
-                onChange={(e) =>
-                  setDeclarations((d) => ({ ...d, understandVerificationPolicy: e.target.checked }))
-                }
-              />
-              <span>I understand my profile requires administrator approval before public listing.</span>
-            </label>
-            {errors.declarations ? <p className="text-red-600">{errors.declarations}</p> : null}
-          </div>
-
-          {/* Readable Profile Summary with Edit buttons */}
-          <div className="space-y-3">
-            <h3 className="text-sm font-bold text-[var(--navy)]">Profile Summary</h3>
-            {Object.keys(allValidationErrors).length > 0 ? (
-              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
-                <p className="font-bold">Missing or invalid information:</p>
-                <ul className="mt-1 list-disc pl-4">
-                  {Object.values(allValidationErrors).map((msg, i) => (
-                    <li key={i}>{msg}</li>
-                  ))}
-                </ul>
               </div>
             ) : null}
+          </div>
 
-            <div className="grid gap-3 sm:grid-cols-2 text-xs">
-              <div className="rounded-xl border border-line p-3 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-[var(--navy)]">Personal Information</span>
-                  <button type="button" onClick={() => setStep(0)} className="inline-flex items-center gap-1 text-[var(--primary-button)] font-semibold hover:underline">
-                    <Edit3 className="h-3 w-3" /> Edit
+          {/* Section Navigation Footer */}
+          <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
+            <div className="flex flex-wrap items-center gap-2">
+              {step > 0 ? (
+                <button
+                  type="button"
+                  disabled={savingDraft || submitting}
+                  onClick={handlePrevious}
+                  className="btn-secondary inline-flex items-center gap-1.5 text-xs font-bold"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  <span>Previous</span>
+                </button>
+              ) : null}
+              {isEditMode ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={savingDraft || submitting}
+                    onClick={requestCancelEdit}
+                    className="btn-secondary inline-flex items-center gap-1.5 text-xs font-bold"
+                  >
+                    <X className="h-4 w-4" />
+                    <span>Cancel Editing</span>
                   </button>
-                </div>
-                <p>{doctorName} · {email}</p>
-                <p>{phone} · {gender}</p>
-              </div>
+                  <button
+                    type="button"
+                    disabled={savingDraft || submitting}
+                    onClick={() => void handleSaveEditChanges(false)}
+                    className="btn-secondary inline-flex items-center gap-1.5 text-xs font-bold"
+                  >
+                    <Save className="h-4 w-4" />
+                    <span>{savingDraft ? "Saving…" : "Save Changes"}</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={savingDraft || submitting}
+                  onClick={() => void persistDraft(true)}
+                  className="btn-secondary inline-flex items-center gap-1.5 text-xs font-bold"
+                >
+                  <Save className="h-4 w-4" />
+                  <span>{savingDraft ? "Saving Draft…" : "Save Draft"}</span>
+                </button>
+              )}
+            </div>
 
-              <div className="rounded-xl border border-line p-3 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-[var(--navy)]">Professional Details</span>
-                  <button type="button" onClick={() => setStep(1)} className="inline-flex items-center gap-1 text-[var(--primary-button)] font-semibold hover:underline">
-                    <Edit3 className="h-3 w-3" /> Edit
-                  </button>
-                </div>
-                <p>{specialization} · Reg: {registrationNumber} · {experienceYears} yrs</p>
-                <p>Degrees: {qualifications.map((q) => q.degreeName).join(", ")}</p>
-                <p>Languages: {languages.join(", ")}</p>
-              </div>
-
-              <div className="rounded-xl border border-line p-3 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-[var(--navy)]">Clinic & Location</span>
-                  <button type="button" onClick={() => setStep(2)} className="inline-flex items-center gap-1 text-[var(--primary-button)] font-semibold hover:underline">
-                    <Edit3 className="h-3 w-3" /> Edit
-                  </button>
-                </div>
-                <p>{clinicName}</p>
-                <p>{clinicAddress}, {district}, {stateName}, {country} ({pinCode})</p>
-              </div>
-
-              <div className="rounded-xl border border-line p-3 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-[var(--navy)]">Consultation & Fees</span>
-                  <button type="button" onClick={() => setStep(3)} className="inline-flex items-center gap-1 text-[var(--primary-button)] font-semibold hover:underline">
-                    <Edit3 className="h-3 w-3" /> Edit
-                  </button>
-                </div>
-                <p>Modes: {selectedModes.join(", ")}</p>
-                <p>In-Person ₹{feeInPerson} · Video ₹{feeOnline} · Chat ₹{feeChat}</p>
-              </div>
-
-              <div className="rounded-xl border border-line p-3 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-[var(--navy)]">Availability</span>
-                  <button type="button" onClick={() => setStep(4)} className="inline-flex items-center gap-1 text-[var(--primary-button)] font-semibold hover:underline">
-                    <Edit3 className="h-3 w-3" /> Edit
-                  </button>
-                </div>
-                <p>Duration: {durationMinutes}m · Buffer: {bufferMinutes}m · Auto-confirm: {autoConfirm ? "Yes" : "No"}</p>
-                <p>Blocked Dates: {blockedDates.length > 0 ? blockedDates.join(", ") : "None"}</p>
-              </div>
-
-              <div className="rounded-xl border border-line p-3 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-[var(--navy)]">Payout (Masked)</span>
-                  <button type="button" onClick={() => setStep(5)} className="inline-flex items-center gap-1 text-[var(--primary-button)] font-semibold hover:underline">
-                    <Edit3 className="h-3 w-3" /> Edit
-                  </button>
-                </div>
-                <p>UPI: {upiId || "—"} · Holder: {accountHolderName || "—"}</p>
-                <p>Account: {accountNumberMasked || (accountNumber ? "Provided" : "—")} · IFSC: {ifscCode || "—"}</p>
-              </div>
+            <div>
+              {step < WIZARD_STEPS.length - 1 ? (
+                <button
+                  type="button"
+                  disabled={savingDraft || submitting}
+                  onClick={() => void handleNext()}
+                  className="bg-brand inline-flex items-center gap-1.5 text-xs font-bold"
+                >
+                  <span>
+                    {step === WIZARD_STEPS.length - 2 ? "Review Application" : "Save & Continue"}
+                  </span>
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              ) : isEditMode && verificationStatus !== "DRAFT" && verificationStatus !== "CHANGES_REQUESTED" ? (
+                <button
+                  type="button"
+                  disabled={submitting || savingDraft}
+                  onClick={() => void handleSaveEditChanges(true)}
+                  className="bg-brand inline-flex items-center gap-1.5 text-xs font-bold"
+                >
+                  <Save className="h-4 w-4" />
+                  <span>{savingDraft ? "Saving…" : "Save & Back to Profile Review"}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={submitting || savingDraft}
+                  onClick={() => void handleSubmitForVerification()}
+                  className="bg-brand inline-flex items-center gap-1.5 text-xs font-bold"
+                >
+                  <Send className="h-4 w-4" />
+                  <span>
+                    {submitting
+                      ? "Submitting…"
+                      : verificationStatus === "CHANGES_REQUESTED"
+                        ? "Resubmit for Verification"
+                        : "Submit for Verification"}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </section>
-      ) : null}
-
-      {/* Consistent Wizard Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-        <div className="flex flex-wrap items-center gap-2">
-          {step > 0 ? (
-            <button
-              type="button"
-              onClick={handlePrevious}
-              className="btn-secondary inline-flex items-center gap-1.5 text-xs font-bold"
-            >
-              <ChevronLeft className="h-4 w-4" />
-              <span>Previous</span>
-            </button>
-          ) : null}
-          <button
-            type="button"
-            disabled={savingDraft}
-            onClick={() => void handleSaveDraft()}
-            className="btn-secondary inline-flex items-center gap-1.5 text-xs font-bold"
-          >
-            <Save className="h-4 w-4" />
-            <span>{savingDraft ? "Saving Draft…" : "Save Draft"}</span>
-          </button>
-        </div>
-
-        <div>
-          {step < WIZARD_STEPS.length - 1 ? (
-            <button
-              type="button"
-              onClick={handleNext}
-              className="bg-brand inline-flex items-center gap-1.5 text-xs font-bold"
-            >
-              <span>Next</span>
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => void handleSubmitForVerification()}
-              className="bg-brand inline-flex items-center gap-1.5 text-xs font-bold"
-            >
-              <Send className="h-4 w-4" />
-              <span>{submitting ? "Submitting…" : "Save & Submit for Verification"}</span>
-            </button>
-          )}
-        </div>
       </div>
 
-      {/* Submission Success Popup */}
-      {submittedModalOpen ? (
+      {/* Branded Success Modal (Draft Saved / Profile Updated / Application Submitted) */}
+      <SuccessModal
+        isOpen={Boolean(successModal)}
+        heading={successModal?.heading || ""}
+        message={successModal?.message || ""}
+        primaryButtonText={successModal?.buttonText || "Continue"}
+        onPrimaryClick={() => {
+          const href = successModal?.href;
+          setSuccessModal(null);
+          if (href) {
+            router.push(href);
+            router.refresh();
+          } else if (isEditMode && onSaveSuccess) {
+            void onSaveSuccess();
+          }
+        }}
+      />
+
+      {/* Unsaved Changes Confirmation Dialog */}
+      {discardDialogOpen ? (
         <div
           role="dialog"
           aria-modal="true"
-          aria-labelledby="profile-submitted-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f172a]/55 p-4 backdrop-blur-xs"
+          aria-labelledby="discard-edit-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f172a]/50 p-4 backdrop-blur-xs"
         >
-          <div className="surface w-full max-w-md rounded-2xl border border-[var(--rose-border)] bg-white p-6 shadow-2xl">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
-              <CheckCircle2 className="h-7 w-7" />
-            </div>
-            <h2 id="profile-submitted-title" className="mt-4 text-center text-xl font-bold text-[var(--navy)]">
-              Profile Submitted Successfully!
+          <div className="surface w-full max-w-md rounded-2xl border border-line bg-white p-6 shadow-2xl">
+            <h2 id="discard-edit-title" className="text-lg font-bold text-[var(--navy)]">
+              Discard unsaved changes?
             </h2>
-            <p className="mt-2 text-center text-sm leading-6 text-[var(--text-gray)]">
-              Your professional profile has been submitted successfully for verification and is awaiting administrator approval. You will receive an update once the verification process is completed.
+            <p className="mt-2 text-sm text-[var(--text-gray)]">
+              You have unsaved edits in this profile section. If you leave now, your unsaved changes will be lost.
             </p>
-            <div className="mt-6">
+            <div className="mt-5 flex flex-wrap justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDiscardDialogOpen(false)}
+                className="btn-secondary text-xs font-semibold"
+              >
+                Keep Editing
+              </button>
               <button
                 type="button"
                 onClick={() => {
-                  setSubmittedModalOpen(false);
-                  router.push("/doctors/verification-status");
-                  router.refresh();
+                  setDiscardDialogOpen(false);
+                  setIsDirty(false);
+                  onCancelEdit?.();
                 }}
-                className="bg-brand w-full justify-center min-h-[44px] text-sm font-bold"
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-rose-700"
               >
-                View Verification Status
+                Discard &amp; Return
               </button>
             </div>
           </div>

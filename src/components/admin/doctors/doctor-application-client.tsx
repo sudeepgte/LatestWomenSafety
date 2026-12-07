@@ -79,6 +79,7 @@ export function DoctorApplicationClient({
   const [decisionTarget, setDecisionTarget] = useState<DoctorDecisionTarget | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
   const [reminding, setReminding] = useState(false);
+  const [bioExpanded, setBioExpanded] = useState(false);
 
   const [checklist, setChecklist] = useState({
     identity: false,
@@ -212,9 +213,9 @@ export function DoctorApplicationClient({
       </div>
 
       {/* 2. Main Split Workspace */}
-      <div className="grid gap-6 lg:grid-cols-[1.6fr_0.9fr] items-start">
+      <div className="grid min-w-0 max-w-full gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,0.9fr)] items-start">
         {/* Left Column: 11 Sections in Structured Tabs */}
-        <div className="space-y-5">
+        <div className="min-w-0 max-w-full space-y-5">
           {/* Top Practitioner Profile Identity Card */}
           <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_3px_rgba(0,0,0,0.04)] flex flex-col sm:flex-row items-start gap-5">
             {avatarId && !imgFailed ? (
@@ -233,29 +234,29 @@ export function DoctorApplicationClient({
 
             <div className="flex-1 min-w-0 space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-lg font-black text-[var(--navy)]">
+                <h2 className="text-lg font-black text-[var(--navy)] [overflow-wrap:anywhere]">
                   {detail.profile?.specialization || "Medical Specialization Not Provided"}
                 </h2>
                 {detail.profile ? (
-                  <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700 font-mono">
+                  <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700 font-mono [overflow-wrap:anywhere]">
                     {detail.profile.registrationNumber}
                   </span>
                 ) : null}
               </div>
 
               <div className="grid gap-2 text-xs text-slate-600 sm:grid-cols-2">
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2">
                   <Mail className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                  <span className="truncate">{detail.user.email}</span>
+                  <span className="min-w-0 truncate">{detail.user.email}</span>
                   {detail.user.emailVerified ? <TonePill label="Email Verified" tone="success" /> : null}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2">
                   <Phone className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                  <span className="font-mono">{detail.user.maskedPhone || "Not provided"}</span>
+                  <span className="font-mono [overflow-wrap:anywhere]">{detail.user.maskedPhone || "Not provided"}</span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2">
                   <MapPin className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                  <span className="truncate">
+                  <span className="min-w-0 truncate">
                     {detail.profile ? `${detail.profile.clinicName}, ${detail.profile.city}` : "Clinic location missing"}
                   </span>
                 </div>
@@ -291,74 +292,212 @@ export function DoctorApplicationClient({
           </div>
 
           {/* TAB 1: Section 1 Personal Information + Overview */}
-          {activeTab === "overview" ? (
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(0,0,0,0.04)] space-y-6">
-              <div>
-                <h3 className="text-xs font-black uppercase tracking-wider text-[var(--primary-button)] flex items-center gap-1.5">
-                  <User className="h-4 w-4" /> Section 1 · Personal Information
-                </h3>
-                <dl className="mt-3 grid gap-4 sm:grid-cols-2 text-xs">
-                  <div>
-                    <dt className="text-slate-400 font-semibold">Practitioner Name</dt>
-                    <dd className="mt-0.5 text-sm font-bold text-[var(--navy)]">
-                      {pData?.personal?.displayName || pData?.personal?.doctorName || detail.user.name}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-400 font-semibold">Gender</dt>
-                    <dd className="mt-0.5 font-semibold text-slate-700">{pData?.personal?.gender || "Not specified"}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-400 font-semibold">Registered Email</dt>
-                    <dd className="mt-0.5 font-semibold text-slate-700">{detail.user.email}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-400 font-semibold">Masked Phone Number</dt>
-                    <dd className="mt-0.5 font-mono font-semibold text-slate-700">
-                      {detail.user.maskedPhone || "Not provided"}
-                    </dd>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <dt className="text-slate-400 font-semibold">Languages Spoken</dt>
-                    <dd className="mt-1 flex flex-wrap gap-1.5">
-                      {pData?.personal?.languages?.length ? (
-                        pData.personal.languages.map((lang) => <TonePill key={lang} label={lang} tone="neutral" />)
+          {activeTab === "overview" ? (() => {
+            const rawGender = pData?.personal?.gender;
+            const formattedGender =
+              rawGender === "FEMALE"
+                ? "Female"
+                : rawGender === "MALE"
+                  ? "Male"
+                  : rawGender === "OTHER"
+                    ? "Other"
+                    : rawGender === "PREFER_NOT_TO_SAY"
+                      ? "Prefer not to say"
+                      : "Not specified";
+            const bioText = (detail.profile?.bio || pData?.specialization?.bio || "").trim();
+            const isLongBio = bioText.length > 320 || bioText.split("\n").length > 5;
+            const languages = (pData?.personal?.languages || []).filter(
+              (l) => l && !/^other(\s*\/\s*add custom language)?$/i.test(l.trim()),
+            );
+            const selectedModes =
+              Array.isArray(pData?.consultation?.selectedModes) && pData.consultation.selectedModes.length > 0
+                ? pData.consultation.selectedModes
+                : detail.profile?.modes === "ONLINE"
+                  ? ["VIDEO"]
+                  : detail.profile?.modes === "IN_PERSON"
+                    ? ["IN_PERSON"]
+                    : detail.profile?.modes === "BOTH"
+                      ? ["IN_PERSON", "VIDEO"]
+                      : [];
+            const workingDays = (pData?.consultation?.schedule || []).filter((d) => d.enabled).length;
+            const chatFeeMinor =
+              pData?.consultation?.feeChat !== undefined
+                ? Math.round(Number(pData.consultation.feeChat) * 100)
+                : 0;
+
+            return (
+              <div className="min-w-0 max-w-full rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(0,0,0,0.04)] space-y-6">
+                {/* 1A. Personal Information */}
+                <div className="min-w-0">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-[var(--primary-button)] flex items-center gap-1.5">
+                    <User className="h-4 w-4 shrink-0" /> Section 1 · Personal Information
+                  </h3>
+                  <dl className="mt-4 grid gap-4 sm:grid-cols-2 text-xs">
+                    <div className="min-w-0">
+                      <dt className="text-slate-400 font-semibold">Practitioner Name</dt>
+                      <dd className="mt-0.5 text-sm font-bold text-[var(--navy)] [overflow-wrap:anywhere]">
+                        {pData?.personal?.displayName || pData?.personal?.doctorName || detail.user.name}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-slate-400 font-semibold">Gender</dt>
+                      <dd className="mt-0.5 font-semibold text-slate-700">{formattedGender}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-slate-400 font-semibold">Registered Email</dt>
+                      <dd className="mt-0.5 flex flex-wrap items-center gap-2 font-semibold text-slate-700 [overflow-wrap:anywhere]">
+                        <span className="[overflow-wrap:anywhere]">{detail.user.email}</span>
+                        {detail.user.emailVerified ? <TonePill label="Verified" tone="success" /> : null}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-slate-400 font-semibold">Phone Number</dt>
+                      <dd className="mt-0.5 font-mono font-semibold text-slate-700 [overflow-wrap:anywhere]">
+                        {detail.user.maskedPhone || "Not provided"}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-slate-400 font-semibold">Primary Specialization</dt>
+                      <dd className="mt-0.5 font-semibold text-slate-700 [overflow-wrap:anywhere]">
+                        {detail.profile?.specialization || "Not specified"}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-slate-400 font-semibold">Years of Experience</dt>
+                      <dd className="mt-0.5 font-semibold text-slate-700">
+                        {detail.profile?.experienceYears ?? 0} years
+                      </dd>
+                    </div>
+                    <div className="min-w-0 sm:col-span-2">
+                      <dt className="text-slate-400 font-semibold">Languages Spoken</dt>
+                      <dd className="mt-1.5 flex flex-wrap gap-1.5">
+                        {languages.length ? (
+                          languages.map((lang) => <TonePill key={lang} label={lang} tone="neutral" />)
+                        ) : (
+                          <span className="text-slate-500">Not specified in onboarding record</span>
+                        )}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+
+                {/* 1B. Professional Biography */}
+                <div className="min-w-0 border-t border-slate-100 pt-5">
+                  <h3 className="text-xs font-black uppercase tracking-wider text-[var(--primary-button)] flex items-center gap-1.5">
+                    <FileText className="h-4 w-4 shrink-0" /> Professional Biography
+                  </h3>
+                  {bioText ? (
+                    <div className="mt-2.5 min-w-0">
+                      <p
+                        className={`text-sm leading-relaxed text-slate-700 whitespace-pre-wrap [overflow-wrap:anywhere] ${
+                          isLongBio && !bioExpanded ? "line-clamp-5" : ""
+                        }`}
+                      >
+                        {bioText}
+                      </p>
+                      {isLongBio ? (
+                        <button
+                          type="button"
+                          onClick={() => setBioExpanded((prev) => !prev)}
+                          className="mt-2 text-xs font-bold text-[var(--primary-button)] hover:underline"
+                        >
+                          {bioExpanded ? "Show Less" : "Read More"}
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-xs text-slate-500">No professional biography provided yet.</p>
+                  )}
+                </div>
+
+                {/* 1C. Clinic, Consultation & Settlement Summary */}
+                <div className="min-w-0 border-t border-slate-100 pt-5 space-y-3">
+                  <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2 text-xs">
+                    <div className="min-w-0 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Clinic &amp; Location Summary
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("practice")}
+                          className="shrink-0 text-[11px] font-bold text-[var(--primary-button)] hover:underline"
+                        >
+                          View Clinic &amp; Schedule →
+                        </button>
+                      </div>
+                      <p className="font-bold text-[var(--navy)] [overflow-wrap:anywhere]">
+                        {detail.profile?.clinicName || "Not provided"}
+                      </p>
+                      <p className="text-slate-600 [overflow-wrap:anywhere]">
+                        {[detail.profile?.clinicAddress, detail.profile?.city].filter(Boolean).join(", ") || "—"}
+                      </p>
+                      <p className="text-slate-500">
+                        {workingDays} working day{workingDays === 1 ? "" : "s"} ·{" "}
+                        {pData?.consultation?.durationMinutes || 30} min slots · Auto-confirm:{" "}
+                        {pData?.consultation?.autoConfirm ? "Enabled" : "Manual"}
+                      </p>
+                    </div>
+
+                    <div className="min-w-0 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-2">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Enabled Consultation Modes &amp; Fees
+                      </p>
+                      {selectedModes.length > 0 ? (
+                        <div className="space-y-1.5">
+                          {selectedModes.includes("IN_PERSON") ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-700">In-Person Consultation</span>
+                              <span className="font-bold text-[var(--navy)]">
+                                {(detail.profile?.feeInPersonMinor ?? 0) === 0
+                                  ? "Free Consultation"
+                                  : formatPaise(detail.profile?.feeInPersonMinor ?? 0)}
+                              </span>
+                            </div>
+                          ) : null}
+                          {selectedModes.includes("VIDEO") ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-700">Video Consultation</span>
+                              <span className="font-bold text-[var(--navy)]">
+                                {(detail.profile?.feeOnlineMinor ?? 0) === 0
+                                  ? "Free Consultation"
+                                  : formatPaise(detail.profile?.feeOnlineMinor ?? 0)}
+                              </span>
+                            </div>
+                          ) : null}
+                          {selectedModes.includes("CHAT") ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-700">Chat Consultation</span>
+                              <span className="font-bold text-[var(--navy)]">
+                                {chatFeeMinor === 0 ? "Free Consultation" : formatPaise(chatFeeMinor)}
+                              </span>
+                            </div>
+                          ) : null}
+                        </div>
                       ) : (
-                        <span className="text-slate-500">Not specified in onboarding record</span>
+                        <p className="text-slate-500">
+                          {describeConsultationMode(detail.profile?.modes)}
+                        </p>
                       )}
-                    </dd>
+                    </div>
                   </div>
-                </dl>
-              </div>
 
-              <div className="border-t border-slate-100 pt-5">
-                <h3 className="text-xs font-black uppercase tracking-wider text-[var(--primary-button)]">
-                  Professional Biography
-                </h3>
-                <p className="mt-2 text-xs leading-relaxed text-slate-700 whitespace-pre-line">
-                  {detail.profile?.bio || pData?.specialization?.bio || "No professional biography provided yet."}
-                </p>
-              </div>
-
-              <div className="border-t border-slate-100 pt-5 grid gap-3 sm:grid-cols-2 text-xs">
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Clinic & Consultation Summary</p>
-                  <p className="mt-1 font-bold text-[var(--navy)]">{detail.profile?.clinicName || "Not provided"}</p>
-                  <p className="text-slate-600">{detail.profile?.city || "—"} · {describeConsultationMode(detail.profile?.modes)}</p>
-                </div>
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Masked Settlement Account</p>
-                  <p className="mt-1 font-mono font-bold text-[var(--navy)]">
-                    {pData?.payout?.accountNumberMasked || "Account not configured"}
-                  </p>
-                  <p className="text-slate-600">
-                    {pData?.payout?.bankName ? `${pData.payout.bankName} · ` : ""}
-                    {pData?.payout?.upiId || "UPI not set"}
-                  </p>
+                  <div className="min-w-0 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 text-xs">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Masked Settlement Account
+                    </p>
+                    <p className="mt-1 font-mono font-bold text-[var(--navy)] [overflow-wrap:anywhere]">
+                      {pData?.payout?.accountNumberMasked || "Account not configured"}
+                    </p>
+                    <p className="text-slate-600 [overflow-wrap:anywhere]">
+                      {pData?.payout?.bankName ? `${pData.payout.bankName} · ` : ""}
+                      {pData?.payout?.upiId || "UPI not set"}
+                    </p>
+                  </div>
                 </div>
               </div>
-            </div>
-          ) : null}
+            );
+          })() : null}
 
           {/* TAB 2: Sections 2, 3, 4, 5 (Credentials, Education, Experience, Medical Registration) */}
           {activeTab === "credentials" ? (
@@ -825,7 +964,7 @@ export function DoctorApplicationClient({
         </div>
 
         {/* Right Sticky Column: Admin Inspection Checklist + Status-Aware Decision Panel */}
-        <div className="space-y-5 lg:sticky lg:top-6">
+        <div className="min-w-0 max-w-full space-y-5 lg:sticky lg:top-20">
           {/* Interactive Inspection Checklist */}
           <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_1px_3px_rgba(0,0,0,0.04)] space-y-3.5">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">

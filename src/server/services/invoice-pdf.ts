@@ -3,6 +3,12 @@ export interface InvoicePdfData {
   issuedAt: Date;
   documentTitle: string;
   isSandbox: boolean;
+  isTestMode?: boolean;
+  moduleLabel?: string;
+  providerLabel?: string;
+  serviceHeading?: string;
+  acceptanceLabel?: string;
+  footerText?: string;
   memberName: string;
   memberEmail: string;
   trainerName: string;
@@ -87,9 +93,18 @@ export function generateInvoicePdfBuffer(data: InvoicePdfData): Buffer {
 
   let y = 708;
 
-  if (data.isSandbox) {
+  if (data.isSandbox || data.isTestMode) {
     rect(44, y - 6, 507, 24, SOFT_ROSE, true);
-    text(54, y + 2, "SANDBOX / TEST PAYMENT RECEIPT - NOT A REAL FINANCIAL OR TAX INVOICE", 9, true, DEEP_ROSE);
+    text(
+      54,
+      y + 2,
+      data.isTestMode && !data.isSandbox
+        ? "TEST MODE PAYMENT RECEIPT - NOT A GENUINE TAX INVOICE"
+        : "SANDBOX / TEST PAYMENT RECEIPT - NOT A REAL FINANCIAL OR TAX INVOICE",
+      9,
+      true,
+      DEEP_ROSE,
+    );
     y -= 38;
   }
 
@@ -98,12 +113,19 @@ export function generateInvoicePdfBuffer(data: InvoicePdfData): Buffer {
   text(310, y, "ISSUED BY", 9, true, DEEP_ROSE);
   y -= 16;
   text(44, y, data.memberName, 11, true, NAVY);
-  text(310, y, "Fight D Fear Platform (Sandbox Billing)", 10, true, NAVY);
+  text(
+    310,
+    y,
+    data.isTestMode || data.isSandbox ? "Fight D Fear Platform (Test Billing)" : "Fight D Fear Platform",
+    10,
+    true,
+    NAVY,
+  );
   y -= 14;
   text(44, y, data.memberEmail, 9, false, SLATE);
-  text(310, y, "Module: Fitness & Wellness", 9, false, SLATE);
+  text(310, y, `Module: ${data.moduleLabel || "Fitness & Wellness"}`, 9, false, SLATE);
   y -= 14;
-  text(310, y, `Coach: ${data.trainerName}`, 9, false, SLATE);
+  text(310, y, `${data.providerLabel || "Coach"}: ${data.trainerName}`, 9, false, SLATE);
 
   y -= 26;
   line(44, y, 551, y);
@@ -111,13 +133,20 @@ export function generateInvoicePdfBuffer(data: InvoicePdfData): Buffer {
 
   // Service Summary Table Header
   rect(44, y - 6, 507, 22, SOFT_ROSE, true);
-  text(52, y + 1, "FITNESS SERVICE DESCRIPTION", 9, true, DEEP_ROSE);
-  text(315, y + 1, "SESSIONS / VALIDITY", 9, true, DEEP_ROSE);
+  text(52, y + 1, data.serviceHeading || "FITNESS SERVICE DESCRIPTION", 9, true, DEEP_ROSE);
+  text(315, y + 1, data.moduleLabel ? "SCHEDULE / DETAILS" : "SESSIONS / VALIDITY", 9, true, DEEP_ROSE);
   text(468, y + 1, "AMOUNT", 9, true, DEEP_ROSE);
 
   y -= 26;
   text(52, y, data.packageName, 10, true, NAVY);
-  text(315, y, `${data.sessionsLabel} (${data.validityDays} days)`, 9, false, SLATE);
+  text(
+    315,
+    y,
+    data.moduleLabel ? data.sessionsLabel : `${data.sessionsLabel} (${data.validityDays} days)`,
+    9,
+    false,
+    SLATE,
+  );
   text(468, y, formatInr(data.amountMinor, data.currency), 10, true, NAVY);
   y -= 14;
   text(52, y, `Category: ${data.category}  |  Mode: ${data.deliveryMode}`, 9, false, MUTED);
@@ -149,18 +178,25 @@ export function generateInvoicePdfBuffer(data: InvoicePdfData): Buffer {
     ["Gateway / Transaction ID:", `${data.provider} / ${data.providerPaymentId || data.orderId}`],
     ["Payment Date & Time:", formatDate(data.paidAt)],
     ["Booking Reference:", data.bookingId],
-    ["Membership Reference:", data.purchaseId],
-    ["Trainer Acceptance Status:", data.acceptanceStatus],
+    ["Service Reference:", data.purchaseId],
+    [data.acceptanceLabel || "Trainer Acceptance Status:", data.acceptanceStatus],
   ];
   for (const [label, val] of details) {
     text(44, y, label, 9, true, MUTED);
-    text(195, y, val, 9, false, label.includes("Acceptance") ? GREEN : NAVY);
+    text(195, y, val, 9, false, label.includes("Acceptance") || label.includes("Status") ? GREEN : NAVY);
     y -= 15;
   }
 
   // Footer
   line(44, 92, 551, 92);
-  text(44, 76, "Fight D Fear - Authorized Payment Receipt for Fitness & Wellness Membership Purchase", 8, true, NAVY);
+  text(
+    44,
+    76,
+    data.footerText || "Fight D Fear - Authorized Payment Receipt for Fitness & Wellness Membership Purchase",
+    8,
+    true,
+    NAVY,
+  );
   text(44, 62, "Need help? Visit your Member Portal -> Help & Support. Do not share attendance QR codes externally.", 8, false, MUTED);
 
   const stream = ops.join("\n");

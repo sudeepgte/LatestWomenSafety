@@ -2,14 +2,13 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Mail, ArrowLeft, KeyRound, AlertCircle } from "lucide-react";
+import { Mail, ArrowLeft, KeyRound } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
 
 export default function TrainerForgotPasswordPage() {
   const push = useToasts((state) => state.push);
   const [pending, setPending] = useState(false);
-  const [link, setLink] = useState("");
   const [sentEmail, setSentEmail] = useState("");
 
   return (
@@ -25,41 +24,20 @@ export default function TrainerForgotPasswordPage() {
         </p>
       </div>
 
-      {link ? (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 space-y-2">
-          <div className="flex items-center gap-2 font-bold">
-            <AlertCircle className="h-4 w-4 text-amber-600" />
-            <span>Development Reset Link</span>
-          </div>
-          <p className="text-[11px] text-amber-800">
-            For local testing, click below or use this token to reset your trainer password:
-          </p>
-          <Link
-            href={link.replace("/reset-password", "/fitness/trainer/reset-password")}
-            className="block break-all font-mono text-[11px] text-[var(--primary-button)] underline font-bold"
-          >
-            {link.replace("/reset-password", "/fitness/trainer/reset-password")}
-          </Link>
-        </div>
-      ) : null}
-
       <form
         className="space-y-4"
         onSubmit={async (event) => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
-          const email = String(form.get("email")).trim();
+          const email = String(form.get("email")).trim().toLowerCase();
           setPending(true);
           try {
-            const result = await api<{ sent?: boolean; devResetUrl?: string }>("/api/auth/forgot-password", {
+            await api<{ sent?: boolean }>("/api/auth/forgot-password", {
               method: "POST",
-              body: JSON.stringify({ email }),
+              body: JSON.stringify({ email, resetPath: "/fitness/trainer/reset-password" }),
             });
             setSentEmail(email);
-            push("If an account exists, a secure password reset link was created.");
-            if (result.devResetUrl) {
-              setLink(result.devResetUrl);
-            }
+            push("If an account exists, a password reset link has been sent to your email.", "ok");
           } catch (error) {
             push(error instanceof Error ? error.message : "Could not process request.", "err");
           } finally {
@@ -94,9 +72,9 @@ export default function TrainerForgotPasswordPage() {
         </div>
       </form>
 
-      {sentEmail && !link ? (
-        <div className="rounded-xl border border-line bg-slate-50 p-3 text-xs text-muted">
-          Check your inbox at <span className="font-semibold text-[var(--navy)]">{sentEmail}</span>. The link will expire in 30 minutes.
+      {sentEmail ? (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+          Check your inbox at <span className="font-semibold">{sentEmail}</span>. The reset link will expire in 30 minutes.
         </div>
       ) : null}
 

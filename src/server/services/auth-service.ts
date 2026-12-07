@@ -15,8 +15,6 @@ import { sendEmail } from "@/server/services/email-service";
 import { enqueue } from "@/server/services/job-service";
 import { renderOtpEmail } from "@/server/email/otp-template";
 import { renderBrandedEmail, resolveAppOrigin } from "@/server/email/branded-template";
-import { createEmptyEntrepreneurData } from "@/lib/entrepreneur-profile";
-import { createEmptyInvestorData } from "@/lib/investor-profile";
 
 const ROLE_MODULE: Partial<Record<UserRole, ModuleKey>> = {
   DOCTOR: "DOCTORS",
@@ -570,6 +568,13 @@ export async function registerLawyerAccount(input: {
   }
 
   const cleanBarId = input.barCouncilId.trim().toUpperCase();
+  const existingBar = await prisma.lawyerProfile.findFirst({
+    where: { barCouncilId: { equals: cleanBarId, mode: "insensitive" } },
+    select: { id: true },
+  });
+  if (existingBar) {
+    throw new AppError("An account with this Bar Council Enrollment ID already exists.", 409, "BAR_ID_IN_USE");
+  }
   const passwordHash = await hashPassword(input.password);
 
   const user = await prisma.$transaction(async (tx) => {
@@ -665,7 +670,11 @@ export async function registerLawyerAccount(input: {
   return {
     userId: user.id,
     email: user.email,
-    message: "Your lawyer account has been created successfully. You can now log in using your registered email address and password.",
+    name: user.name,
+    phone: cleanPhone,
+    barCouncilId: cleanBarId,
+    emailVerified: true,
+    message: "Your lawyer account has been created successfully. Complete your professional profile and submit your credentials for administrator verification to activate your Lawyer Portal.",
   };
 }
 
@@ -1651,10 +1660,17 @@ export async function loginAccount(identifier: string, password: string, ip: str
   return { user: toPublicUser(user) };
 }
 
-export async function forgotPassword(email: string) {
+export async function forgotPassword(
+  email: string,
+  options?: { resetPath?: string; origin?: string },
+) {
   await rateLimit(`forgot:${email.toLowerCase()}`, 5, 15 * 60 * 1000);
   const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
   if (!user) return { sent: true };
+
+  // Remove any previously issued reset tokens so only the latest link is valid.
+  await prisma.passwordResetToken.deleteMany({ where: { userId: user.id } });
+
   const token = randomToken();
   await prisma.passwordResetToken.create({
     data: {
@@ -1663,7 +1679,16 @@ export async function forgotPassword(email: string) {
       expiresAt: new Date(Date.now() + 30 * 60 * 1000),
     },
   });
-  const link = `${resolveAppOrigin()}/reset-password?token=${token}`;
+
+  const baseOrigin = (options?.origin || resolveAppOrigin()).replace(/\/+$/, "");
+  const defaultPath =
+    user.role === "DOCTOR"
+      ? "/doctors/reset-password"
+      : user.role === "FITNESS_TRAINER"
+        ? "/fitness/trainer/reset-password"
+        : "/reset-password";
+  const resetPath = options?.resetPath || defaultPath;
+  const link = `${baseOrigin}${resetPath}?token=${token}`;
   const resetEmail = renderBrandedEmail({
     subject: "Reset your Fight D Fear password",
     moduleName: "Account Security",
@@ -1681,14 +1706,18 @@ export async function forgotPassword(email: string) {
       "If you did not request a password reset, you can safely ignore this email — your password will remain unchanged.",
     ],
   });
-  await enqueue("EMAIL", {
+  const result = await sendEmail({
     to: user.email,
     subject: resetEmail.subject,
     body: resetEmail.text,
     html: resetEmail.html,
     attachments: [resetEmail.attachment],
   });
-  return { sent: true, ...devExtras({ devResetUrl: link }) };
+  if (!result.delivered && process.env.APP_ENV === "production") {
+    await prisma.passwordResetToken.deleteMany({ where: { userId: user.id } }).catch(() => {});
+    throw new AppError("Email service is not configured. Please contact support.", 503, "SMTP_NOT_CONFIGURED");
+  }
+  return { sent: true, delivered: result.delivered };
 }
 
 export async function resetPassword(token: string, password: string) {

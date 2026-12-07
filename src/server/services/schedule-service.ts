@@ -22,6 +22,7 @@ export async function openSlots(
   options?: {
     bufferMinutes?: number;
     breakRange?: { startMinute: number; endMinute: number } | null;
+    blockedDates?: Iterable<string>;
     limit?: number;
   },
 ) {
@@ -33,6 +34,7 @@ export async function openSlots(
     busy: busy.map((item) => ({ start: item.startsAt, end: item.endsAt })),
     bufferMinutes: options?.bufferMinutes,
     breakRange: options?.breakRange,
+    blockedDates: options?.blockedDates,
   });
   return generated.slice(0, options?.limit ?? 200);
 }
@@ -52,6 +54,7 @@ export async function bookFixedSlot(input: {
   slotOptions?: {
     bufferMinutes?: number;
     breakRange?: { startMinute: number; endMinute: number } | null;
+    blockedDates?: Iterable<string>;
     limit?: number;
   };
 }) {
@@ -74,6 +77,7 @@ export async function bookFixedSlot(input: {
     mode: input.mode,
     idempotencyKey: input.idempotencyKey,
     meetingLink: input.meetingLink,
+    bufferMinutes: input.slotOptions?.bufferMinutes,
   });
 }
 

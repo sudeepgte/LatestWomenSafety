@@ -5,6 +5,7 @@ import { MemberShell } from "@/components/layout/member-shell";
 import { DOCTOR_LOCKED_WHEN_NOT_APPROVED, doctorNav, doctorNavGroups } from "@/features/doctors/nav";
 import { prisma } from "@/server/database/prisma";
 import { isDoctorProfileComplete, type DoctorProfessionalData } from "@/lib/doctor-profile";
+import { RealtimeCallProvider } from "@/components/chat/realtime-call-provider";
 
 export const dynamic = "force-dynamic";
 
@@ -87,7 +88,7 @@ export default async function MemberLayout({ children }: { children: React.React
         unreadMessages={unreadMessages}
         unreadNotifications={unreadNotifications}
       >
-        {children}
+        <RealtimeCallProvider currentUserId={user.id}>{children}</RealtimeCallProvider>
       </MemberShell>
     );
   }
@@ -104,7 +105,7 @@ export default async function MemberLayout({ children }: { children: React.React
         { href: "/notifications", label: "Notifications" },
       ]}
     >
-      {children}
+      <RealtimeCallProvider currentUserId={user.id}>{children}</RealtimeCallProvider>
     </DashboardShell>
   );
 }

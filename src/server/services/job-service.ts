@@ -1,7 +1,7 @@
 import { Queue, Worker, type Queue as QueueType, type Worker as WorkerType } from "bullmq";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/server/database/prisma";
-import { getBullRedis } from "@/server/redis/client";
+import { commandRedis, getBullRedis } from "@/server/redis/client";
 import { sendEmail } from "@/server/services/email-service";
 
 const QUEUE_NAME = "fight-d-fear";
@@ -30,7 +30,11 @@ function duplicateJob(error: unknown) {
 export async function enqueue(type: string, payload: JobPayload, runAt = new Date(), options?: EnqueueOptions) {
   const jobId = options?.jobId;
   const queue = getQueue();
-  if (queue) {
+  const bullConnection = queue ? getBullRedis() : null;
+  const redisReady = bullConnection
+    ? bullConnection.status === "ready" || Boolean(await commandRedis())
+    : false;
+  if (queue && redisReady) {
     try {
       const delay = Math.max(0, runAt.getTime() - Date.now());
       await queue.add(type, payload, {

@@ -199,3 +199,56 @@ button:disabled { opacity: 0.6; cursor: not-allowed; }
     scroll-behavior: auto !important;
   }
 }
+
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@media print {
+  html, body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  aside,
+  header,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+
+  main,
+  section {
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+  }
+
+  #prescription-print-sheet {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
+  #prescription-print-sheet table {
+    page-break-inside: auto;
+  }
+
+  #prescription-print-sheet thead {
+    display: table-header-group;
+  }
+
+  #prescription-print-sheet tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

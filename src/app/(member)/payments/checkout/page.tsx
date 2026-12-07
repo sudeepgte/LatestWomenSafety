@@ -1,9 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
-import { CheckCircle2 } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  Building2,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  FileDown,
+  Loader2,
+  Lock,
+  ShieldCheck,
+  XCircle,
+} from "lucide-react";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
 
@@ -14,18 +26,28 @@ type Order = {
   currency: string;
   provider: string;
   providerOrderId?: string | null;
+  providerPaymentId?: string | null;
   razorpayKeyId?: string | null;
   status: string;
   sandboxProof: string | null;
   booking?: {
     id: string;
     startsAt: string;
+    endsAt: string;
+    status: string;
     mode: string | null;
     provider: {
       name: string;
-      doctorProfile?: { specialization: string; clinicAddress: string; city: string } | null;
+      doctorProfile?: { specialization: string; clinicName?: string; clinicAddress: string; city: string } | null;
       lawyerProfile?: { practiceAreas: string; officeAddress: string; city: string } | null;
     };
+  } | null;
+  doctorSummary?: {
+    avatarFileId: string | null;
+    clinicName: string | null;
+    autoConfirm: boolean;
+    verificationStatus: string;
+    holdExpiresAt: string | null;
   } | null;
   fitnessSummary?: {
     referenceType: string;
@@ -50,6 +72,8 @@ type Order = {
   } | null;
 };
 
+type PaymentOutcome = "NONE" | "VERIFYING" | "SUCCESS" | "FAILED" | "CANCELLED";
+
 declare global {
   interface Window {
     Razorpay?: new (options: Record<string, unknown>) => {
@@ -71,53 +95,122 @@ function loadRazorpayScript(): Promise<boolean> {
   });
 }
 
+function humanMode(mode: string | null | undefined): string {
+  if (mode === "VIDEO") return "Video Consultation";
+  if (mode === "AUDIO") return "Audio Consultation";
+  if (mode === "CHAT") return "Chat Consultation";
+  if (mode === "ONLINE") return "Online Consultation";
+  return "In-Person Consultation";
+}
+
+function humanPaymentStatus(status: string | undefined): string {
+  if (!status) return "Unavailable";
+  if (status === "CREATED" || status === "PENDING") return "Awaiting Payment";
+  if (status === "PAID") return "Payment Successful";
+  if (status === "FAILED") return "Payment Failed";
+  if (status === "REFUNDED") return "Refunded";
+  if (status === "PARTIALLY_REFUNDED") return "Partially Refunded";
+  return status;
+}
+
+function humanBookingStatus(status: string | undefined, autoConfirm?: boolean): string {
+  if (status === "CONFIRMED") return "Appointment Confirmed";
+  if (status === "PENDING") return "Awaiting Doctor Confirmation";
+  if (status === "CANCELLED") return "Reservation Cancelled";
+  if (status === "REFUNDED") return "Refunded";
+  if (status === "PENDING_PAYMENT") return "Awaiting Payment";
+  return autoConfirm === false ? "Awaiting Doctor Confirmation" : "Appointment Confirmed";
+}
+
+function formatIstDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(iso));
+}
+
+function formatIstTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(iso));
+}
+
+function initialsOf(name: string): string {
+  return name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || "")
+    .join("");
+}
+
 function CheckoutForm() {
+  const router = useRouter();
   const params = useSearchParams();
   const orderId = params.get("orderId") || "";
   const push = useToasts((state) => state.push);
+
   const [order, setOrder] = useState<Order | null>(null);
-  const [message, setMessage] = useState(orderId ? "Loading payment details…" : "This checkout needs an order.");
+  const [loading, setLoading] = useState(Boolean(orderId));
+  const [loadError, setLoadError] = useState<string | null>(
+    orderId ? null : "This checkout requires a valid order reference.",
+  );
   const [pending, setPending] = useState(false);
-  const [successModalOpen, setSuccessModalOpen] = useState(false);
+  const [outcome, setOutcome] = useState<PaymentOutcome>("NONE");
+  const [outcomeMessage, setOutcomeMessage] = useState<string>("");
+  const [cancelling, setCancelling] = useState(false);
+
+  const fetchOrder = useCallback(async () => {
+    if (!orderId) return null;
+    try {
+      const result = await api<Order>(`/api/payments/orders/${orderId}`);
+      setOrder(result);
+      setLoadError(null);
+      return result;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "This payment order could not be loaded for your account.";
+      setLoadError(msg);
+      return null;
+    } finally {
+      setLoading(false);
+    }
+  }, [orderId]);
 
   useEffect(() => {
     if (!orderId) return;
-    let cancelled = false;
-    api<Order>(`/api/payments/orders/${orderId}`)
-      .then((result) => {
-        if (!cancelled) {
-          setOrder(result);
-          setMessage(result.status === "PAID" ? "This order is already paid." : "Review the amount, then continue.");
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setMessage("This payment order could not be loaded for your account.");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [orderId]);
+    void fetchOrder();
+  }, [orderId, fetchOrder]);
 
   const sandbox = order?.provider === "SANDBOX";
   const razorpay = order?.provider === "RAZORPAY";
+  const isTestMode = Boolean(order?.razorpayKeyId?.startsWith("rzp_test_"));
+  const isPaid = order?.status === "PAID";
+  const isExpired = order?.booking?.status === "CANCELLED";
 
-  const whenDate = order?.booking?.startsAt
-    ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeZone: "Asia/Kolkata" }).format(
-        new Date(order.booking.startsAt),
-      )
-    : null;
-  const whenTime = order?.booking?.startsAt
-    ? new Intl.DateTimeFormat("en-IN", { timeStyle: "short", timeZone: "Asia/Kolkata" }).format(
-        new Date(order.booking.startsAt),
-      )
-    : null;
+  const durationMinutes =
+    order?.booking?.startsAt && order?.booking?.endsAt
+      ? Math.max(
+          10,
+          Math.round(
+            (new Date(order.booking.endsAt).getTime() - new Date(order.booking.startsAt).getTime()) / 60000,
+          ),
+        )
+      : 30;
 
   async function handleRazorpayCheckout() {
-    if (!order?.providerOrderId || !order.razorpayKeyId) {
-      push("Razorpay order is not initialized.", "err");
+    if (!order || pending || isPaid || isExpired) return;
+    if (!order.providerOrderId || !order.razorpayKeyId) {
+      push("Razorpay order is not initialized. Please refresh.", "err");
       return;
     }
     setPending(true);
+    setOutcome("NONE");
     const loaded = await loadRazorpayScript();
     if (!loaded || !window.Razorpay) {
       setPending(false);
@@ -131,64 +224,101 @@ function CheckoutForm() {
       name: "Fight D Fear",
       description: `Consultation with ${order.booking?.provider.name || "Doctor"}`,
       order_id: order.providerOrderId,
+      theme: { color: "#F43F5E" },
       handler: async (response: {
         razorpay_order_id: string;
         razorpay_payment_id: string;
         razorpay_signature: string;
       }) => {
+        setOutcome("VERIFYING");
+        setOutcomeMessage("Verifying your payment.");
         try {
-          await api("/api/payments/razorpay/verify", {
-            method: "POST",
-            body: JSON.stringify({
-              orderId: order.id,
-              razorpayOrderId: response.razorpay_order_id,
-              razorpayPaymentId: response.razorpay_payment_id,
-              razorpaySignature: response.razorpay_signature,
-            }),
-          });
-          setOrder({ ...order, status: "PAID" });
-          setMessage("Payment verified and appointment confirmed.");
-          setSuccessModalOpen(true);
+          await api<{ status: string; providerPaymentId?: string; bookingStatus?: string | null }>(
+            "/api/payments/razorpay/verify",
+            {
+              method: "POST",
+              body: JSON.stringify({
+                orderId: order.id,
+                razorpayOrderId: response.razorpay_order_id,
+                razorpayPaymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature,
+              }),
+            },
+          );
+          await fetchOrder();
+          setOutcome("SUCCESS");
         } catch (err) {
-          push(err instanceof Error ? err.message : "Payment verification failed.", "err");
+          const msg = err instanceof Error ? err.message : "Payment verification failed.";
+          await fetchOrder();
+          setOutcomeMessage(msg);
+          setOutcome("FAILED");
         } finally {
           setPending(false);
         }
       },
       modal: {
-        ondismiss: () => setPending(false),
+        ondismiss: () => {
+          setPending(false);
+          setOutcome((current) => {
+            if (current === "VERIFYING" || current === "SUCCESS" || current === "FAILED") return current;
+            setOutcomeMessage("Your payment was not completed. Your slot remains held briefly until the reservation expires.");
+            return "CANCELLED";
+          });
+        },
       },
     });
     rzp.on("payment.failed", (resp) => {
       setPending(false);
-      push(resp.error?.description || "Payment failed. Please try again.", "err");
+      setOutcomeMessage(resp.error?.description || "Your payment could not be processed. Please try again.");
+      setOutcome("FAILED");
     });
     rzp.open();
   }
 
   async function handleSandboxConfirm() {
-    if (!order?.sandboxProof) return;
+    if (!order?.sandboxProof || pending || isPaid) return;
     setPending(true);
+    setOutcome("VERIFYING");
+    setOutcomeMessage("Verifying your payment.");
     try {
       await api("/api/payments/sandbox/confirm", {
         method: "POST",
         body: JSON.stringify({ orderId, proof: order.sandboxProof }),
       });
-      push("Payment confirmed.", "ok");
-      setOrder({ ...order, status: "PAID" });
-      setMessage(order.module === "FITNESS" ? "Payment recorded. Open your fitness workspace for the booking status." : "Booking confirmed!");
-      setSuccessModalOpen(true);
+      await fetchOrder();
+      setOutcome("SUCCESS");
     } catch (error) {
-      push(error instanceof Error ? error.message : "Payment failed.", "err");
+      setOutcomeMessage(error instanceof Error ? error.message : "Payment failed.");
+      setOutcome("FAILED");
     } finally {
       setPending(false);
+    }
+  }
+
+  async function handleCancelReservation() {
+    if (!order?.booking?.id || cancelling) return;
+    setCancelling(true);
+    try {
+      await api(`/api/bookings/${order.booking.id}/cancel`, {
+        method: "POST",
+        body: JSON.stringify({ reason: "Reservation cancelled by member at checkout" }),
+      });
+      push("Reservation cancelled.", "ok");
+      router.push("/doctors");
+    } catch (error) {
+      push(error instanceof Error ? error.message : "Could not cancel reservation.", "err");
+    } finally {
+      setCancelling(false);
     }
   }
 
   const isEventOrder = order?.module === "EVENTS";
   const isFitnessOrder = !isEventOrder && (order?.module === "FITNESS" || Boolean(order?.fitnessSummary));
   const isMartialOrder = !isEventOrder && (order?.module === "MARTIAL_ARTS" || Boolean(order?.martialSummary));
-  const isLawyerOrder = !isEventOrder && !isFitnessOrder && !isMartialOrder && (order?.module === "LAWYERS" || Boolean(order?.booking?.provider.lawyerProfile));
+  const isLawyerOrder =
+    !isEventOrder && !isFitnessOrder && !isMartialOrder && (order?.module === "LAWYERS" || Boolean(order?.booking?.provider.lawyerProfile));
+  const isDoctorOrder = order?.module === "DOCTORS" && Boolean(order?.booking);
+
   const providerTitle = isMartialOrder ? "Centre" : isFitnessOrder ? "Coach" : isLawyerOrder ? "Advocate" : "Doctor";
   const specialtyLabel = isMartialOrder
     ? order?.martialSummary?.discipline
@@ -197,6 +327,7 @@ function CheckoutForm() {
       : isLawyerOrder
         ? order?.booking?.provider.lawyerProfile?.practiceAreas
         : order?.booking?.provider.doctorProfile?.specialization;
+
   const appointmentsHref = isEventOrder
     ? "/women-events/my-registrations"
     : isMartialOrder
@@ -206,196 +337,555 @@ function CheckoutForm() {
         : isLawyerOrder
           ? "/lawyers/consultations"
           : "/doctors/myAppointments";
-  const successTitle = isEventOrder
-    ? "Event Tickets Booked Successfully!"
-    : isMartialOrder
-      ? "Enrollment Confirmed Successfully!"
-      : isFitnessOrder
-        ? order?.fitnessSummary?.acceptanceRequired
-          ? "Payment recorded"
-          : "Fitness purchase recorded"
-        : "Appointment Booked Successfully!";
-  const successBody = isEventOrder
-    ? "Your event registration and payment are confirmed. Your QR ticket is now available in My Event Tickets."
-    : isMartialOrder
-      ? `Your martial arts enrollment payment for ${order?.martialSummary?.batchName || "your batch"} at ${order?.martialSummary?.centreName || "the centre"} is verified and your seat is active.`
-      : isFitnessOrder
-        ? order?.fitnessSummary?.acceptanceRequired
-          ? "Payment is confirmed. This session stays pending until the coach accepts it."
-          : "Payment is confirmed and your fitness purchase was updated."
-        : `Your appointment has been successfully booked and payment has been received. Your ${providerTitle.toLowerCase()} has been notified about your appointment.`;
+
+  const canDownloadInvoice =
+    isPaid &&
+    ((isFitnessOrder && order?.fitnessSummary?.referenceType === "FITNESS_PACKAGE") ||
+      isMartialOrder ||
+      isDoctorOrder);
+
+  const autoConfirmed =
+    order?.booking?.status === "CONFIRMED" ||
+    (order?.booking?.status !== "PENDING" && order?.doctorSummary?.autoConfirm !== false);
+
+  const amountText = order ? `₹${(order.amountMinor / 100).toFixed(2)}` : "—";
+
+  if (loading) {
+    return (
+      <div className="mx-auto flex max-w-5xl items-center justify-center rounded-3xl border border-slate-200 bg-white p-12 shadow-xs">
+        <div className="flex items-center gap-3 text-sm font-semibold text-[#0F172A]">
+          <Loader2 className="h-5 w-5 animate-spin text-[#F43F5E]" />
+          <span>Loading your appointment &amp; payment details…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError || !order) {
+    return (
+      <div className="mx-auto max-w-xl rounded-3xl border border-rose-200 bg-white p-8 text-center shadow-xs">
+        <XCircle className="mx-auto h-10 w-10 text-[#DC2626]" />
+        <h1 className="mt-3 text-xl font-bold text-[#0F172A]">Payment Order Unavailable</h1>
+        <p className="mt-2 text-sm text-slate-600">{loadError || "Could not load this checkout session."}</p>
+        <Link
+          href="/doctors"
+          className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#F43F5E] px-5 text-sm font-bold text-white hover:bg-[#E11D48]"
+        >
+          Browse Doctors
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <>
-      <section className="mx-auto grid max-w-5xl gap-4 lg:grid-cols-2">
-        <article className="surface p-6">
-          <p className="text-xs font-bold tracking-[0.16em] text-[var(--primary-button)]">BOOKING SUMMARY</p>
-          <h1 className="page-title mt-2">Checkout</h1>
-          {order?.booking ? (
-            <dl className="mt-5 grid gap-3 text-sm">
-              <div>
-                <dt className="text-muted">{providerTitle}</dt>
-                <dd className="font-semibold">{order.booking.provider.name}</dd>
+      <div className="mx-auto max-w-5xl space-y-6">
+        {/* Top Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#F43F5E]">
+              SECURE HEALTHCARE CHECKOUT
+            </p>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl">
+              Complete Your Appointment Payment
+            </h1>
+          </div>
+          <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-[#ECFDF5] px-3.5 py-1.5 text-xs font-bold text-[#059669]">
+            <Lock className="h-3.5 w-3.5" />
+            <span>256-Bit Encrypted Checkout</span>
+          </div>
+        </div>
+
+        {/* Two-Column Desktop / Single-Column Mobile Layout */}
+        <section className="grid gap-6 lg:grid-cols-[1.15fr_0.85fr]">
+          {/* Left Column: Appointment / Service Summary */}
+          <article className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+              <h2 className="text-base font-bold text-[#0F172A]">Appointment Summary</h2>
+              {order.booking ? (
+                <span className="rounded-full border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-600">
+                  Ref: {order.booking.id.slice(0, 12)}
+                </span>
+              ) : null}
+            </div>
+
+            {order.booking ? (
+              <div className="mt-5 space-y-5">
+                {/* Doctor / Provider Identity Card */}
+                <div className="flex items-start gap-4 rounded-2xl border border-[#FECDD3]/70 bg-[#FFF1F2]/50 p-4">
+                  {order.doctorSummary?.avatarFileId ? (
+                    <img
+                      src={`/api/files/${order.doctorSummary.avatarFileId}`}
+                      alt={order.booking.provider.name}
+                      className="h-16 w-16 shrink-0 rounded-2xl border border-rose-200 object-cover shadow-xs"
+                    />
+                  ) : (
+                    <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-[#0F172A] text-lg font-extrabold text-white">
+                      {initialsOf(order.booking.provider.name)}
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-lg font-extrabold text-[#0F172A]">{order.booking.provider.name}</h3>
+                      {isDoctorOrder ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-bold text-[#059669]">
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          <span>{order.doctorSummary?.verificationStatus || "Verified Practitioner"}</span>
+                        </span>
+                      ) : null}
+                    </div>
+                    {specialtyLabel ? (
+                      <p className="mt-0.5 text-xs font-bold uppercase tracking-wider text-[#F43F5E]">
+                        {specialtyLabel}
+                      </p>
+                    ) : null}
+                    {order.booking.provider.doctorProfile ? (
+                      <p className="mt-1.5 flex items-start gap-1.5 text-xs text-slate-600">
+                        <Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <span>
+                          {order.doctorSummary?.clinicName || order.booking.provider.doctorProfile.clinicName
+                            ? `${order.doctorSummary?.clinicName || order.booking.provider.doctorProfile.clinicName}, `
+                            : ""}
+                          {order.booking.provider.doctorProfile.clinicAddress},{" "}
+                          {order.booking.provider.doctorProfile.city}
+                        </span>
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* Consultation Details Grid */}
+                <dl className="grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-3.5">
+                    <dt className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      <Calendar className="h-3.5 w-3.5 text-[#F43F5E]" />
+                      <span>Appointment Date</span>
+                    </dt>
+                    <dd className="mt-1 text-sm font-bold text-[#0F172A]">
+                      {formatIstDate(order.booking.startsAt)}
+                    </dd>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-3.5">
+                    <dt className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      <Clock className="h-3.5 w-3.5 text-[#F43F5E]" />
+                      <span>Time &amp; Duration</span>
+                    </dt>
+                    <dd className="mt-1 text-sm font-bold text-[#0F172A]">
+                      {formatIstTime(order.booking.startsAt)} – {formatIstTime(order.booking.endsAt)} ({durationMinutes}{" "}
+                      min)
+                    </dd>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-3.5">
+                    <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      Consultation Mode
+                    </dt>
+                    <dd className="mt-1 text-sm font-bold text-[#0F172A]">{humanMode(order.booking.mode)}</dd>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-3.5">
+                    <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      Appointment Reference
+                    </dt>
+                    <dd className="mt-1 truncate font-mono text-xs font-semibold text-[#0F172A]">
+                      {order.booking.id}
+                    </dd>
+                  </div>
+                </dl>
+
+                {/* Cancellation & Refund Policy */}
+                <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-4 text-xs leading-relaxed text-slate-600">
+                  <p className="font-bold text-[#0F172A]">Cancellation &amp; Refund Policy</p>
+                  <p className="mt-1">
+                    Rescheduling or cancellation is supported directly from your Appointments dashboard according to the
+                    platform cancellation window. If the doctor declines a pending request, a full refund is initiated
+                    automatically.
+                  </p>
+                </div>
               </div>
-              {specialtyLabel ? (
+            ) : order.martialSummary ? (
+              <dl className="mt-5 grid gap-3 text-sm">
                 <div>
-                  <dt className="text-muted">{isLawyerOrder ? "Practice Areas" : "Specialization"}</dt>
-                  <dd className="font-semibold">{specialtyLabel}</dd>
+                  <dt className="text-muted">Martial Arts Centre</dt>
+                  <dd className="font-semibold">
+                    {order.martialSummary.centreName} ({order.martialSummary.centreCity})
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Program &amp; Batch</dt>
+                  <dd className="font-semibold">
+                    {order.martialSummary.batchName} · {order.martialSummary.discipline}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Training Mode</dt>
+                  <dd className="font-semibold">{order.martialSummary.trainingMode}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Fee Breakdown (Initial Cycle)</dt>
+                  <dd className="font-semibold">
+                    Monthly ₹{(order.martialSummary.monthlyFeeMinor / 100).toFixed(2)} + One-time Admission ₹
+                    {(order.martialSummary.admissionFeeMinor / 100).toFixed(2)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Enrollment Reference</dt>
+                  <dd className="font-mono text-xs">{order.martialSummary.reference}</dd>
+                </div>
+              </dl>
+            ) : (
+              <p className="mt-4 text-sm text-slate-600">
+                Order details appear when the payment belongs to your account.
+              </p>
+            )}
+          </article>
+
+          {/* Right Column: Payment Summary */}
+          <article className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7 flex flex-col justify-between">
+            <div className="space-y-5">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+                <h2 className="text-base font-bold text-[#0F172A]">Payment Summary</h2>
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-bold ${
+                    isPaid
+                      ? "border border-emerald-200 bg-[#ECFDF5] text-[#059669]"
+                      : isExpired || order.status === "FAILED"
+                        ? "border border-rose-200 bg-[#FFF1F2] text-[#DC2626]"
+                        : "border border-amber-200 bg-amber-50 text-amber-800"
+                  }`}
+                >
+                  {isExpired ? "Reservation Expired" : humanPaymentStatus(order.status)}
+                </span>
+              </div>
+
+              {/* Fee Breakdown */}
+              <dl className="space-y-3 text-sm">
+                <div className="flex items-center justify-between">
+                  <dt className="text-slate-600">Consultation Fee</dt>
+                  <dd className="font-semibold text-[#0F172A]">{amountText}</dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="text-slate-600">Platform &amp; Processing Charges</dt>
+                  <dd className="font-semibold text-[#059669]">₹0.00</dd>
+                </div>
+                <div className="flex items-center justify-between border-t border-slate-200 pt-3">
+                  <dt className="text-base font-extrabold text-[#0F172A]">Final Payable Amount</dt>
+                  <dd className="text-2xl font-black text-[#0F172A]">{amountText}</dd>
+                </div>
+              </dl>
+
+              {/* Razorpay / Sandbox Info */}
+              {razorpay ? (
+                <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-4 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
+                      <CreditCard className="h-4 w-4 text-[#F43F5E]" />
+                      <span>Razorpay Standard Checkout</span>
+                    </span>
+                    {isTestMode ? (
+                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                        TEST MODE
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-xs leading-relaxed text-slate-600">
+                    Supports UPI, Credit &amp; Debit Cards, Net Banking, and Wallets. Payment is confirmed only after
+                    server-side signature and capture verification.
+                  </p>
+                </div>
+              ) : sandbox ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+                  Development sandbox payment mode for this service module.
                 </div>
               ) : null}
-              <div>
-                <dt className="text-muted">Consultation Mode</dt>
-                <dd className="font-semibold">{order.booking.mode || "In person"}</dd>
-              </div>
-              <div>
-                <dt className="text-muted">Date & Time</dt>
-                <dd className="font-semibold">
-                  {whenDate} · {whenTime}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted">Appointment ID</dt>
-                <dd className="font-mono text-xs">{order.booking.id}</dd>
-              </div>
-            </dl>
-          ) : order?.martialSummary ? (
-            <dl className="mt-5 grid gap-3 text-sm">
-              <div>
-                <dt className="text-muted">Martial Arts Centre</dt>
-                <dd className="font-semibold">{order.martialSummary.centreName} ({order.martialSummary.centreCity})</dd>
-              </div>
-              <div>
-                <dt className="text-muted">Program &amp; Batch</dt>
-                <dd className="font-semibold">{order.martialSummary.batchName} · {order.martialSummary.discipline}</dd>
-              </div>
-              <div>
-                <dt className="text-muted">Training Mode</dt>
-                <dd className="font-semibold">{order.martialSummary.trainingMode}</dd>
-              </div>
-              <div>
-                <dt className="text-muted">Fee Breakdown (Initial Cycle)</dt>
-                <dd className="font-semibold">
-                  Monthly ₹{(order.martialSummary.monthlyFeeMinor / 100).toFixed(2)} + One-time Admission ₹{(order.martialSummary.admissionFeeMinor / 100).toFixed(2)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-muted">Enrollment Reference</dt>
-                <dd className="font-mono text-xs">{order.martialSummary.reference}</dd>
-              </div>
-            </dl>
-          ) : (
-            <p className="mt-4 text-sm text-muted">Order details appear when the payment belongs to your account.</p>
-          )}
-        </article>
 
-        <article className="surface p-6">
-          <h2 className="text-lg font-semibold">Payment</h2>
-          {sandbox ? (
-            <p className="mt-3 rounded-xl border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3 text-sm text-[var(--warning)]">
-              Development sandbox payment mode. Real Razorpay keys are not set in `.env`.
-            </p>
-          ) : null}
-          {razorpay ? (
-            <p className="mt-3 text-sm text-muted">
-              Pay securely via Razorpay. Your appointment is confirmed only after backend signature verification.
-            </p>
-          ) : null}
-          <p className="mt-4 text-sm text-muted">Status</p>
-          <p className="font-semibold">{order?.status || "Unavailable"}</p>
-          <p className="mt-4 text-sm text-muted">Final Payable Amount</p>
-          <p className="text-3xl font-bold text-[var(--navy)]">
-            {order ? `₹${(order.amountMinor / 100).toFixed(2)}` : "—"}
-          </p>
-          <p className="mt-2 text-sm text-muted">{message}</p>
-          <button
-            className="bg-brand mt-5 w-full min-h-[44px]"
-            type="button"
-            disabled={pending || !order || order.status === "PAID" || (!sandbox && !razorpay)}
-            onClick={() => (razorpay ? void handleRazorpayCheckout() : void handleSandboxConfirm())}
-          >
-            {pending
-              ? "Processing…"
-              : !order
-                ? "Loading payment…"
-                : order.status === "PAID"
-                  ? "Paid"
-                  : razorpay
-                    ? "Pay with Razorpay"
-                    : "Confirm Sandbox Payment"}
-          </button>
-        </article>
-      </section>
+              {/* Reservation Expiry */}
+              {order.doctorSummary?.holdExpiresAt && !isPaid && !isExpired ? (
+                <p className="text-xs font-medium text-slate-600">
+                  Reservation held until{" "}
+                  <strong className="text-[#0F172A]">{formatIstTime(order.doctorSummary.holdExpiresAt)} IST</strong>.
+                  Please complete payment before expiry.
+                </p>
+              ) : null}
 
-      {successModalOpen && order ? (
+              {isExpired ? (
+                <div className="rounded-2xl border border-rose-200 bg-[#FFF1F2] p-4 text-xs font-medium text-[#DC2626]">
+                  This appointment reservation has expired. Please return to the doctor&apos;s profile and choose an
+                  available slot.
+                </div>
+              ) : null}
+            </div>
+
+            <div className="mt-6 space-y-3">
+              {isPaid ? (
+                <div className="space-y-2.5">
+                  {canDownloadInvoice ? (
+                    <a
+                      href={`/api/payments/orders/${order.id}/invoice`}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-4 text-sm font-bold text-[#E11D48] transition hover:bg-[#FFE4E6]"
+                    >
+                      <FileDown className="h-4 w-4" />
+                      <span>Download Invoice (PDF)</span>
+                    </a>
+                  ) : null}
+                  <Link
+                    href={appointmentsHref}
+                    className="inline-flex min-h-[46px] w-full items-center justify-center rounded-xl bg-[#059669] px-5 text-sm font-bold text-white shadow-sm transition hover:bg-[#047857]"
+                  >
+                    View My Appointment
+                  </Link>
+                </div>
+              ) : isExpired ? (
+                <Link
+                  href="/doctors"
+                  className="inline-flex min-h-[46px] w-full items-center justify-center rounded-xl bg-[#F43F5E] px-5 text-sm font-bold text-white shadow-sm transition hover:bg-[#E11D48]"
+                >
+                  Select Another Appointment Slot
+                </Link>
+              ) : (
+                <>
+                  <button
+                    className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#F43F5E] px-5 text-sm font-bold text-white shadow-sm transition hover:bg-[#E11D48] disabled:cursor-not-allowed disabled:opacity-50"
+                    type="button"
+                    disabled={pending || (!sandbox && !razorpay)}
+                    onClick={() => (razorpay ? void handleRazorpayCheckout() : void handleSandboxConfirm())}
+                  >
+                    {pending ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Processing Payment…</span>
+                      </>
+                    ) : razorpay ? (
+                      <>
+                        <Lock className="h-4 w-4" />
+                        <span>Pay {amountText} Securely</span>
+                      </>
+                    ) : (
+                      <span>Confirm Sandbox Payment ({amountText})</span>
+                    )}
+                  </button>
+                  {order.booking ? (
+                    <button
+                      type="button"
+                      disabled={cancelling || pending}
+                      onClick={() => void handleCancelReservation()}
+                      className="inline-flex min-h-[42px] w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      {cancelling ? "Cancelling Reservation…" : "Cancel Reservation"}
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </div>
+          </article>
+        </section>
+      </div>
+
+      {/* 1. Payment Verification Pending Modal */}
+      {outcome === "VERIFYING" ? (
         <div
           role="dialog"
           aria-modal="true"
-          aria-labelledby="appointment-booked-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f172a]/55 p-4 backdrop-blur-xs"
+          aria-labelledby="payment-verifying-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4 backdrop-blur-xs"
         >
-          <div className="surface w-full max-w-md rounded-2xl border border-emerald-200 bg-white p-6 shadow-2xl">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
-              <CheckCircle2 className="h-7 w-7" />
+          <div className="w-full max-w-sm rounded-3xl border border-slate-200 bg-white p-7 text-center shadow-2xl">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#FFF1F2]">
+              <Loader2 className="h-8 w-8 animate-spin text-[#F43F5E]" />
             </div>
-            <h2 id="appointment-booked-title" className="mt-4 text-center text-xl font-bold text-[var(--navy)]">
-              {successTitle}
+            <h2 id="payment-verifying-title" className="mt-4 text-lg font-extrabold text-[#0F172A]">
+              Verifying your payment.
             </h2>
-            <p className="mt-2 text-center text-sm leading-6 text-[var(--text-gray)]">
-              {successBody}
+            <p className="mt-1.5 text-sm text-slate-600">
+              Please wait while we securely verify your transaction with Razorpay. Do not close or refresh this window.
             </p>
-            <dl className="mt-4 space-y-1.5 rounded-xl border border-line bg-[#f8fafc] p-3.5 text-xs">
+          </div>
+        </div>
+      ) : null}
+
+      {/* 2. Payment Success Modal */}
+      {outcome === "SUCCESS" ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="payment-success-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4 backdrop-blur-xs animate-in fade-in duration-200"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-emerald-200 bg-white p-6 shadow-2xl animate-in zoom-in-95 fade-in duration-200">
+            <div className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#ECFDF5]">
+              <span className="absolute inset-0 rounded-full bg-emerald-400/20 animate-ping" />
+              <CheckCircle2 className="relative h-9 w-9 text-[#059669]" />
+            </div>
+
+            <h2 id="payment-success-title" className="mt-4 text-center text-xl font-extrabold text-[#0F172A]">
+              Payment Successful!
+            </h2>
+            <p className="mt-1.5 text-center text-sm leading-relaxed text-slate-600">
+              {isDoctorOrder
+                ? autoConfirmed
+                  ? "Your payment has been completed successfully. Your appointment is confirmed."
+                  : "Your payment has been completed successfully. Your appointment is awaiting confirmation from the doctor."
+                : "Your payment has been completed and verified successfully."}
+            </p>
+
+            <dl className="mt-4 space-y-2 rounded-2xl border border-slate-200 bg-[#F8FAFC] p-4 text-xs">
               {order.booking ? (
                 <>
                   <div className="flex justify-between gap-2">
-                    <dt className="text-muted">Appointment ID</dt>
-                    <dd className="font-mono font-semibold">{order.booking.id}</dd>
+                    <dt className="text-slate-500">{providerTitle}</dt>
+                    <dd className="font-bold text-[#0F172A]">{order.booking.provider.name}</dd>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <dt className="text-muted">{providerTitle}</dt>
-                    <dd className="font-semibold">{order.booking.provider.name}</dd>
+                    <dt className="text-slate-500">Consultation Mode</dt>
+                    <dd className="font-semibold text-[#0F172A]">{humanMode(order.booking.mode)}</dd>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <dt className="text-muted">Consultation Mode</dt>
-                    <dd className="font-semibold">{order.booking.mode || "In person"}</dd>
+                    <dt className="text-slate-500">Appointment Date</dt>
+                    <dd className="font-semibold text-[#0F172A]">{formatIstDate(order.booking.startsAt)}</dd>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <dt className="text-muted">Date & Time</dt>
-                    <dd className="font-semibold">
-                      {whenDate} · {whenTime}
+                    <dt className="text-slate-500">Time Slot</dt>
+                    <dd className="font-semibold text-[#0F172A]">
+                      {formatIstTime(order.booking.startsAt)} – {formatIstTime(order.booking.endsAt)}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-slate-500">Appointment Reference</dt>
+                    <dd className="font-mono font-semibold text-[#0F172A]">{order.booking.id}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-slate-500">Appointment Status</dt>
+                    <dd className="font-bold text-[#059669]">
+                      {humanBookingStatus(order.booking.status, order.doctorSummary?.autoConfirm)}
                     </dd>
                   </div>
                 </>
               ) : null}
-              <div className="flex justify-between gap-2">
-                <dt className="text-muted">Payment Amount</dt>
-                <dd className="font-semibold">₹{(order.amountMinor / 100).toFixed(2)}</dd>
+              <div className="flex justify-between gap-2 border-t border-slate-200 pt-2">
+                <dt className="text-slate-500">Amount Paid</dt>
+                <dd className="font-extrabold text-[#059669]">{amountText}</dd>
               </div>
               <div className="flex justify-between gap-2">
-                <dt className="text-muted">Payment Status</dt>
-                <dd className="font-bold text-emerald-700">{order.status}</dd>
+                <dt className="text-slate-500">Payment Reference</dt>
+                <dd className="font-mono font-semibold text-[#0F172A]">
+                  {order.providerPaymentId || order.id}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-500">Payment Status</dt>
+                <dd className="font-bold text-[#059669]">{humanPaymentStatus(order.status)}</dd>
               </div>
             </dl>
-            <div className="mt-6 space-y-2.5">
-              {((isFitnessOrder && order.fitnessSummary?.referenceType === "FITNESS_PACKAGE") || isMartialOrder) && (
-                <a
-                  href={`/api/payments/orders/${order.id}/invoice`}
-                  className="inline-flex w-full min-h-[42px] items-center justify-center rounded-xl border border-[#fecdd3] bg-[#fff1f2] text-sm font-bold text-[#e11d48] hover:bg-[#ffe4e6] transition"
-                >
-                  {isMartialOrder ? "Download Payment Receipt (PDF)" : "Download PDF Invoice"}
-                </a>
-              )}
+
+            <div className="mt-5 grid gap-2.5">
               <Link
                 href={appointmentsHref}
-                className="bg-brand inline-flex w-full min-h-[44px] items-center justify-center text-sm font-bold"
+                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#059669] px-4 text-sm font-bold text-white shadow-sm transition hover:bg-[#047857]"
               >
-                {isEventOrder
-                  ? "View My Event Tickets"
-                  : isMartialOrder
-                    ? "View My Enrollments"
-                    : isFitnessOrder
-                      ? "View fitness bookings"
-                      : "View My Appointments"}
+                View My Appointment
               </Link>
+              {canDownloadInvoice ? (
+                <a
+                  href={`/api/payments/orders/${order.id}/invoice`}
+                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-4 text-sm font-bold text-[#E11D48] transition hover:bg-[#FFE4E6]"
+                >
+                  <FileDown className="h-4 w-4" />
+                  <span>Download Invoice</span>
+                </a>
+              ) : null}
+              <Link
+                href="/dashboard"
+                className="inline-flex min-h-[42px] w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0F172A] transition hover:bg-slate-50"
+              >
+                Go to Dashboard
+              </Link>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* 3. Payment Failed Modal */}
+      {outcome === "FAILED" ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="payment-failed-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-rose-200 bg-white p-6 shadow-2xl">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#FFF1F2]">
+              <XCircle className="h-9 w-9 text-[#DC2626]" />
+            </div>
+            <h2 id="payment-failed-title" className="mt-4 text-center text-xl font-extrabold text-[#0F172A]">
+              Payment Failed
+            </h2>
+            <p className="mt-1.5 text-center text-sm leading-relaxed text-slate-600">
+              {outcomeMessage || "Your payment could not be completed. No charge was confirmed."}
+            </p>
+            <div className="mt-5 grid gap-2.5">
+              {!isExpired ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOutcome("NONE");
+                    void (razorpay ? handleRazorpayCheckout() : handleSandboxConfirm());
+                  }}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#F43F5E] px-4 text-sm font-bold text-white transition hover:bg-[#E11D48]"
+                >
+                  Retry Payment
+                </button>
+              ) : null}
+              <Link
+                href={appointmentsHref}
+                className="inline-flex min-h-[42px] w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0F172A] transition hover:bg-slate-50"
+              >
+                Return to Appointment
+              </Link>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* 4. Payment Cancelled Modal */}
+      {outcome === "CANCELLED" ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="payment-cancelled-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-amber-200 bg-white p-6 shadow-2xl">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-amber-50">
+              <AlertTriangle className="h-9 w-9 text-amber-600" />
+            </div>
+            <h2 id="payment-cancelled-title" className="mt-4 text-center text-xl font-extrabold text-[#0F172A]">
+              Payment Not Completed
+            </h2>
+            <p className="mt-1.5 text-center text-sm leading-relaxed text-slate-600">
+              {outcomeMessage || "You closed the payment window before completing the transaction."}
+            </p>
+            <div className="mt-5 grid gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setOutcome("NONE");
+                  void handleRazorpayCheckout();
+                }}
+                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#059669] px-4 text-sm font-bold text-white transition hover:bg-[#047857]"
+              >
+                Resume Payment
+              </button>
+              {order.booking ? (
+                <button
+                  type="button"
+                  disabled={cancelling}
+                  onClick={() => void handleCancelReservation()}
+                  className="inline-flex min-h-[42px] w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0F172A] transition hover:bg-slate-50 disabled:opacity-50"
+                >
+                  {cancelling ? "Cancelling Reservation…" : "Cancel Reservation"}
+                </button>
+              ) : null}
             </div>
           </div>
         </div>

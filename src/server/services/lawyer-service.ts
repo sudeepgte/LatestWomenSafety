@@ -424,6 +424,35 @@ function sanitizeLawyerProfessionalData(
         : existingPayout.accountNumberMasked || "",
     };
   }
+
+  if (next.declarations && typeof next.declarations === "object") {
+    const decl = next.declarations as Record<string, unknown>;
+    const existingDecl = (existing?.declarations as Record<string, unknown> | undefined) || {};
+    const allAccepted =
+      Boolean(decl.accurateInfo) &&
+      Boolean(decl.ownershipOfCredentials) &&
+      Boolean(decl.agreeToPartnerTerms) &&
+      Boolean(decl.advocateConductAgreement) &&
+      Boolean(decl.clientConfidentialityAgreement);
+    next.declarations = {
+      accurateInfo: Boolean(decl.accurateInfo),
+      ownershipOfCredentials: Boolean(decl.ownershipOfCredentials),
+      agreeToPartnerTerms: Boolean(decl.agreeToPartnerTerms),
+      advocateConductAgreement: Boolean(decl.advocateConductAgreement),
+      clientConfidentialityAgreement: Boolean(decl.clientConfidentialityAgreement),
+      policyVersion: "2026-01",
+      acceptedAt: allAccepted
+        ? typeof existingDecl.acceptedAt === "string" && existingDecl.acceptedAt
+          ? existingDecl.acceptedAt
+          : new Date().toISOString()
+        : null,
+    };
+  }
+
+  if (!next.availabilityStatus && existing?.availabilityStatus) {
+    next.availabilityStatus = existing.availabilityStatus;
+  }
+
   return next;
 }
 
@@ -444,6 +473,25 @@ export async function saveLawyerProfile(
   const feeInPersonMinor = input.feeInPerson ? parseFee(input.feeInPerson) : input.fee ? parseFee(input.fee) : 0;
   const feeMinor = feeOnlineMinor > 0 ? feeOnlineMinor : feeInPersonMinor;
   const cleanedPd = sanitizeLawyerProfessionalData(professionalData, existingPd, isDraft);
+
+  if (!isDraft) {
+    const decl = (cleanedPd?.declarations as Record<string, unknown> | undefined) || {};
+    if (!decl.accurateInfo) {
+      throw new AppError("Please confirm that your Bar Council enrollment and credentials are accurate.", 400, "DECLARATION_REQUIRED");
+    }
+    if (!decl.ownershipOfCredentials) {
+      throw new AppError("Please confirm sole ownership of your uploaded certificates.", 400, "DECLARATION_REQUIRED");
+    }
+    if (!decl.agreeToPartnerTerms) {
+      throw new AppError("Please agree to Fight D Fear Legal Partner Terms.", 400, "DECLARATION_REQUIRED");
+    }
+    if (!decl.advocateConductAgreement) {
+      throw new AppError("Please confirm your compliance with Bar Council Professional Conduct & Etiquette before submitting your application.", 400, "DECLARATION_REQUIRED");
+    }
+    if (!decl.clientConfidentialityAgreement) {
+      throw new AppError("Please confirm your adherence to Client Privilege & Confidentiality.", 400, "DECLARATION_REQUIRED");
+    }
+  }
 
   if (options?.lawyerName || options?.phone) {
     const cleanPhone = options.phone ? options.phone.trim().replace(/[\s()-]/g, "") : undefined;
@@ -950,4 +998,42 @@ export async function attachMatterDocument(matterId: string, actorUserId: string
     },
     include: { file: true },
   });
+}
+
+export async function getLawyerOnlineStatus(userId: string): Promise<{ manualOnline: boolean; updatedAt: string | null }> {
+  const profile = await prisma.lawyerProfile.findUnique({
+    where: { userId },
+    select: { professionalData: true },
+  });
+  const pd = (profile?.professionalData as Record<string, unknown> | null) || {};
+  const avail = (pd.availabilityStatus as { manualOnline?: boolean; updatedAt?: string } | undefined) || {};
+  return {
+    manualOnline: Boolean(avail.manualOnline),
+    updatedAt: typeof avail.updatedAt === "string" ? avail.updatedAt : null,
+  };
+}
+
+export async function setLawyerOnlineStatus(userId: string, online: boolean): Promise<{ manualOnline: boolean; updatedAt: string }> {
+  const profile = await prisma.lawyerProfile.findUnique({
+    where: { userId },
+    select: { id: true, professionalData: true },
+  });
+  if (!profile) {
+    throw new AppError("Lawyer profile not found.", 404, "NOT_FOUND");
+  }
+  const pd = (profile.professionalData as Record<string, unknown> | null) || {};
+  const updatedAt = new Date().toISOString();
+  const nextPd = {
+    ...pd,
+    availabilityStatus: {
+      manualOnline: online,
+      updatedAt,
+    },
+  };
+  await prisma.lawyerProfile.update({
+    where: { userId },
+    data: { professionalData: nextPd as Prisma.InputJsonValue },
+  });
+  await invalidateMarketplace("lawyers", userId);
+  return { manualOnline: online, updatedAt };
 }

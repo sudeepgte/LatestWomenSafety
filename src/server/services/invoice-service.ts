@@ -13,6 +13,7 @@ export interface InvoiceSnapshotRecord {
   issuedAt: string;
   documentTitle: string;
   isSandbox: boolean;
+  isTestMode?: boolean;
   memberName: string;
   memberEmail: string;
   trainerName: string;
@@ -156,11 +157,12 @@ export async function ensureFitnessPackageInvoice(orderId: string): Promise<Invo
 export async function getAuthorizedInvoicePdf(orderId: string, actorUserId: string, isAdmin: boolean) {
   const order = await prisma.paymentOrder.findUnique({
     where: { id: orderId },
-    include: { packagePurchase: true, enrollment: true },
+    include: { packagePurchase: true, enrollment: true, booking: true },
   });
   const isFitness = Boolean(order && order.module === "FITNESS" && order.packagePurchase);
   const isMartial = Boolean(order && order.module === "MARTIAL_ARTS" && order.enrollment);
-  if (!order || (!isFitness && !isMartial)) {
+  const isDoctor = Boolean(order && order.module === "DOCTORS" && order.booking);
+  if (!order || (!isFitness && !isMartial && !isDoctor)) {
     throw new AppError("Invoice not found.", 404, "NOT_FOUND");
   }
   if (order.userId !== actorUserId && !isAdmin) {
@@ -170,7 +172,11 @@ export async function getAuthorizedInvoicePdf(orderId: string, actorUserId: stri
     throw new AppError("An invoice is only available for paid orders.", 409, "NOT_PAID");
   }
 
-  const invoice = isMartial ? await ensureMartialEnrollmentReceipt(order.id) : await ensureFitnessPackageInvoice(order.id);
+  const invoice = isMartial
+    ? await ensureMartialEnrollmentReceipt(order.id)
+    : isDoctor
+      ? await ensureDoctorAppointmentInvoice(order.id)
+      : await ensureFitnessPackageInvoice(order.id);
   if (!invoice) throw new AppError("Invoice not found.", 404, "NOT_FOUND");
 
   const file = await prisma.uploadedFile.findUnique({ where: { id: invoice.invoiceFileId } });
@@ -305,8 +311,185 @@ export async function buildMartialPaymentConfirmationEmail(orderId: string) {
   return { invoice, rendered };
 }
 
+function doctorModeLabel(mode: string | null | undefined): string {
+  if (mode === "VIDEO") return "Video Consultation";
+  if (mode === "AUDIO") return "Audio Consultation";
+  if (mode === "CHAT") return "Chat Consultation";
+  if (mode === "ONLINE") return "Online Consultation";
+  return "In-Person Consultation";
+}
+
+function formatIstSlot(startsAt: Date, endsAt: Date): string {
+  const dateStr = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    dateStyle: "medium",
+  }).format(startsAt);
+  const startStr = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(startsAt);
+  const endStr = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(endsAt);
+  return `${dateStr}, ${startStr} - ${endStr}`;
+}
+
+export async function ensureDoctorAppointmentInvoice(orderId: string): Promise<InvoiceSnapshotRecord | null> {
+  const order = await prisma.paymentOrder.findUnique({
+    where: { id: orderId },
+    include: {
+      user: { select: { id: true, name: true, email: true } },
+      booking: {
+        include: {
+          provider: {
+            select: {
+              id: true,
+              name: true,
+              doctorProfile: { select: { specialization: true, clinicName: true, clinicAddress: true, city: true } },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (!order || order.module !== "DOCTORS" || !order.booking) return null;
+  if (!["PAID", "PARTIALLY_REFUNDED", "REFUNDED"].includes(order.status)) return null;
+
+  const booking = order.booking;
+  const paidAt = order.paidAt || order.updatedAt || new Date();
+  const issuedAt = new Date();
+  const invoiceNumber = buildInvoiceNumber(order.id, paidAt);
+  const isSandbox = order.provider === "SANDBOX";
+  const isTestMode = isSandbox || (process.env.RAZORPAY_KEY_ID || "").startsWith("rzp_test_");
+  const modeText = doctorModeLabel(booking.mode);
+  const slotText = formatIstSlot(booking.startsAt, booking.endsAt);
+  const durationMin = Math.max(10, Math.round((booking.endsAt.getTime() - booking.startsAt.getTime()) / 60000));
+  const specialization = booking.provider.doctorProfile?.specialization || "Women's Health";
+  const acceptanceStatus =
+    booking.status === "CONFIRMED"
+      ? "Appointment Confirmed"
+      : booking.status === "PENDING"
+        ? "Awaiting Doctor Acceptance"
+        : booking.status;
+
+  const pdfData: InvoicePdfData = {
+    invoiceNumber,
+    issuedAt,
+    documentTitle: isTestMode ? "Test Mode Payment Receipt" : "Appointment Payment Receipt",
+    isSandbox,
+    isTestMode,
+    moduleLabel: "Women Doctors",
+    providerLabel: "Doctor",
+    serviceHeading: "CONSULTATION DESCRIPTION",
+    acceptanceLabel: "Appointment Status:",
+    footerText: "Fight D Fear - Authorized Payment Receipt for Doctor Consultation",
+    memberName: order.user.name,
+    memberEmail: order.user.email,
+    trainerName: booking.provider.name,
+    packageName: `Medical Consultation (${specialization})`,
+    category: specialization,
+    deliveryMode: modeText,
+    sessionsLabel: `${slotText} (${durationMin} min)`,
+    validityDays: 1,
+    bookingId: booking.id,
+    purchaseId: booking.id,
+    orderId: order.id,
+    providerPaymentId: order.providerPaymentId,
+    provider: order.provider,
+    paymentStatus: order.status,
+    acceptanceStatus,
+    paidAt,
+    amountMinor: order.amountMinor,
+    currency: order.currency || "INR",
+  };
+
+  const existingFile = await prisma.uploadedFile.findFirst({
+    where: { ownerId: order.user.id, purpose: "doctor-invoice", fileName: `${invoiceNumber}.pdf` },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (existingFile) {
+    return {
+      ...pdfData,
+      providerPaymentId: pdfData.providerPaymentId ?? null,
+      issuedAt: existingFile.createdAt.toISOString(),
+      paidAt: paidAt.toISOString(),
+      invoiceFileId: existingFile.id,
+    };
+  }
+
+  const pdfBytes = generateInvoicePdfBuffer(pdfData);
+  const savedFile = await savePrivateFile({
+    ownerId: order.user.id,
+    bytes: pdfBytes,
+    mimeType: "application/pdf",
+    fileName: `${invoiceNumber}.pdf`,
+    purpose: "doctor-invoice",
+    visibility: "PRIVATE",
+  });
+
+  return {
+    ...pdfData,
+    providerPaymentId: pdfData.providerPaymentId ?? null,
+    issuedAt: issuedAt.toISOString(),
+    paidAt: paidAt.toISOString(),
+    invoiceFileId: savedFile.id,
+  };
+}
+
+export async function buildDoctorPaymentConfirmationEmail(orderId: string) {
+  const invoice = await ensureDoctorAppointmentInvoice(orderId);
+  if (!invoice) return null;
+
+  const origin = resolveAppOrigin();
+  const isConfirmed = invoice.acceptanceStatus === "Appointment Confirmed";
+  const rendered = renderBrandedEmail({
+    subject: `Payment Successful — Doctor Appointment Receipt (${invoice.invoiceNumber})`,
+    moduleName: "Women Doctors",
+    heading: "Payment Successful!",
+    subHeading: `${invoice.packageName} — Receipt ${invoice.invoiceNumber}`,
+    greeting: `Hello ${invoice.memberName},`,
+    statusLabel: invoice.isTestMode ? "PAID (TEST MODE)" : "PAID",
+    statusTone: "success",
+    paragraphs: [
+      `Your consultation payment for ${invoice.trainerName} has been verified successfully.`,
+      isConfirmed
+        ? "Your appointment is confirmed. You can view your appointment details and join or manage your consultation from your dashboard."
+        : "Your payment has been received. Your appointment is currently awaiting confirmation from the doctor — you will receive a separate update once accepted.",
+    ],
+    infoTitle: "Appointment & Payment Summary",
+    infoItems: [
+      { label: "Doctor", value: invoice.trainerName },
+      { label: "Specialization", value: invoice.category },
+      { label: "Consultation Mode", value: invoice.deliveryMode },
+      { label: "Date & Time", value: invoice.sessionsLabel },
+      { label: "Amount Paid", value: formatPaise(invoice.amountMinor) },
+      { label: "Transaction Ref", value: invoice.providerPaymentId || invoice.orderId },
+      { label: "Appointment Ref", value: invoice.bookingId },
+      { label: "Appointment Status", value: invoice.acceptanceStatus },
+    ],
+    ctaLabel: "View My Appointments",
+    ctaUrl: `${origin}/doctors/myAppointments`,
+    secondaryNote: `Your PDF receipt (${invoice.invoiceNumber}.pdf) is attached to this email and is also available under Payment History.`,
+    securityLines: [
+      invoice.isTestMode
+        ? "Test Mode payment receipt — no real bank settlement occurred and this is not a tax invoice."
+        : "Keep this receipt for your records.",
+    ],
+  });
+
+  return { invoice, rendered };
+}
+
 export async function getInvoiceAttachmentForWorker(orderId: string) {
-  const invoice = (await ensureFitnessPackageInvoice(orderId)) || (await ensureMartialEnrollmentReceipt(orderId));
+  const invoice =
+    (await ensureFitnessPackageInvoice(orderId)) ||
+    (await ensureMartialEnrollmentReceipt(orderId)) ||
+    (await ensureDoctorAppointmentInvoice(orderId));
   if (!invoice) return null;
   const file = await prisma.uploadedFile.findUnique({ where: { id: invoice.invoiceFileId } });
   const content = file
