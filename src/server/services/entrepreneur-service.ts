@@ -1,4 +1,4 @@
-import type { VerificationStatus } from "@prisma/client";
+import type { Prisma, VerificationStatus } from "@prisma/client";
 import { AppError } from "@/lib/errors";
 import {
   assessEntrepreneurProfile,
@@ -229,7 +229,7 @@ export async function saveEntrepreneurDraft(
           stage: "EARLY",
           description: next.business.description,
           registrationInfo: next.documents.panNumber || null,
-          professionalData: { ...next, meta: { ...next.meta, requiresReverification: true } } as any,
+          professionalData: { ...next, meta: { ...next.meta, requiresReverification: true } } as unknown as Prisma.InputJsonValue,
         },
         update: {
           bio: next.personal.designation || next.business.description.slice(0, 200),
@@ -237,7 +237,7 @@ export async function saveEntrepreneurDraft(
           category: next.business.category,
           description: next.business.description,
           registrationInfo: next.documents.panNumber || null,
-          professionalData: { ...next, meta: { ...next.meta, requiresReverification: true } } as any,
+          professionalData: { ...next, meta: { ...next.meta, requiresReverification: true } } as unknown as Prisma.InputJsonValue,
         },
       });
       await tx.verificationRequest.update({
@@ -291,7 +291,7 @@ export async function saveEntrepreneurDraft(
       stage: "EARLY",
       description: next.business.description,
       registrationInfo: next.documents.panNumber || null,
-      professionalData: next as any,
+      professionalData: next as unknown as Prisma.InputJsonValue,
     },
     update: {
       bio: next.personal.designation || next.business.description.slice(0, 200),
@@ -299,7 +299,7 @@ export async function saveEntrepreneurDraft(
       category: next.business.category,
       description: next.business.description,
       registrationInfo: next.documents.panNumber || null,
-      professionalData: next as any,
+      professionalData: next as unknown as Prisma.InputJsonValue,
     },
   });
 
@@ -377,8 +377,10 @@ export async function submitEntrepreneurProfile(userId: string) {
 
   try {
     assertAllStepsValid(data);
-  } catch (err: any) {
-    const firstMsg = err?.errors?.[0]?.message || "Please complete all mandatory fields across all 6 steps.";
+  } catch (err: unknown) {
+    const firstMsg =
+      (err as { errors?: Array<{ message?: string }> })?.errors?.[0]?.message ||
+      "Please complete all mandatory fields across all 6 steps.";
     throw new AppError(firstMsg, 400, "VALIDATION_ERROR");
   }
 
@@ -390,7 +392,7 @@ export async function submitEntrepreneurProfile(userId: string) {
   const updatedReq = await prisma.$transaction(async (tx) => {
     await tx.entrepreneurProfile.update({
       where: { userId },
-      data: { professionalData: data as any },
+      data: { professionalData: data as unknown as Prisma.InputJsonValue },
     });
 
     const req = verification

@@ -1,4 +1,4 @@
-import type { ModuleKey, User, UserRole } from "@prisma/client";
+import type { ModuleKey, Prisma, User, UserRole } from "@prisma/client";
 import { createEmptyEntrepreneurData } from "@/lib/entrepreneur-profile";
 import { createEmptyInvestorData } from "@/lib/investor-profile";
 import { AppError } from "@/lib/errors";
@@ -1927,7 +1927,7 @@ export async function registerEntrepreneurAccount(input: {
             category: "",
             stage: "EARLY",
             description: "",
-            professionalData: initialData as any,
+            professionalData: initialData as unknown as Prisma.InputJsonValue,
           },
         },
       },
@@ -2152,7 +2152,7 @@ export async function registerInvestorAccount(input: {
             minMinor: 100000,
             maxMinor: 10000000,
             bio: "",
-            professionalData: initialData as any,
+            professionalData: initialData as unknown as Prisma.InputJsonValue,
           },
         },
       },

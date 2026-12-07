@@ -1472,7 +1472,7 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
         dueDiligenceNotes: z.string().max(2000).optional(),
       }),
     );
-    return funding.adminUpdateInterestWorkflow(admin.id, c, body as any);
+    return funding.adminUpdateInterestWorkflow(admin.id, c, body);
   }
   if (a === "admin" && b === "interests" && c && d === "agreement" && method === "POST") {
     const admin = await requireAdmin();
