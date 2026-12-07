@@ -15,8 +15,7 @@ import { sendEmail } from "@/server/services/email-service";
 import { enqueue } from "@/server/services/job-service";
 import { renderOtpEmail } from "@/server/email/otp-template";
 import { renderBrandedEmail, resolveAppOrigin } from "@/server/email/branded-template";
-import { createEmptyEntrepreneurData } from "@/lib/entrepreneur-profile";
-import { createEmptyInvestorData } from "@/lib/investor-profile";
+
 
 const ROLE_MODULE: Partial<Record<UserRole, ModuleKey>> = {
   DOCTOR: "DOCTORS",
@@ -564,12 +563,22 @@ export async function registerLawyerAccount(input: {
     throw new AppError("An account with this email already exists.", 409, "EMAIL_IN_USE");
   }
   const cleanPhone = input.phone.trim().replace(/[\s()-]/g, "");
+  if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+    throw new AppError("Please enter a valid 10-digit mobile number.", 400, "INVALID_PHONE");
+  }
   const existingPhone = await prisma.user.findUnique({ where: { phone: cleanPhone } });
   if (existingPhone) {
     throw new AppError("An account with this phone number already exists.", 409, "PHONE_IN_USE");
   }
 
-  const cleanBarId = input.barCouncilId.trim().toUpperCase();
+  const cleanBarId = input.barCouncilId.trim().replace(/\s+/g, "").toUpperCase();
+  const existingBarId = await prisma.lawyerProfile.findFirst({
+    where: { barCouncilId: { equals: cleanBarId, mode: "insensitive" } },
+    select: { id: true },
+  });
+  if (existingBarId) {
+    throw new AppError("An account with this Bar Council Enrollment ID already exists.", 409, "BAR_ID_IN_USE");
+  }
   const passwordHash = await hashPassword(input.password);
 
   const user = await prisma.$transaction(async (tx) => {
@@ -664,7 +673,14 @@ export async function registerLawyerAccount(input: {
 
   return {
     userId: user.id,
+    name: user.name,
     email: user.email,
+    phone: user.phone || cleanPhone,
+    barCouncilId: cleanBarId,
+    emailVerified: user.emailVerified,
+    status: user.status,
+    createdAt: user.createdAt.toISOString(),
+    termsAccepted: true,
     message: "Your lawyer account has been created successfully. You can now log in using your registered email address and password.",
   };
 }
