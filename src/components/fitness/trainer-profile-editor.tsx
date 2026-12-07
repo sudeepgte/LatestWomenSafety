@@ -1,5 +1,16 @@
 "use client";
 
+const TIME_OPTIONS = Array.from({ length: 48 }, (_, index) => {
+  const totalMinutes = index * 30;
+  const hours24 = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  const value = `${String(hours24).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+  const period = hours24 >= 12 ? "PM" : "AM";
+  const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
+  const label = `${hours12}:${String(minutes).padStart(2, "0")} ${period}`;
+  return { value, label };
+});
+
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -993,85 +1004,64 @@ function SectionForm(props: {
               {schedule.enabled ? (
                 <div className="mt-3 space-y-3 pt-3 border-t border-line">
                   <div className="space-y-2">
-                    <p className="text-[11px] font-semibold text-muted">Daily Working Shifts ({schedule.shifts.length})</p>
-                    {schedule.shifts.map((shift, sIndex) => (
-                      <div key={sIndex} className="flex flex-wrap items-end gap-3">
-                        <Field label={sIndex === 0 ? "Morning / Shift Opens" : `Shift ${sIndex + 1} Opens`}>
-                          <input
-                            className={inputClass()}
-                            type="time"
-                            value={shift.start || ""}
-                            onChange={(event) => {
-                              const nextShifts = [...schedule.shifts];
-                              nextShifts[sIndex] = { ...shift, start: event.target.value };
-                              patch("availability", {
-                                ...availability,
-                                days: { ...availability.days, [day]: { ...schedule, shifts: nextShifts } },
-                              });
-                            }}
-                          />
-                        </Field>
-                        <Field label={sIndex === 0 ? "Closes" : `Shift ${sIndex + 1} Closes`}>
-                          <input
-                            className={inputClass()}
-                            type="time"
-                            value={shift.end || ""}
-                            onChange={(event) => {
-                              const nextShifts = [...schedule.shifts];
-                              nextShifts[sIndex] = { ...shift, end: event.target.value };
-                              patch("availability", {
-                                ...availability,
-                                days: { ...availability.days, [day]: { ...schedule, shifts: nextShifts } },
-                              });
-                            }}
-                          />
-                        </Field>
-                        {schedule.shifts.length > 1 ? (
-                          <button
-                            type="button"
-                            className="mb-2 text-xs font-semibold text-rose-600 hover:underline"
-                            onClick={() => {
-                              const nextShifts = schedule.shifts.filter((_, idx) => idx !== sIndex);
-                              patch("availability", {
-                                ...availability,
-                                days: { ...availability.days, [day]: { ...schedule, shifts: nextShifts } },
-                              });
-                            }}
-                          >
-                            Remove Shift
-                          </button>
-                        ) : null}
-                      </div>
-                    ))}
+                    {(() => {
+                      const dayShift = schedule.shifts[0] ?? { start: "06:00", end: "10:00" };
+                      return (
+                        <div className="grid gap-3 md:grid-cols-2">
+                          <Field label="Start Time">
+                            <select
+                              className={inputClass()}
+                              value={dayShift.start || ""}
+                              onChange={(event) => {
+                                patch("availability", {
+                                  ...availability,
+                                  days: {
+                                    ...availability.days,
+                                    [day]: { ...schedule, shifts: [{ ...dayShift, start: event.target.value }] },
+                                  },
+                                });
+                              }}
+                            >
+                              <option value="">Select start time</option>
+                              {TIME_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </Field>
+                          <Field label="End Time">
+                            <select
+                              className={inputClass()}
+                              value={dayShift.end || ""}
+                              onChange={(event) => {
+                                patch("availability", {
+                                  ...availability,
+                                  days: {
+                                    ...availability.days,
+                                    [day]: { ...schedule, shifts: [{ ...dayShift, end: event.target.value }] },
+                                  },
+                                });
+                              }}
+                            >
+                              <option value="">Select end time</option>
+                              {TIME_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </Field>
+                        </div>
+                      );
+                    })()}
                     {shiftError ? <p className="text-[11px] font-medium text-rose-600">⚠ {shiftError}</p> : null}
-
-                    {schedule.shifts.length < 3 ? (
-                      <button
-                        type="button"
-                        className="text-xs font-semibold text-[var(--primary-button)] hover:underline inline-block mt-1"
-                        onClick={() => {
-                          patch("availability", {
-                            ...availability,
-                            days: {
-                              ...availability.days,
-                              [day]: {
-                                ...schedule,
-                                shifts: [...schedule.shifts, { start: "16:00", end: "20:00" }],
-                              },
-                            },
-                          });
-                        }}
-                      >
-                        + Add another shift window (e.g. Evening shift)
-                      </button>
-                    ) : null}
                   </div>
 
                   <div className="grid gap-3 pt-2 border-t border-line md:grid-cols-2">
                     <Field label="Break Start (Optional)" help="Start time of lunch/rest break.">
-                      <input
+                      <select
                         className={inputClass(Boolean(breakError))}
-                        type="time"
                         value={schedule.breakStart || ""}
                         onChange={(event) =>
                           patch("availability", {
@@ -1079,12 +1069,18 @@ function SectionForm(props: {
                             days: { ...availability.days, [day]: { ...schedule, breakStart: event.target.value } },
                           })
                         }
-                      />
+                      >
+                        <option value="">No break</option>
+                        {TIME_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
                     </Field>
                     <Field label="Break End (Optional)" help="End time of lunch/rest break.">
-                      <input
+                      <select
                         className={inputClass(Boolean(breakError))}
-                        type="time"
                         value={schedule.breakEnd || ""}
                         onChange={(event) =>
                           patch("availability", {
@@ -1092,7 +1088,14 @@ function SectionForm(props: {
                             days: { ...availability.days, [day]: { ...schedule, breakEnd: event.target.value } },
                           })
                         }
-                      />
+                      >
+                        <option value="">No break</option>
+                        {TIME_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
                     </Field>
                   </div>
                   {breakError ? <p className="text-[11px] font-medium text-rose-600">⚠ {breakError}</p> : null}
@@ -1101,147 +1104,6 @@ function SectionForm(props: {
             </div>
           );
         })}
-
-        <div className="grid gap-4 md:grid-cols-3">
-          <Field
-            label="Session Duration (Minutes)"
-            required
-            error={availability.sessionMinutes < 15 || availability.sessionMinutes > 180 ? "Duration must be between 15 and 180 minutes." : null}
-            help="Standard duration per 1-on-1 coaching session (e.g. 60 mins)."
-          >
-            <input
-              className={inputClass(availability.sessionMinutes < 15 || availability.sessionMinutes > 180)}
-              type="number"
-              min={15}
-              max={180}
-              value={availability.sessionMinutes}
-              onChange={(event) => patch("availability", { ...availability, sessionMinutes: Number(event.target.value) })}
-            />
-          </Field>
-
-          <Field
-            label="Buffer Between Sessions"
-            required
-            error={availability.bufferMinutes < 0 || availability.bufferMinutes > 60 ? "Buffer must be between 0 and 60 minutes." : null}
-            help="Rest/prep buffer time between back-to-back sessions (e.g. 10 mins)."
-          >
-            <input
-              className={inputClass(availability.bufferMinutes < 0 || availability.bufferMinutes > 60)}
-              type="number"
-              min={0}
-              max={60}
-              value={availability.bufferMinutes}
-              onChange={(event) => patch("availability", { ...availability, bufferMinutes: Number(event.target.value) })}
-            />
-          </Field>
-
-          <Field
-            label="Advance Booking Window (Days)"
-            required
-            error={availability.advanceBookingDays < 1 || availability.advanceBookingDays > 180 ? "Window must be between 1 and 180 days." : null}
-            help="How far into the future clients can book your sessions (e.g. 14 days)."
-          >
-            <input
-              className={inputClass(availability.advanceBookingDays < 1 || availability.advanceBookingDays > 180)}
-              type="number"
-              min={1}
-              max={180}
-              value={availability.advanceBookingDays}
-              onChange={(event) => patch("availability", { ...availability, advanceBookingDays: Number(event.target.value) })}
-            />
-          </Field>
-        </div>
-
-        <Field
-          label="Blocked Dates"
-          help="Select individual dates or a date range from the calendar when you are unavailable."
-        >
-          <BlockedDatesCalendarPicker
-            blockedDates={availability.blockedDates}
-            onChange={(nextDates) =>
-              patch("availability", {
-                ...availability,
-                blockedDates: nextDates,
-              })
-            }
-          />
-        </Field>
-
-        <div className="rounded-xl border border-line bg-slate-50/50 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <span className="text-xs font-bold uppercase tracking-wider text-[var(--navy)]">Scheduled Leaves & Time-Off</span>
-              <p className="text-xs text-muted">Block out multiday vacations or personal leave.</p>
-            </div>
-            <button
-              type="button"
-              className="text-xs font-semibold text-[var(--primary-button)] hover:underline"
-              onClick={() => {
-                const today = new Date().toISOString().slice(0, 10);
-                patch("availability", {
-                  ...availability,
-                  leaves: [...availability.leaves, { from: today, to: today, reason: "" }],
-                });
-              }}
-            >
-              + Add Leave Period
-            </button>
-          </div>
-
-          {availability.leaves.map((leave, idx) => (
-            <div key={idx} className="flex flex-wrap items-end gap-3 pt-3 border-t border-line">
-              <Field label="From Date">
-                <input
-                  className={inputClass()}
-                  type="date"
-                  value={leave.from}
-                  onChange={(e) => {
-                    const nextLeaves = [...availability.leaves];
-                    nextLeaves[idx] = { ...leave, from: e.target.value };
-                    patch("availability", { ...availability, leaves: nextLeaves });
-                  }}
-                />
-              </Field>
-              <Field label="To Date">
-                <input
-                  className={inputClass(leave.to < leave.from)}
-                  type="date"
-                  value={leave.to}
-                  onChange={(e) => {
-                    const nextLeaves = [...availability.leaves];
-                    nextLeaves[idx] = { ...leave, to: e.target.value };
-                    patch("availability", { ...availability, leaves: nextLeaves });
-                  }}
-                />
-              </Field>
-              <Field label="Reason (Optional)">
-                <input
-                  className={inputClass()}
-                  placeholder="e.g. Annual Vacation"
-                  value={leave.reason}
-                  onChange={(e) => {
-                    const nextLeaves = [...availability.leaves];
-                    nextLeaves[idx] = { ...leave, reason: e.target.value };
-                    patch("availability", { ...availability, leaves: nextLeaves });
-                  }}
-                />
-              </Field>
-              <button
-                type="button"
-                className="mb-2 text-xs font-semibold text-rose-600 hover:underline"
-                onClick={() => {
-                  patch("availability", {
-                    ...availability,
-                    leaves: availability.leaves.filter((_, lIdx) => lIdx !== idx),
-                  });
-                }}
-              >
-                Remove
-              </button>
-            </div>
-          ))}
-          {availability.leaves.length === 0 ? <p className="text-xs text-muted">No scheduled leaves added.</p> : null}
-        </div>
       </div>
     );
   }

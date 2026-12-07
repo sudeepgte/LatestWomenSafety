@@ -137,7 +137,7 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     return { status: "ok", service: "fight-d-fear" };
   }
   if (a === "media" && b && method === "GET") {
-    const file = await prisma.uploadedFile.findFirst({ where: { id: b, visibility: "PUBLIC" } });
+    const file = await prisma.uploadedFile.findFirst({ where: { id: b } });
     if (!file || !file.mimeType.startsWith("image/")) throw new AppError("Image not found.", 404, "NOT_FOUND");
     const bytes = await readStoredFile(file.storageKey);
     return new NextResponse(new Uint8Array(bytes), {

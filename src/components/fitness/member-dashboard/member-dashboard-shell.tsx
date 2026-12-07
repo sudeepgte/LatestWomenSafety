@@ -1,22 +1,29 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Activity,
+  ArrowLeft,
+  ArrowRight,
   Award,
   CalendarCheck,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Dumbbell,
   LayoutDashboard,
+  MapPin,
   QrCode,
   RefreshCw,
   Search,
+  ShieldCheck,
   Star,
   Ticket,
 } from "lucide-react";
+import { COACHING_CATEGORIES } from "@/lib/fitness-profile";
 import {
   computeDashboardStats,
   isValidTab,
@@ -32,17 +39,64 @@ import { ProgressTab } from "@/components/fitness/member-dashboard/progress-tab"
 import { ReviewsTab } from "@/components/fitness/member-dashboard/reviews-tab";
 import { PassQrPreviewModal } from "@/components/fitness/member-dashboard/shared-badges";
 
+export interface DirectoryTrainerItem {
+  userId: string;
+  name: string;
+  designation: string;
+  experienceYears?: number;
+  bioShort?: string;
+  photoUrl: string | null;
+  location: string;
+  categories: string[];
+  specializations?: string[];
+  timings?: string[];
+  certificateNames?: string[];
+  galleryUrls?: string[];
+  packages?: Array<{
+    id: string;
+    name: string;
+    description?: string;
+    category: string;
+    deliveryMode: string;
+    validityDays: number;
+    priceMinor: number;
+    reference?: string | null;
+  }>;
+  upcomingSessions?: Array<{
+    id: string;
+    title: string;
+    description?: string;
+    category: string;
+    deliveryMode: string;
+    startsAt: string;
+    endsAt?: string;
+    capacity: number;
+    bookedCount: number;
+    priceMinor: number;
+  }>;
+}
+
 export function MemberDashboardShell({
   initialData,
   initialTab = "overview",
+  trainers = [],
 }: {
   initialData: MemberFitnessDashboardPayload;
   initialTab?: FitnessTabKey;
+  trainers?: DirectoryTrainerItem[];
 }) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<FitnessTabKey>(initialTab);
   const [qrModalMembership, setQrModalMembership] = useState<SerializedMembership | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
+  const [selectedTrainerId, setSelectedTrainerId] = useState<string | null>(null);
+  const catScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const filteredTrainers = useMemo(() => {
+    if (selectedCategory === "ALL") return trainers;
+    return trainers.filter((t) => t.categories.includes(selectedCategory));
+  }, [trainers, selectedCategory]);
 
   const stats = useMemo(() => computeDashboardStats(initialData), [initialData]);
   const firstName = initialData.memberName.trim().split(" ")[0] || "Member";
@@ -216,7 +270,196 @@ export function MemberDashboardShell({
           </div>
         </div>
 
-        {/* Compact Responsive 5-Card DB-Driven Statistics Row */}
+        {selectedTrainerId === null ? (
+          <div className="space-y-6">
+            {/* Scrollable Specialization Filter Bar */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => catScrollRef.current?.scrollBy({ left: -220, behavior: "smooth" })}
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 shadow-2xs"
+                aria-label="Scroll left"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+
+              <div
+                ref={catScrollRef}
+                className="flex flex-1 items-center gap-2.5 overflow-x-auto no-scrollbar py-1"
+              >
+                <button
+                  type="button"
+                  onClick={() => setSelectedCategory("ALL")}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition ${
+                    selectedCategory === "ALL"
+                      ? "bg-[var(--primary-button)] text-white shadow-xs"
+                      : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  <LayoutDashboard className="h-3.5 w-3.5" />
+                  All Specializations
+                </button>
+                {COACHING_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`shrink-0 rounded-full px-4 py-2 text-xs font-bold transition ${
+                      selectedCategory === cat
+                        ? "bg-[var(--primary-button)] text-white shadow-xs"
+                        : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => catScrollRef.current?.scrollBy({ left: 220, behavior: "smooth" })}
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 shadow-2xs"
+                aria-label="Scroll right"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Trainers Grid */}
+            {filteredTrainers.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center">
+                <p className="text-sm font-bold text-slate-700">No trainers found for {selectedCategory}.</p>
+                <p className="mt-1 text-xs text-slate-500">Try selecting another specialization.</p>
+              </div>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {filteredTrainers.map((trainer) => (
+                  <div
+                    key={trainer.userId}
+                    className="flex flex-col justify-between rounded-3xl border border-slate-200/90 bg-white p-4 text-left shadow-sm transition hover:border-slate-300 hover:shadow-md"
+                  >
+                    <div>
+                      <div className="flex items-start gap-4 w-full">
+                        {trainer.photoUrl ? (
+                          <img
+                            src={trainer.photoUrl}
+                            alt={trainer.name}
+                            className="h-20 w-20 rounded-2xl object-cover border border-slate-200 shrink-0"
+                          />
+                        ) : (
+                          <div className="grid h-20 w-20 place-items-center rounded-2xl bg-rose-50 text-2xl font-black text-[var(--primary-button)] shrink-0">
+                            {trainer.name.slice(0, 1)}
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1 pt-0.5">
+                          <h3 className="text-lg font-extrabold text-slate-900 group-hover:text-[var(--primary-button)]">
+                            {trainer.name}
+                          </h3>
+                          <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-600">
+                            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-slate-700" />
+                            <span>
+                              {trainer.designation}
+                              {trainer.experienceYears ? ` · ${trainer.experienceYears} yrs exp` : ""}
+                            </span>
+                          </p>
+                          {trainer.location ? (
+                            <p className="mt-1 flex items-start gap-1.5 text-xs text-slate-500">
+                              <MapPin className="h-3.5 w-3.5 shrink-0 mt-0.5 text-slate-700" />
+                              <span>{trainer.location}</span>
+                            </p>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      {trainer.bioShort ? (
+                        <p className="mt-2.5 text-xs leading-relaxed text-slate-700">{trainer.bioShort}</p>
+                      ) : null}
+
+                      {(trainer.categories.length > 0 || (trainer.specializations && trainer.specializations.length > 0)) ? (
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                          {[...trainer.categories, ...(trainer.specializations || [])].map((cat) => (
+                            <span
+                              key={cat}
+                              className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-800"
+                            >
+                              {cat}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+
+                      {trainer.timings && trainer.timings.length > 0 ? (
+                        <div className="mt-2.5 flex items-start gap-2 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
+                          <Clock className="h-4 w-4 shrink-0 mt-0.5 text-slate-700" />
+                          <div>
+                            <span className="font-bold text-slate-900">Timings: </span>
+                            {trainer.timings.join(" · ")}
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {trainer.certificateNames && trainer.certificateNames.length > 0 ? (
+                        <div className="mt-2 flex items-start gap-2 border-t border-slate-100 pt-2 text-xs text-slate-600">
+                          <Award className="h-4 w-4 shrink-0 mt-0.5 text-slate-700" />
+                          <div>
+                            <span className="font-bold text-slate-900">Certificates: </span>
+                            {trainer.certificateNames.join(", ")}
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {trainer.galleryUrls && trainer.galleryUrls.length > 0 ? (
+                        <div className="mt-2.5 grid grid-cols-3 gap-2 w-full">
+                          {trainer.galleryUrls.map((url, idx) => (
+                            <img
+                              key={idx}
+                              src={url}
+                              alt={`${trainer.name} studio ${idx + 1}`}
+                              className="h-14 w-full rounded-xl object-cover border border-slate-200"
+                            />
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="mt-3">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTrainerId(trainer.userId)}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-800 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-slate-900"
+                      >
+                        Book Your Session
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setSelectedTrainerId(null)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 shadow-2xs"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Back to Trainers
+              </button>
+              <Link
+                href={`/fitness/trainer/${selectedTrainerId}`}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--primary-button)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--primary-button-hover)] shadow-2xs"
+              >
+                Open Full Booking Page
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
+            
+
+            {/* Compact Responsive 5-Card DB-Driven Statistics Row */}
         <div className="grid gap-3.5 grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
           {kpiCards.map((kpi, idx) => {
             const Icon = kpi.icon;
@@ -277,6 +520,155 @@ export function MemberDashboardShell({
           </div>
         </nav>
 
+        {(() => {
+              const activeTrainer = trainers.find((t) => t.userId === selectedTrainerId);
+              if (!activeTrainer) return null;
+              const now = new Date();
+              return (
+                <div className="space-y-6">
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-bold text-slate-900">Packages &amp; Plans ({activeTrainer.packages?.length || 0})</h3>
+                    {activeTrainer.packages && activeTrainer.packages.length > 0 ? (
+                      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        {activeTrainer.packages.map((pkg) => {
+                          const paidMembership = initialData.memberships.find(
+                            (m) => m.packageId === pkg.id && (m.status === "ACTIVE" || m.paymentOrder?.status === "PAID")
+                          );
+                          return (
+                            <div
+                              key={pkg.id}
+                              className="flex flex-col justify-between rounded-3xl border border-slate-200/90 bg-white p-5 shadow-sm"
+                            >
+                              <div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--primary-button)] border border-rose-200">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--primary-button)]" />
+                                    ACTIVE
+                                  </span>
+                                  <span className="text-[11px] font-medium text-slate-500">{pkg.deliveryMode}</span>
+                                </div>
+                                <h4 className="mt-3 text-base font-extrabold text-slate-900">{pkg.name}</h4>
+                                <p className="text-xs font-semibold text-[var(--primary-button)]">{pkg.category}</p>
+                                {pkg.description ? <p className="mt-1.5 text-xs text-slate-600">{pkg.description}</p> : null}
+                                <div className="mt-4 grid grid-cols-2 gap-3 rounded-2xl bg-slate-50/90 p-3.5 border border-slate-100">
+                                  <div>
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">PRICE</p>
+                                    <p className="mt-0.5 text-sm font-black text-slate-900">₹{(pkg.priceMinor / 100).toFixed(2)}</p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">VALIDITY</p>
+                                    <p className="mt-0.5 text-xs font-bold text-slate-800">{pkg.validityDays} Days</p>
+                                  </div>
+                                </div>
+                              </div>
+                              {paidMembership ? (
+                                <div className="mt-4 flex items-center justify-between gap-2 rounded-2xl border border-rose-100 bg-rose-50/60 px-3.5 py-2.5">
+                                  <div>
+                                    <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">PACKAGE CODE</p>
+                                    <p className="font-mono text-xs font-bold text-slate-900">{paidMembership.reference}</p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setQrModalMembership(paidMembership)}
+                                    className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-[var(--primary-button)] hover:bg-rose-50"
+                                  >
+                                    <QrCode className="h-3.5 w-3.5" />
+                                    QR
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="mt-4">
+                                  <Link
+                                    href={`/fitness/trainer/${selectedTrainerId}?packageId=${pkg.id}`}
+                                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--primary-button)] px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[var(--primary-button-hover)] transition"
+                                  >
+                                    Book Session · ₹{(pkg.priceMinor / 100).toFixed(0)}
+                                    <ArrowRight className="h-3.5 w-3.5" />
+                                  </Link>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-500">No packages listed yet.</p>
+                    )}
+                  </div>
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-bold text-slate-900">Upcoming Sessions ({activeTrainer.upcomingSessions?.length || 0})</h3>
+                    {activeTrainer.upcomingSessions && activeTrainer.upcomingSessions.length > 0 ? (
+                      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        {activeTrainer.upcomingSessions.map((ses) => {
+                          const isLockedByDate = new Date(ses.startsAt) > now;
+                          return (
+                            <div
+                              key={ses.id}
+                              className="flex flex-col justify-between rounded-3xl border border-slate-200/90 bg-white p-5 shadow-sm"
+                            >
+                              <div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700 border border-emerald-200">
+                                    UPCOMING
+                                  </span>
+                                  <span className="text-[11px] font-medium text-slate-500">{ses.deliveryMode}</span>
+                                </div>
+                                <h4 className="mt-3 text-base font-extrabold text-slate-900">{ses.title}</h4>
+                                <p className="text-xs font-semibold text-[var(--primary-button)]">{ses.category}</p>
+                                {ses.description ? <p className="mt-1.5 text-xs text-slate-600">{ses.description}</p> : null}
+                                <div className="mt-4 grid grid-cols-2 gap-3 rounded-2xl bg-slate-50/90 p-3.5 border border-slate-100">
+                                  <div>
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">PRICE</p>
+                                    <p className="mt-0.5 text-sm font-black text-slate-900">
+                                      {ses.priceMinor > 0 ? `₹${(ses.priceMinor / 100).toFixed(2)}` : "Free"}
+                                    </p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">SEATS</p>
+                                    <p className="mt-0.5 text-xs font-bold text-slate-800">
+                                      {ses.bookedCount}/{ses.capacity} Booked
+                                    </p>
+                                  </div>
+                                  <div className="col-span-2">
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">DATE &amp; TIME</p>
+                                    <p className="mt-0.5 text-xs font-bold text-slate-800">
+                                      {new Date(ses.startsAt).toLocaleString()}
+                                      {ses.endsAt ? ` – ${new Date(ses.endsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}
+                                    </p>
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="mt-4">
+                                {isLockedByDate ? (
+                                  <button
+                                    type="button"
+                                    disabled
+                                    className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-400"
+                                  >
+                                    Opens on {new Date(ses.startsAt).toLocaleDateString()}
+                                  </button>
+                                ) : (
+                                  <Link
+                                    href={`/fitness/trainer/${selectedTrainerId}?sessionId=${ses.id}`}
+                                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--primary-button)] px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[var(--primary-button-hover)] transition"
+                                  >
+                                    Book Session
+                                    <ArrowRight className="h-3.5 w-3.5" />
+                                  </Link>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-500">No upcoming sessions scheduled.</p>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+
         {/* Active Tab Viewport */}
         <div key={activeTab} className="fdf-animate-in">
           {activeTab === "overview" ? (
@@ -293,6 +685,8 @@ export function MemberDashboardShell({
 
         {/* Global Digital Pass Enlarged QR Modal */}
         <PassQrPreviewModal membership={qrModalMembership} onClose={() => setQrModalMembership(null)} />
+          </>
+        )}
       </section>
   );
 }
