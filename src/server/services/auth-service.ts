@@ -563,17 +563,20 @@ export async function registerLawyerAccount(input: {
     throw new AppError("An account with this email already exists.", 409, "EMAIL_IN_USE");
   }
   const cleanPhone = input.phone.trim().replace(/[\s()-]/g, "");
+  if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+    throw new AppError("Please enter a valid 10-digit mobile number.", 400, "INVALID_PHONE");
+  }
   const existingPhone = await prisma.user.findUnique({ where: { phone: cleanPhone } });
   if (existingPhone) {
     throw new AppError("An account with this phone number already exists.", 409, "PHONE_IN_USE");
   }
 
-  const cleanBarId = input.barCouncilId.trim().toUpperCase();
-  const existingBar = await prisma.lawyerProfile.findFirst({
+  const cleanBarId = input.barCouncilId.trim().replace(/\s+/g, "").toUpperCase();
+  const existingBarId = await prisma.lawyerProfile.findFirst({
     where: { barCouncilId: { equals: cleanBarId, mode: "insensitive" } },
     select: { id: true },
   });
-  if (existingBar) {
+  if (existingBarId) {
     throw new AppError("An account with this Bar Council Enrollment ID already exists.", 409, "BAR_ID_IN_USE");
   }
   const passwordHash = await hashPassword(input.password);
@@ -670,12 +673,15 @@ export async function registerLawyerAccount(input: {
 
   return {
     userId: user.id,
-    email: user.email,
     name: user.name,
-    phone: cleanPhone,
+    email: user.email,
+    phone: user.phone || cleanPhone,
     barCouncilId: cleanBarId,
-    emailVerified: true,
-    message: "Your lawyer account has been created successfully. Complete your professional profile and submit your credentials for administrator verification to activate your Lawyer Portal.",
+    emailVerified: user.emailVerified,
+    status: user.status,
+    createdAt: user.createdAt.toISOString(),
+    termsAccepted: true,
+    message: "Your lawyer account has been created successfully. You can now log in using your registered email address and password.",
   };
 }
 

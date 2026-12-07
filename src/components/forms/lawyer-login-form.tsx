@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { CheckCircle2, Eye, EyeOff, ShieldCheck } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CheckCircle2, Eye, EyeOff, Loader2, ShieldCheck } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { resolveDoctorPortalHref } from "@/lib/doctor-profile";
+import { consumePendingLawyerLoginEmail } from "@/lib/lawyer-auth-handoff";
 import { useToasts } from "@/components/ui/toast";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -24,8 +25,18 @@ export function LawyerLoginForm({ defaultEmail = "" }: { defaultEmail?: string }
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState(false);
+  const [prefilledNotice, setPrefilledNotice] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string; form?: string }>({});
   const [onboardingPrompt, setOnboardingPrompt] = useState(false);
+
+  useEffect(() => {
+    const handoffEmail = consumePendingLawyerLoginEmail();
+    if (handoffEmail) {
+      setEmail(handoffEmail);
+      setPassword("");
+      setPrefilledNotice(true);
+    }
+  }, []);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -112,6 +123,16 @@ export function LawyerLoginForm({ defaultEmail = "" }: { defaultEmail?: string }
 
   return (
     <form className="space-y-4 w-full min-w-0" method="post" noValidate onSubmit={(e) => void handleSubmit(e)}>
+      {prefilledNotice ? (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800"
+        >
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+          <span>Your registered email has been pre-filled. Please enter your password to sign in.</span>
+        </div>
+      ) : null}
+
       {errors.form ? (
         <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
           {errors.form}
@@ -176,9 +197,16 @@ export function LawyerLoginForm({ defaultEmail = "" }: { defaultEmail?: string }
       <button
         type="submit"
         disabled={pending}
-        className="inline-flex w-full min-h-[46px] items-center justify-center rounded-xl bg-[#f43f5e] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#e11d48] disabled:opacity-60"
+        className="inline-flex w-full min-h-[46px] items-center justify-center gap-2 rounded-xl bg-[#f43f5e] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#e11d48] active:scale-[0.99] disabled:opacity-60"
       >
-        {pending ? "Signing in…" : "Sign In"}
+        {pending ? (
+          <>
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>Signing in…</span>
+          </>
+        ) : (
+          "Sign In"
+        )}
       </button>
 
       <p className="pt-1 text-center text-[13px] text-[var(--text-gray)]">
