@@ -51,7 +51,25 @@ export async function getGlowDashboard(ownerId: string, range = "30D") {
   const endOfDay = new Date(startOfDay.getTime() + 86400000);
   const from = rangeStart(range);
   const bookingWhere = { providerId: ownerId, module: "GLOW_SPACE" as const, resourceType: "SALON_SERVICE" };
-  const [today, upcoming, pending, completed, customers, ratings, payments, recent, services, staffActive] = await Promise.all([
+  const calFrom = new Date(now.getTime() - 21 * 86400000);
+  const calTo = new Date(now.getTime() + 21 * 86400000);
+
+  const [
+    today,
+    upcoming,
+    pending,
+    completed,
+    customers,
+    ratings,
+    payments,
+    pendingPayments,
+    recent,
+    services,
+    staffActive,
+    calendarRows,
+    rangeBookings,
+    allCustomerBookings,
+  ] = await Promise.all([
     prisma.booking.findMany({
       where: { ...bookingWhere, startsAt: { gte: startOfDay, lt: endOfDay }, status: { notIn: ["CANCELLED", "REJECTED"] } },
       include: { member: { select: { name: true } }, paymentOrder: { select: { status: true } } },
@@ -67,18 +85,77 @@ export async function getGlowDashboard(ownerId: string, range = "30D") {
       where: { module: "GLOW_SPACE", status: "PAID", booking: { providerId: ownerId }, paidAt: { gte: from } },
       select: { amountMinor: true, appliedCommissionMinor: true, appliedProviderShareMinor: true, paidAt: true, bookingId: true },
     }),
+    prisma.paymentOrder.aggregate({
+      where: { module: "GLOW_SPACE", status: { in: ["CREATED", "PENDING"] }, booking: { providerId: ownerId } },
+      _sum: { amountMinor: true },
+    }),
     prisma.booking.findMany({
       where: { ...bookingWhere, startsAt: { gte: now }, status: { in: ["PENDING", "CONFIRMED"] } },
       include: { member: { select: { name: true } }, paymentOrder: { select: { status: true } } },
       orderBy: { startsAt: "asc" },
-      take: 5,
+      take: 10,
     }),
     prisma.salonService.findMany({ where: { salonId: salon.id }, orderBy: { name: "asc" } }),
     prisma.stylist.count({ where: { salonId: salon.id, active: true } }),
+    prisma.booking.findMany({
+      where: { ...bookingWhere, startsAt: { gte: calFrom, lte: calTo }, status: { notIn: ["CANCELLED", "REJECTED"] } },
+      include: { member: { select: { name: true } }, paymentOrder: { select: { status: true } } },
+      orderBy: { startsAt: "asc" },
+      take: 120,
+    }),
+    prisma.booking.findMany({
+      where: { ...bookingWhere, startsAt: { gte: from } },
+      select: { startsAt: true, status: true },
+      orderBy: { startsAt: "asc" },
+      take: 500,
+    }),
+    prisma.booking.findMany({
+      where: bookingWhere,
+      select: { memberId: true, createdAt: true },
+      orderBy: { createdAt: "asc" },
+      take: 1000,
+    }),
   ]);
+
   const gross = payments.reduce((sum, row) => sum + row.amountMinor, 0);
   const commission = payments.reduce((sum, row) => sum + (row.appliedCommissionMinor || 0), 0);
   const net = payments.reduce((sum, row) => sum + (row.appliedProviderShareMinor ?? row.amountMinor - (row.appliedCommissionMinor || 0)), 0);
+  const pendingAmountMinor = pendingPayments._sum.amountMinor || 0;
+
+  // Customer insights (total, new in range, returning)
+  const customerMap = new Map<string, { first: Date; count: number }>();
+  for (const row of allCustomerBookings) {
+    const prev = customerMap.get(row.memberId);
+    if (!prev) customerMap.set(row.memberId, { first: row.createdAt, count: 1 });
+    else prev.count += 1;
+  }
+  const newInPeriod = [...customerMap.values()].filter((c) => c.first >= from).length;
+  const returningCustomers = [...customerMap.values()].filter((c) => c.count > 1).length;
+
+  // Appointment activity breakdown & daily trend in selected range
+  const activityDayMap = new Map<string, { label: string; total: number; completed: number }>();
+  for (const row of rangeBookings) {
+    const key = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(row.startsAt);
+    const label = row.startsAt.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" });
+    const entry = activityDayMap.get(key) || { label, total: 0, completed: 0 };
+    entry.total += 1;
+    if (row.status === "COMPLETED") entry.completed += 1;
+    activityDayMap.set(key, entry);
+  }
+
+  const activity = {
+    total: rangeBookings.length,
+    completed: rangeBookings.filter((r) => r.status === "COMPLETED").length,
+    pending: rangeBookings.filter((r) => r.status === "PENDING").length,
+    confirmed: rangeBookings.filter((r) => r.status === "CONFIRMED").length,
+    cancelled: rangeBookings.filter((r) => r.status === "CANCELLED" || r.status === "REJECTED").length,
+    daily: Array.from(activityDayMap.values()).slice(-10),
+  };
+
+  // Deduplicate upcoming against todayQueue IDs
+  const todayIds = new Set(today.map((t) => t.id));
+  const upcomingFiltered = recent.filter((r) => !todayIds.has(r.id)).slice(0, 5);
+
   const week = await weekCounts(ownerId, salon.blockedDates.map((item) => item.date));
   const popular = await popularServices(ownerId, salon.id);
   const reviews = await prisma.review.findMany({
@@ -92,6 +169,9 @@ export async function getGlowDashboard(ownerId: string, range = "30D") {
     orderBy: { createdAt: "desc" },
     take: 5,
   });
+
+  const coverFromGallery = salon.gallery.find((g) => g.isCover)?.fileId || null;
+
   return {
     salon: {
       id: salon.id,
@@ -100,10 +180,11 @@ export async function getGlowDashboard(ownerId: string, range = "30D") {
       designation: salon.designation,
       city: salon.city,
       acceptingBookings: salon.acceptingBookings,
-      photoFileId: salon.photoFileId,
+      photoFileId: salon.photoFileId || salon.logoFileId,
       logoFileId: salon.logoFileId,
-      coverFileId: salon.coverFileId,
+      coverFileId: salon.coverFileId || coverFromGallery,
       primarySpecialization: salon.primarySpecialization || profile.credentials.primary,
+      experienceYears: profile.credentials.experienceYears,
       isDemo: salon.isDemo,
     },
     profilePercent: undefined,
@@ -117,13 +198,30 @@ export async function getGlowDashboard(ownerId: string, range = "30D") {
       grossMinor: gross,
       commissionMinor: commission,
       netMinor: net,
+      pendingAmountMinor,
+      refundedMinor: 0,
       ratingAverage: ratings._count._all ? Math.round((ratings._avg.rating || 0) * 10) / 10 : null,
       ratingCount: ratings._count._all,
       staff: staffActive,
     },
+    customerInsights: {
+      totalUnique: customers.length,
+      newInPeriod,
+      returning: returningCustomers,
+    },
+    setupProgress: {
+      hasService: services.some((s) => s.active),
+      hasHours: profile.hours.days.some((d) => d.enabled && d.shifts.length > 0),
+      hasStaff: salon.stylists.some((s) => s.active),
+      hasPackageOrOffer: salon.packages.some((p) => p.active) || salon.offers.some((o) => o.active),
+    },
+    workingDays: profile.hours.days.map((d) => ({ day: d.day, enabled: d.enabled })),
+    blockedDates: salon.blockedDates.map((b) => b.date),
     todayQueue: today.map(serializeBooking),
-    upcoming: recent.map(serializeBooking),
+    upcoming: upcomingFiltered.map(serializeBooking),
+    calendarBookings: calendarRows.map(serializeBooking),
     week,
+    activity,
     popular,
     packages: salon.packages.filter((item) => item.active).slice(0, 4),
     offers: salon.offers.filter((item) => item.active).slice(0, 4),
@@ -132,6 +230,7 @@ export async function getGlowDashboard(ownerId: string, range = "30D") {
       name: item.name,
       designation: item.designation,
       specialization: item.specialization,
+      photoFileId: item.photoFileId,
       active: item.active,
     })),
     reviews: reviews.map((review) => ({

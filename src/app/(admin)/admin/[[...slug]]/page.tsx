@@ -62,7 +62,15 @@ import {
 import { getCommissionWorkspace } from "@/server/services/commission-service";
 import { queryAdminAuditLogs, queryAdminMembers, queryAdminTransactions } from "@/server/services/admin-ops-service";
 import { getPlatformEnterpriseOverview, checkInfrastructureHealth, type PlatformFilterParams } from "@/server/services/platform-overview-service";
-import { GlowAdminApplication, GlowAdminAppointments, GlowAdminCatalog, GlowAdminOverview, GlowAdminQueue, GlowAdminReviews } from "@/components/admin/glow-admin-panels";
+import {
+  GlowAdminApplication,
+  GlowAdminAppointments,
+  GlowAdminOverview,
+  GlowAdminPackagesOffers,
+  GlowAdminQueue,
+  GlowAdminReviews,
+  GlowAdminServices,
+} from "@/components/admin/glow-admin-panels";
 
 export const dynamic = "force-dynamic";
 
@@ -248,7 +256,7 @@ export default async function AdminPage({
         {key === "martial-grading" ? <MartialGradingAdmin query={query} /> : null}
         {key === "martial-complaints" ? <MartialComplaintsAdmin query={query} /> : null}
         {key === "martialManagement" ? <MartialCentreQueue status="ALL" query={query} /> : null}
-        {key === "glow-overview" ? <GlowAdminOverview /> : null}
+        {key === "glow-overview" ? <GlowAdminOverview query={query} /> : null}
         {key === "pending-providers" ? <GlowAdminQueue status="PENDING_REVIEW" query={query} /> : null}
         {key === "verified-salons" ? <GlowAdminQueue status="APPROVED" query={query} /> : null}
         {key === "changes-requested-salons" ? <GlowAdminQueue status="CHANGES_REQUESTED" query={query} /> : null}
@@ -256,8 +264,9 @@ export default async function AdminPage({
         {key === "suspended-salons" ? <GlowAdminQueue status="SUSPENDED" query={query} /> : null}
         {key === "glow-application" && slug[1] ? <GlowAdminApplication requestId={slug[1]} /> : null}
         {key === "glow-appointments" ? <GlowAdminAppointments query={query} /> : null}
-        {key === "glow-services" || key === "glow-packages" ? <GlowAdminCatalog query={query} /> : null}
-        {key === "glow-reviews" ? <GlowAdminReviews /> : null}
+        {key === "glow-services" ? <GlowAdminServices query={query} /> : null}
+        {key === "glow-packages" ? <GlowAdminPackagesOffers query={query} /> : null}
+        {key === "glow-reviews" ? <GlowAdminReviews query={query} /> : null}
         {key === "event-host-application" && slug[1] ? <EventHostApplication userId={slug[1]} /> : null}
         {key === "event-detail" && slug[1] ? <EventDetailAdmin eventId={slug[1]} /> : null}
         {key === "pending-entrepreneurs" ? <EntrepreneurVerificationQueue /> : null}

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Glow Space Admin — Before & After Visual Transformation Report</title>
+  <style>
+    body { font-family: Inter, system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 24px; }
+    .wrap { max-width: 1400px; margin: 0 auto; }
+    .hero { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 24px; margin-bottom: 24px; }
+    .badge { display: inline-block; background: #fff1f2; color: #e11d48; border: 1px solid #fecdd3; font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 999px; text-transform: uppercase; }
+    h1 { margin: 10px 0 6px; font-size: 26px; font-weight: 900; }
+    .sub { color: #64748b; font-size: 14px; margin: 0; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+    .tab { border: 1px solid #e2e8f0; background: #fff; color: #334155; padding: 8px 14px; border-radius: 10px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .tab.active { background: #f43f5e; border-color: #f43f5e; color: #fff; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 20px; margin-bottom: 20px; }
+    .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid #f1f5f9; padding-bottom: 12px; margin-bottom: 16px; }
+    .route { font-family: monospace; font-size: 12px; background: #f8fafc; border: 1px solid #e2e8f0; padding: 3px 8px; border-radius: 6px; color: #e11d48; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .shot-box { border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; background: #f8fafc; }
+    .shot-label { padding: 8px 12px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid #e2e8f0; }
+    .before-lbl { background: #fef2f2; color: #b91c1c; }
+    .after-lbl { background: #ecfdf5; color: #047857; }
+    img { width: 100%; height: auto; display: block; }
+    .notes { margin-top: 12px; font-size: 13px; color: #334155; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <span class="badge">Fight D Fear · Glow Space Admin</span>
+      <h1>Glow Space Admin — Complete Enterprise UI/UX Transformation</h1>
+      <p class="sub">Before &amp; After visual comparison across Desktop (1440px), Tablet (768px), and Mobile (375px) · Verified with headed Playwright E2E, security regression, and 8-viewport responsive checks.</p>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" onclick="setVp('desktop', this)">Desktop (1440px)</button>
+      <button class="tab" onclick="setVp('tablet', this)">Tablet (768px)</button>
+      <button class="tab" onclick="setVp('mobile', this)">Mobile (375px)</button>
+    </div>
+
+    <div id="cards"></div>
+  </div>
+
+  <script>
+    const ITEMS = [
+      { cat: "Analytics", title: "Glow Space Overview", route: "/admin/glow-overview", file: "01-glow-overview.png", notes: "Upgraded from 8 basic cards + 3 flat lists to full enterprise analytics: interactive date-range selector, live refresh, CSV export, 12 KPIs, Revenue & Commission (Sandbox) chart, Verification Pipeline donut, Appointment Breakdown, and 6 DB-backed activity panels." },
+      { cat: "Provider Verification", title: "Pending Applications", route: "/admin/pending-providers", file: "02-pending-providers.png", notes: "Added 5 summary KPIs, multi-filter toolbar (search, Salon/Stylist, city, doc status, completion, sort), progress bars, avatar chips, pagination, and Review Application CTA." },
+      { cat: "Provider Verification", title: "Provider Application Dossier (10 Sections)", route: "/admin/glow-application/[id]", file: "13-glow-application-detail.png", notes: "Redesigned into a Doctor-grade dossier with identity header, status-gated governance confirmation dialogs, 10-section tabbed profile review, private document preview modal, and decision history timeline." },
+      { cat: "Provider Management", title: "Verified Providers", route: "/admin/verified-salons", file: "03-verified-salons.png", notes: "Added operational stats (services, bookings, rating), Demo seed integrity badge, search/filters, and Suspend workflow." },
+      { cat: "Provider Management", title: "Changes Requested", route: "/admin/changes-requested-salons", file: "04-changes-requested-salons.png", notes: "Added administrative correction reason column, resubmission indicator, and polished empty state." },
+      { cat: "Provider Management", title: "Rejected Applications", route: "/admin/rejected-salons", file: "05-rejected-salons.png", notes: "Added rejection reason tracking, filters, and polished empty state." },
+      { cat: "Provider Management", title: "Suspended Providers", route: "/admin/suspended-salons", file: "06-suspended-salons.png", notes: "Added suspension reason, restriction tracking, and Reactivate Provider workflow." },
+      { cat: "Catalogue Management", title: "Services Oversight", route: "/admin/glow-services", file: "07-glow-services.png", notes: "Separated from Packages & Offers; added 5 service KPIs, category/provider/status/mode/sort filters, and Service Preview drawer." },
+      { cat: "Catalogue Management", title: "Packages & Promotional Offers", route: "/admin/glow-packages", file: "08-glow-packages.png", notes: "Now genuinely distinct from Services: 5 KPIs + dedicated Packages and Promotional Offers tabs with detail modals." },
+      { cat: "Appointment Management", title: "Appointment Monitoring", route: "/admin/glow-appointments", file: "09-glow-appointments.png", notes: "Fixed Studio column to display Salon business name instead of owner name; added 6 KPIs, compact horizontal filter bar, and Booking Details drawer." },
+      { cat: "Financial Management", title: "Transactions (Glow Space)", route: "/admin/transactions?module=GLOW_SPACE", file: "10-glow-transactions.png", notes: "Verified Glow Space transaction records, sandbox designation, and INR formatting." },
+      { cat: "Financial Management", title: "Commissions", route: "/admin/commission-management", file: "11-glow-commissions.png", notes: "Verified commission configuration and immutable historical snapshots." },
+      { cat: "Reviews & Notifications", title: "Reviews & Ratings", route: "/admin/glow-reviews", file: "12-glow-reviews.png", notes: "Transformed single-line empty state into Reputation Oversight with 4 KPIs (Unavailable when 0), 5★–1★ distribution bars, search/filter, and View Appointments CTA." }
+    ];
+
+    let vp = "desktop";
+    function render() {
+      const container = document.getElementById("cards");
+      container.innerHTML = ITEMS.map((it) => `
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <span style="font-size:11px;font-weight:800;color:#64748b;text-transform:uppercase">${it.cat}</span>
+              <h2 style="margin:2px 0 0;font-size:18px;font-weight:900">${it.title}</h2>
+            </div>
+            <span class="route">${it.route}</span>
+          </div>
+          <div class="grid">
+            <div class="shot-box">
+              <div class="shot-label before-lbl">Before (${vp})</div>
+              <img src="qa-artifacts/glow-space-admin/before/${vp}/${it.file}" alt="Before ${it.title}" loading="lazy" />
+            </div>
+            <div class="shot-box">
+              <div class="shot-label after-lbl">After (${vp})</div>
+              <img src="qa-artifacts/glow-space-admin/after/${vp}/${it.file}" alt="After ${it.title}" loading="lazy" />
+            </div>
+          </div>
+          <p class="notes">${it.notes}</p>
+        </div>
+      `).join("");
+    }
+    function setVp(next, btn) {
+      vp = next;
+      document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+      btn.classList.add("active");
+      render();
+    }
+    render();
+  </script>
+</body>
+</html>

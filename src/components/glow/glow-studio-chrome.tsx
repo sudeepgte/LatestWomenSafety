@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, ChevronDown, ChevronRight, LifeBuoy, ShieldAlert, ShieldCheck, Sparkles, UserCheck } from "lucide-react";
+import { GLOW_AVAILABILITY_CHANNEL } from "@/components/glow/glow-online-toggle";
 
 export function GlowSidebarStudioCard({
   isVerified,
@@ -17,6 +18,26 @@ export function GlowSidebarStudioCard({
   verificationStatus: string;
   acceptingBookings: boolean;
 }) {
+  const [liveAccepting, setLiveAccepting] = useState(acceptingBookings);
+
+  useEffect(() => {
+    setLiveAccepting(acceptingBookings);
+  }, [acceptingBookings]);
+
+  useEffect(() => {
+    let ch: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        ch = new BroadcastChannel(GLOW_AVAILABILITY_CHANNEL);
+        ch.onmessage = (event) => {
+          if (typeof event.data?.accepting === "boolean") setLiveAccepting(event.data.accepting);
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return () => ch?.close();
+  }, []);
   const statusLabel = isVerified
     ? isIndependent
       ? "Verified Stylist"
@@ -56,8 +77,8 @@ export function GlowSidebarStudioCard({
       </div>
       {isVerified ? (
         <div className="mt-2 flex items-center justify-between text-[11px]">
-          <span className={acceptingBookings ? "font-semibold text-[#059669]" : "font-semibold text-[#64748b]"}>
-            {acceptingBookings ? "Accepting bookings" : "Bookings paused"}
+          <span className={liveAccepting ? "font-semibold text-[#059669]" : "font-semibold text-[#64748b]"}>
+            {liveAccepting ? "Accepting bookings" : "Bookings paused"}
           </span>
           <Link href="/salons/profile" className="font-bold text-[#0f172a] hover:text-[#e11d48]">
             Profile

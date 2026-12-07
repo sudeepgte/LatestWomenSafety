@@ -32,7 +32,8 @@ export default async function GlowStudioLayout({ children }: { children: React.R
   const profile = mergeGlowProfile(salon?.profileData, { name: user.name, phone: user.phone || "" });
   const assessment = assessGlowProfile(profile);
   const independent = (salon?.providerType || profile.identity.providerType) === "INDEPENDENT";
-  const photo = salon?.photoFileId ? `/api/files/${salon.photoFileId}` : null;
+  const photoId = salon?.photoFileId || salon?.logoFileId || null;
+  const photo = photoId ? `/api/files/${photoId}` : null;
 
   const groups = [
     {

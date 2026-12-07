@@ -82,6 +82,7 @@ export function GlowRegisterForm() {
       setExpires(result.expiresInSeconds);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not send the OTP.");
+      setFieldErrors((prev) => ({ ...prev, email: err instanceof Error ? err.message : "Could not send the OTP." }));
     } finally {
       setOtpBusy(false);
     }
@@ -240,16 +241,15 @@ export function GlowRegisterForm() {
             </Field>
           </div>
 
-          <Field
-            label="Business Email Address"
-            required
-            hint={verified ? "Email verified and locked for registration." : "Click Send OTP and enter the 6-digit verification code."}
-            error={fieldErrors.email}
-          >
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch">
+          <div className="min-w-0 text-sm">
+            <label htmlFor="glow-register-email" className="block text-xs font-bold tracking-wide text-[#0f172a]">
+              Business Email Address <span className="text-[#f43f5e]">*</span>
+            </label>
+            <div className="mt-1.5 flex flex-col gap-2 sm:flex-row sm:items-stretch">
               <div className="relative flex-1 min-w-0">
                 <Mail className="pointer-events-none absolute top-3 left-3 h-4 w-4 text-[#94a3b8]" />
                 <input
+                  id="glow-register-email"
                   name="email"
                   type="email"
                   value={values.email}
@@ -267,7 +267,16 @@ export function GlowRegisterForm() {
                 {verified ? "✓ Verified" : otpBusy ? "Sending…" : cooldown > 0 ? `Resend (${cooldown}s)` : "Send Email OTP"}
               </button>
             </div>
-          </Field>
+            {fieldErrors.email ? (
+              <span role="alert" className="mt-1 block text-xs font-medium text-[#dc2626]">
+                {fieldErrors.email}
+              </span>
+            ) : (
+              <span className="mt-1 block text-xs text-[#64748b]">
+                {verified ? "Email verified and locked for registration." : "Click Send Email OTP and enter the 6-digit verification code."}
+              </span>
+            )}
+          </div>
 
           {!verified && expires > 0 ? (
             <div className="rounded-2xl border border-[#fecdd3] bg-[#fff1f2]/60 p-4 space-y-2">

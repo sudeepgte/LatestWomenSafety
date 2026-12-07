@@ -93,6 +93,7 @@ import { getCountries, getDistricts, getStates } from "@/lib/locations";
 import { submitForReview } from "@/server/services/verification-service";
 import { moduleForRole, reviewVerification } from "@/server/services/verification-service";
 import { adminOverview, createStaff, listUsers, listVerifications, setUserStatus } from "@/server/services/admin-service";
+import { glowAdminOverview } from "@/server/services/glow-admin-service";
 import { memberSummary } from "@/server/services/member-service";
 import { audit } from "@/server/services/audit-service";
 import { prisma } from "@/server/database/prisma";
@@ -1631,6 +1632,10 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       }),
     );
     return funding.makerCheckerRefundAction(admin.id, c, body.action, body.note, body.providerRefundRef);
+  }
+  if (key === "GET admin/glow-overview") {
+    await requireAdmin();
+    return glowAdminOverview(search(request));
   }
   if (key === "GET admin/verifications") {
     await requireAdmin();
