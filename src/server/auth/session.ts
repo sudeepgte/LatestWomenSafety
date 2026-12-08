@@ -12,7 +12,12 @@ import {
   portalForRole,
   type PortalKey,
 } from "@/lib/portal-auth";
-import { prisma } from "@/server/database/prisma";
+import {
+  isDatabaseConnectivityError,
+  prisma,
+  withDbRetry,
+  DatabaseUnavailableError,
+} from "@/server/database/prisma";
 
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -102,10 +107,22 @@ function candidateCookieNames(roles?: UserRole[], portalHint?: PortalKey | null)
 }
 
 async function validateSessionToken(token: string): Promise<User | null> {
-  const session = await prisma.session.findUnique({
-    where: { tokenHash: hashSecret(token) },
-    include: { user: true },
-  });
+  let session;
+  try {
+    session = await withDbRetry(
+      () =>
+        prisma.session.findUnique({
+          where: { tokenHash: hashSecret(token) },
+          include: { user: true },
+        }),
+      { maxRetries: 2, baseDelayMs: 120, timeoutMs: 4000, operationName: "session.validate" },
+    );
+  } catch (error) {
+    if (isDatabaseConnectivityError(error)) {
+      throw error instanceof DatabaseUnavailableError ? error : new DatabaseUnavailableError();
+    }
+    throw error;
+  }
   if (!session || session.expiresAt.getTime() <= Date.now()) {
     if (session) {
       await prisma.session.delete({ where: { id: session.id } }).catch(() => {});

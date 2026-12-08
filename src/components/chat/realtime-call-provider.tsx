@@ -47,6 +47,7 @@ type IncomingCall = {
   conversationId: string;
   callerUserId: string;
   callerName: string;
+  callerDesignation?: string | null;
   callerAvatarFileId?: string | null;
   callType: "VOICE" | "VIDEO";
 };
@@ -56,6 +57,7 @@ type ActiveCall = {
   conversationId: string;
   peerUserId: string;
   peerName: string;
+  peerDesignation?: string | null;
   peerAvatarFileId?: string | null;
   callType: "VOICE" | "VIDEO";
   direction: "OUTGOING" | "INCOMING";
@@ -74,9 +76,11 @@ type RealtimeContextValue = {
     conversationId: string;
     peerUserId: string;
     peerName: string;
+    peerDesignation?: string | null;
     peerAvatarFileId?: string | null;
     callType: "VOICE" | "VIDEO";
     callerName: string;
+    callerDesignation?: string | null;
     callerAvatarFileId?: string | null;
   }) => Promise<void>;
   inCall: boolean;
@@ -512,9 +516,11 @@ export function RealtimeCallProvider({
       conversationId: string;
       peerUserId: string;
       peerName: string;
+      peerDesignation?: string | null;
       peerAvatarFileId?: string | null;
       callType: "VOICE" | "VIDEO";
       callerName: string;
+      callerDesignation?: string | null;
       callerAvatarFileId?: string | null;
     }) => {
       if (activeCallRef.current || incomingCallRef.current) {
@@ -543,6 +549,7 @@ export function RealtimeCallProvider({
         conversationId: input.conversationId,
         peerUserId: input.peerUserId,
         peerName: input.peerName,
+        peerDesignation: input.peerDesignation,
         peerAvatarFileId: input.peerAvatarFileId,
         callType: input.callType,
         direction: "OUTGOING",
@@ -558,6 +565,7 @@ export function RealtimeCallProvider({
         targetUserId: input.peerUserId,
         callType: input.callType,
         callerName: input.callerName,
+        callerDesignation: input.callerDesignation || null,
         callerAvatarFileId: input.callerAvatarFileId || null,
       });
 
@@ -585,6 +593,7 @@ export function RealtimeCallProvider({
         conversationId: inc.conversationId,
         peerUserId: inc.callerUserId,
         peerName: inc.callerName,
+        peerDesignation: inc.callerDesignation,
         peerAvatarFileId: inc.callerAvatarFileId,
         callType: inc.callType,
         direction: "INCOMING",
@@ -730,6 +739,9 @@ export function RealtimeCallProvider({
             <h2 id="incoming-call-title" className="mt-1 text-xl font-extrabold text-[#0F172A]">
               {incomingCall.callerName}
             </h2>
+            {incomingCall.callerDesignation ? (
+              <p className="mt-0.5 text-xs font-semibold text-[#E11D48]">{incomingCall.callerDesignation}</p>
+            ) : null}
             <p className="mt-1 text-xs text-[#64748B]">Ringing…</p>
 
             <div className="mt-6 grid grid-cols-2 gap-3">
@@ -808,7 +820,8 @@ export function RealtimeCallProvider({
                   <div className="min-w-0">
                     <p className="truncate text-sm font-extrabold">{activeCall.peerName}</p>
                     <p className="text-[11px] text-slate-300">
-                      {activeCall.callType === "VIDEO" ? "Video Consultation" : "Voice Consultation"} ·{" "}
+                      {activeCall.peerDesignation ? `${activeCall.peerDesignation} · ` : ""}
+                      {activeCall.callType === "VIDEO" ? "Video Call" : "Voice Call"} ·{" "}
                       {activeCall.phase === "CONNECTED" ? formatDuration(elapsedSec) : connQuality}
                     </p>
                   </div>
@@ -874,6 +887,9 @@ export function RealtimeCallProvider({
                       </span>
                     )}
                     <p className="text-lg font-bold">{activeCall.peerName}</p>
+                    {activeCall.peerDesignation ? (
+                      <p className="text-xs font-semibold text-[#FECDD3]">{activeCall.peerDesignation}</p>
+                    ) : null}
                     <p className="text-xs text-slate-300">
                       {activeCall.phase === "CONNECTED" ? formatDuration(elapsedSec) : `${activeCall.phase}…`}
                     </p>

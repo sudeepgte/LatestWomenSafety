@@ -2,7 +2,6 @@ import { requirePageUser } from "@/server/auth/page-guard";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import { OnlineToggle } from "@/components/fitness/online-toggle";
 import { TrainerNavProfile } from "@/components/fitness/trainer-nav-profile";
-import { TrainerSidebarStudioCard } from "@/components/fitness/trainer-sidebar-studio-card";
 import { prisma } from "@/server/database/prisma";
 import { trainerNavCounts } from "@/server/services/fitness-ops-service";
 import { assessTrainerProfile, mergeTrainerProfile } from "@/lib/fitness-profile";
@@ -72,14 +71,6 @@ export default async function TrainerStudioLayout({ children }: { children: Reac
       groups={groups}
       lockedHrefs={approved ? [] : OPERATIONAL}
       logoutRedirect="/fitness/trainer/login"
-      sidebarExtra={
-        <TrainerSidebarStudioCard
-          trainerId={user.id}
-          isVerified={approved}
-          completionPercent={assessment.percent}
-          onlineActive={Boolean(profile?.onlineActive)}
-        />
-      }
       headerExtra={
         <div className="flex items-center gap-3">
           {approved ? (

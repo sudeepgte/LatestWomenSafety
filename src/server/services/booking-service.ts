@@ -188,8 +188,18 @@ function dashboardHref(module: ModuleKey) {
 }
 
 export async function ensureConversation(subjectId: string, module: ModuleKey, memberId: string, providerId: string, subjectType = "BOOKING") {
-  const canonicalType = module === "DOCTORS" ? "DOCTOR_MEMBER" : module === "GLOW_SPACE" ? "GLOW_CUSTOMER" : subjectType;
-  const canonicalId = module === "DOCTORS" || module === "GLOW_SPACE" ? `${providerId}:${memberId}` : subjectId;
+  const canonicalType =
+    module === "DOCTORS"
+      ? "DOCTOR_MEMBER"
+      : module === "LAWYERS"
+        ? "LAWYER_MEMBER"
+        : module === "GLOW_SPACE"
+          ? "GLOW_CUSTOMER"
+          : subjectType;
+  const canonicalId =
+    module === "DOCTORS" || module === "LAWYERS" || module === "GLOW_SPACE"
+      ? `${providerId}:${memberId}`
+      : subjectId;
   const conversation = await prisma.conversation.upsert({
     where: { module_subjectType_subjectId: { module, subjectType: canonicalType, subjectId: canonicalId } },
     create: {
@@ -382,6 +392,20 @@ export async function rescheduleBooking(input: {
     const cfg = extractDoctorSlotConfig((docProfile?.professionalData as Record<string, unknown> | null) || null);
     doctorBufferMinutes = cfg.bufferMinutes;
     const validSlots = await doctorSlots(original.providerId);
+    const matched = validSlots.find((s) => s.start.toISOString() === input.startsAt.toISOString());
+    if (!matched) {
+      throw new AppError("The selected time is not an available slot.", 409, "SLOT_UNAVAILABLE");
+    }
+    targetEndsAt = matched.end;
+  } else if (original.module === "LAWYERS") {
+    const { lawyerSlots, extractLawyerSlotConfig } = await import("@/server/services/lawyer-service");
+    const lawProfile = await prisma.lawyerProfile.findUnique({
+      where: { userId: original.providerId },
+      select: { professionalData: true },
+    });
+    const cfg = extractLawyerSlotConfig((lawProfile?.professionalData as Record<string, unknown> | null) || null);
+    doctorBufferMinutes = cfg.bufferMinutes;
+    const validSlots = await lawyerSlots(original.providerId);
     const matched = validSlots.find((s) => s.start.toISOString() === input.startsAt.toISOString());
     if (!matched) {
       throw new AppError("The selected time is not an available slot.", 409, "SLOT_UNAVAILABLE");

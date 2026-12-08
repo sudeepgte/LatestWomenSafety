@@ -1,14 +1,18 @@
+import { NextResponse } from "next/server";
 import { z } from "zod";
 import { AppError } from "@/lib/errors";
 import { requireAdmin } from "@/server/auth/session";
 import { readJson } from "@/server/validate";
 import {
+  exportLawyerCommissionsCsv,
   getLawyerApplicationDetail,
   getLawyerConsultationDetail,
   getLawyerMatterDetail,
   getLawyerOverview,
+  queryLawyerCommissions,
   queryLawyerConsultations,
   queryLawyerMatters,
+  queryLawyerReviews,
   queryLawyerVerificationQueue,
   reviewLawyerVerificationDecision,
   sendLawyerResubmissionReminder,
@@ -108,6 +112,28 @@ export async function handleLawyerAdminApi(request: Request, path: string[], met
   if (c === "matters" && d && !e && method === "GET") {
     await requireAdmin();
     return getLawyerMatterDetail(d);
+  }
+
+  if (c === "commissions" && !d && method === "GET") {
+    await requireAdmin();
+    return queryLawyerCommissions(sp(request));
+  }
+
+  if (c === "commissions" && d === "export" && !e && method === "GET") {
+    const admin = await requireAdmin();
+    const csv = await exportLawyerCommissionsCsv(admin.id, sp(request));
+    return new NextResponse(csv, {
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="fightdfear-lawyer-commissions-${new Date().toISOString().slice(0, 10)}.csv"`,
+        "Cache-Control": "private, no-store",
+      },
+    });
+  }
+
+  if (c === "reviews" && !d && method === "GET") {
+    await requireAdmin();
+    return queryLawyerReviews(sp(request));
   }
 
   return undefined;

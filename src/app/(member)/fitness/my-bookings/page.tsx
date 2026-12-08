@@ -1,5 +1,7 @@
 import { requirePageUser } from "@/server/auth/page-guard";
 import { memberFitnessHome } from "@/server/services/fitness-ops-service";
+import { listTrainers } from "@/server/services/fitness-service";
+import { prisma } from "@/server/database/prisma";
 import { isValidTab, type FitnessTabKey, type MemberFitnessDashboardPayload } from "@/lib/fitness-member-dashboard";
 import { MemberDashboardShell } from "@/components/fitness/member-dashboard/member-dashboard-shell";
 
@@ -11,10 +13,57 @@ export default async function MemberFitnessPage({
   searchParams?: Promise<Record<string, string | undefined>>;
 }) {
   const user = await requirePageUser(["MEMBER"]);
-  const [home, query] = await Promise.all([
+  const [home, query, trainersRes, allPackages, allSessions] = await Promise.all([
     memberFitnessHome(user.id),
     searchParams ? searchParams : Promise.resolve({} as Record<string, string | undefined>),
+    listTrainers(new URLSearchParams()),
+    prisma.fitnessPackage.findMany({
+      where: { active: true, archivedAt: null },
+      select: { id: true, trainerId: true, name: true, description: true, category: true, deliveryMode: true, validityDays: true, priceMinor: true, reference: true },
+    }),
+    prisma.coachingSession.findMany({
+      where: { status: "SCHEDULED", startsAt: { gte: new Date() } },
+      orderBy: { startsAt: "asc" },
+      select: { id: true, trainerId: true, title: true, description: true, category: true, deliveryMode: true, startsAt: true, endsAt: true, capacity: true, bookedCount: true, priceMinor: true },
+    }),
   ]);
+
+  const trainers = trainersRes.items
+    .filter((t) => !t.user.name.toLowerCase().includes("demo"))
+    .map((t) => ({
+      userId: t.userId,
+      name: t.publicProfile.location?.studioName || t.user.name,
+      designation: t.publicProfile.designation || "Certified Fitness Coach",
+      experienceYears: t.publicProfile.experienceYears || 0,
+      bioShort: t.publicProfile.bio?.short || "",
+      photoUrl: t.publicProfile.photoFileId ? `/api/media/${t.publicProfile.photoFileId}` : null,
+      location: t.publicProfile.location
+        ? [t.publicProfile.location.locality, t.publicProfile.location.city, t.publicProfile.location.state]
+            .filter(Boolean)
+            .join(", ")
+        : "",
+      categories: t.publicProfile.categories || [],
+      timings: Object.entries(t.publicProfile.availability?.days || {})
+        .filter(([, d]) => d?.enabled && d.shifts?.[0])
+        .map(([day, d]) => `${day.slice(0, 3)}: ${d.shifts[0].start}-${d.shifts[0].end}`),
+      certificateNames: (t.publicProfile.certifications || []).map((c) => c.name).filter(Boolean),
+      galleryUrls: (t.publicProfile.gallery || []).map((g) => `/api/media/${g.fileId}`),
+      packages: allPackages.filter((p) => p.trainerId === t.id),
+      upcomingSessions: allSessions
+        .filter((s) => s.trainerId === t.id)
+        .map((s) => ({
+          id: s.id,
+          title: s.title,
+          description: s.description,
+          category: s.category,
+          deliveryMode: s.deliveryMode,
+          startsAt: s.startsAt.toISOString(),
+          endsAt: s.endsAt.toISOString(),
+          capacity: s.capacity,
+          bookedCount: s.bookedCount,
+          priceMinor: s.priceMinor,
+        })),
+    }));
 
   const initialTab: FitnessTabKey = isValidTab(query?.tab) ? query.tab : "overview";
 
@@ -135,5 +184,5 @@ export default async function MemberFitnessPage({
     })),
   };
 
-  return <MemberDashboardShell initialData={payload} initialTab={initialTab} />;
+  return <MemberDashboardShell initialData={payload} initialTab={initialTab} trainers={trainers} />;
 }

@@ -136,3 +136,79 @@ export function parsePortalHeader(value?: string | null): PortalKey | null {
   if (upper in PORTAL_COOKIE_MAP) return upper;
   return null;
 }
+
+export function dashboardHrefForRole(role: string): string {
+  switch (role) {
+    case "MEMBER":
+      return "/dashboard";
+    case "DOCTOR":
+      return "/doctors/dashboard";
+    case "LAWYER":
+      return "/lawyer/dashboard";
+    case "FITNESS_TRAINER":
+      return "/fitness/trainer/dashboard";
+    case "SALON_OWNER":
+    case "STYLIST":
+      return "/salons/dashboard";
+    case "MARTIAL_ARTS_CENTRE":
+      return "/centres/dashboard";
+    case "EVENT_HOST":
+      return "/women-events/organizer/dashboard";
+    case "ENTREPRENEUR":
+      return "/entrepreneur/dashboard";
+    case "INVESTOR":
+      return "/investor/dashboard";
+    case "ADMIN":
+    case "SUPER_ADMIN":
+      return "/admin/dashboard";
+    default:
+      return "/dashboard";
+  }
+}
+
+export function profileCompletionHrefForRole(role: string): string {
+  switch (role) {
+    case "DOCTOR":
+      return "/doctors/profile-completion";
+    case "LAWYER":
+      return "/lawyer/profile-completion";
+    case "FITNESS_TRAINER":
+      return "/fitness/trainer/profile-completion";
+    case "SALON_OWNER":
+    case "STYLIST":
+      return "/salons/profile-completion";
+    case "MARTIAL_ARTS_CENTRE":
+      return "/centres/profile-completion";
+    case "EVENT_HOST":
+      return "/women-events/organizer/profile-completion";
+    case "ENTREPRENEUR":
+      return "/entrepreneur/profile-completion";
+    case "INVESTOR":
+      return "/investor/complete-profile";
+    default:
+      return dashboardHrefForRole(role);
+  }
+}
+
+export function verificationStatusHrefForRole(role: string): string {
+  switch (role) {
+    case "DOCTOR":
+      return "/doctors/verification-status";
+    case "LAWYER":
+      return "/lawyer/verification-status";
+    case "FITNESS_TRAINER":
+      return "/fitness/trainer/verification-status";
+    case "SALON_OWNER":
+    case "STYLIST":
+      return "/salons/verification-status";
+    case "MARTIAL_ARTS_CENTRE":
+      return "/centres/verification-status";
+    case "EVENT_HOST":
+      return "/women-events/organizer/profile-completion";
+    case "ENTREPRENEUR":
+    case "INVESTOR":
+      return dashboardHrefForRole(role);
+    default:
+      return dashboardHrefForRole(role);
+  }
+}

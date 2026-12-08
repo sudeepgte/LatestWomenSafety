@@ -164,7 +164,7 @@ export function LawyerLoginForm({ defaultEmail = "" }: { defaultEmail?: string }
           <label htmlFor="lawyer-login-password" className="block text-[13px] font-semibold text-[var(--navy)]">
             Password <span>*</span>
           </label>
-          <Link href="/forgot-password?redirect=/lawyer/login" className="text-xs font-semibold text-[#e11d48] hover:underline">
+          <Link href="/lawyer/forgot-password" className="text-xs font-semibold text-[#e11d48] hover:underline">
             Forgot Password?
           </Link>
         </div>

@@ -25,6 +25,7 @@ export const lawyerNavGroups: LawyerNavGroup[] = [
     label: "Financials",
     items: [
       { href: "/lawyer/dashboard/earnings", label: "Earnings", icon: "earnings" },
+      { href: "/lawyer/dashboard/transactions", label: "Transactions", icon: "transactions" },
     ],
   },
   {
@@ -49,7 +50,8 @@ export const LAWYER_LOCKED_WHEN_NOT_APPROVED = [
   "/lawyer/dashboard/clients",
   "/lawyer/dashboard/legal-matters",
   "/lawyer/dashboard/documents",
-  "/lawyer/dashboard/earnings",
-  "/lawyer/dashboard/reviews",
   "/lawyer/dashboard/messages",
+  "/lawyer/dashboard/earnings",
+  "/lawyer/dashboard/transactions",
+  "/lawyer/dashboard/reviews",
 ];

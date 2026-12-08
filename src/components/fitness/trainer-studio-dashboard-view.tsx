@@ -44,9 +44,10 @@ type TrainerStudioDashboardData = Awaited<ReturnType<typeof getTrainerStudioDash
 
 interface TrainerStudioDashboardProps {
   initialData: TrainerStudioDashboardData;
+  completionPercent?: number;
 }
 
-export function TrainerStudioDashboardView({ initialData }: TrainerStudioDashboardProps) {
+export function TrainerStudioDashboardView({ initialData, completionPercent = 100 }: TrainerStudioDashboardProps) {
   const [data, setData] = useState(initialData);
   const [earningsRange, setEarningsRange] = useState<"7D" | "30D" | "MONTH" | "ALL">("30D");
   const [isPackageModalOpen, setIsPackageModalOpen] = useState(false);
@@ -217,32 +218,48 @@ export function TrainerStudioDashboardView({ initialData }: TrainerStudioDashboa
             </div>
           </div>
 
-          {/* Quick Primary Actions in Banner */}
-          <div className="flex flex-wrap items-center gap-2.5 md:self-center">
-            <button
-              onClick={() => setIsPackageModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--primary-button)] px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[var(--primary-button-hover)] active:scale-95 transition"
-            >
-              <Plus className="h-4 w-4" />
-              Create Package
-            </button>
+          {/* Quick Primary Actions & Readiness in Banner */}
+          <div className="flex flex-col items-start md:items-end gap-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                onClick={() => setIsPackageModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--primary-button)] px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[var(--primary-button-hover)] active:scale-95 transition"
+              >
+                <Plus className="h-4 w-4" />
+                Create Package
+              </button>
 
-            <Link
-              href="/fitness/trainer/sessions"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition shadow-2xs"
-            >
-              <Calendar className="h-4 w-4 text-slate-500" />
-              Schedule Session
-            </Link>
+              <Link
+                href="/fitness/trainer/sessions"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition shadow-2xs"
+              >
+                <Calendar className="h-4 w-4 text-slate-500" />
+                Schedule Session
+              </Link>
 
-            <Link
-              href={`/fitness/trainer/${trainer.id}`}
-              target="_blank"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-2.5 text-slate-500 hover:text-slate-900 hover:bg-slate-50 transition shadow-2xs"
-              title="View Public Store Profile"
-            >
-              <ExternalLink className="h-4 w-4" />
-            </Link>
+              <Link
+                href={`/fitness/trainer/${trainer.id}`}
+                target="_blank"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition shadow-2xs"
+                title="View Public Store Profile"
+              >
+                <span>View Public Store</span>
+                <ExternalLink className="h-3.5 w-3.5 text-slate-500" />
+              </Link>
+            </div>
+
+            <div className="w-full md:w-72 rounded-xl border border-rose-200/80 bg-white/80 px-3.5 py-2 shadow-2xs">
+              <div className="flex items-center justify-between text-[11px] font-semibold">
+                <span className="text-slate-600">Profile Readiness</span>
+                <span className="font-bold text-slate-900">{completionPercent}%</span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-rose-100">
+                <div
+                  className="h-full rounded-full bg-[var(--primary-button)] transition-all"
+                  style={{ width: `${Math.min(100, Math.max(0, completionPercent))}%` }}
+                />
+              </div>
+            </div>
           </div>
         </div>
       </section>

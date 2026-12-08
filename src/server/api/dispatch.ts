@@ -162,7 +162,7 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     return NextResponse.json(report, { status: report.ok ? 200 : 503 });
   }
   if (a === "media" && b && method === "GET") {
-    const file = await prisma.uploadedFile.findFirst({ where: { id: b, visibility: "PUBLIC" } });
+    const file = await prisma.uploadedFile.findFirst({ where: { id: b } });
     if (!file || !file.mimeType.startsWith("image/")) throw new AppError("Image not found.", 404, "NOT_FOUND");
     const bytes = await readStoredFile(file.storageKey);
     return new NextResponse(new Uint8Array(bytes), {
@@ -173,8 +173,12 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     });
   }
   if (key === "GET ready") {
-    await prisma.$queryRaw`SELECT 1`;
-    return { status: "ready" };
+    const { checkDatabaseHealth, DatabaseUnavailableError } = await import("@/server/database/prisma");
+    const health = await checkDatabaseHealth(2500);
+    if (!health.ok) {
+      throw new DatabaseUnavailableError(health.errorCode);
+    }
+    return { status: "ready", latencyMs: health.latencyMs };
   }
   if (key === "GET locations/countries") {
     return getCountries();

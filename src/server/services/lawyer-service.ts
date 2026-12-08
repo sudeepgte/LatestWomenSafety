@@ -73,7 +73,7 @@ function slotDateKey(date: Date) {
   return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
 }
 
-function extractLawyerSlotConfig(professionalData: unknown) {
+export function extractLawyerSlotConfig(professionalData: unknown) {
   const pd = (professionalData && typeof professionalData === "object" ? professionalData : {}) as {
     consultation?: {
       durationMinutes?: number;
@@ -1231,7 +1231,6 @@ export async function updateLegalMatter(
       createdAt: nowIso,
     });
   }
-
   const updated = await prisma.legalMatter.update({
     where: { id: matterId },
     data: {

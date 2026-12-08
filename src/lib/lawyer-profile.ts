@@ -262,3 +262,16 @@ export function isLawyerProfileComplete(profile: LawyerProfileInput | null | und
     missing,
   };
 }
+
+export function isLawyerWorkspaceUnlocked(input: {
+  profile: LawyerProfileInput | null | undefined;
+  verificationStatus?: string | null;
+  userStatus?: string | null;
+}): boolean {
+  const check = isLawyerProfileComplete(input.profile);
+  return (
+    check.complete &&
+    input.verificationStatus === "APPROVED" &&
+    (input.userStatus === undefined || input.userStatus === "ACTIVE")
+  );
+}

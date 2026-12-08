@@ -2,7 +2,12 @@ import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { AppError, isAppError } from "@/lib/errors";
-import { isDatabaseConnectionError, logDbConnectivityError } from "@/server/database/prisma";
+import {
+  getPrismaErrorCode,
+  isDatabaseConnectionError,
+  isDatabaseConnectivityError,
+  logDbConnectivityError,
+} from "@/server/database/prisma";
 
 export type ApiSuccess<T> = {
   success: true;
@@ -118,6 +123,24 @@ export function withApi(handler: Handler) {
       response.headers.set("x-correlation-id", correlationId);
       return response;
     } catch (error) {
+      if (isDatabaseConnectivityError(error)) {
+        const code = getPrismaErrorCode(error) || "DATABASE_UNAVAILABLE";
+        console.error(
+          JSON.stringify({
+            level: "error",
+            correlationId,
+            code: "SERVICE_UNAVAILABLE",
+            dbCode: code,
+            message: "Database connectivity failure during API request.",
+          }),
+        );
+        return jsonError(
+          "Services are temporarily unavailable. Please try again shortly.",
+          "SERVICE_UNAVAILABLE",
+          503,
+          correlationId,
+        );
+      }
       if (isAppError(error)) {
         return jsonError(error.message, error.code, error.status, correlationId, error.details);
       }

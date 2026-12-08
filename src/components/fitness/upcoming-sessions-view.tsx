@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import QRCode from "qrcode";
 import {
   Calendar as CalendarIcon,
   Plus,
@@ -20,6 +21,9 @@ import {
   FileText,
   ChevronRight,
   AlertCircle,
+  QrCode as QrIcon,
+  Copy,
+  Check,
 } from "lucide-react";
 import { formatWhen } from "@/lib/time";
 import { api } from "@/lib/api-client";
@@ -65,6 +69,18 @@ export function UpcomingSessionsView({ initialSessions }: UpcomingSessionsViewPr
   const [endTime, setEndTime] = useState("10:00");
   const [capacity, setCapacity] = useState(1);
   const [location, setLocation] = useState("");
+  const [price, setPrice] = useState("");
+  const [sessionCode, setSessionCode] = useState(() => `SES-FIT-${Math.random().toString(36).slice(2, 8).toUpperCase()}`);
+  const [qrDataUrl, setQrDataUrl] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    void QRCode.toDataURL(sessionCode, {
+      width: 240,
+      margin: 1,
+      color: { dark: "#0f172a", light: "#ffffff" },
+    }).then(setQrDataUrl);
+  }, [sessionCode]);
   const [formError, setFormError] = useState("");
 
   const totalCount = sessions.length;
@@ -341,7 +357,7 @@ export function UpcomingSessionsView({ initialSessions }: UpcomingSessionsViewPr
       {/* Schedule Session Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="relative w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl">
+          <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">Schedule Coaching Session</h3>
@@ -435,27 +451,107 @@ export function UpcomingSessionsView({ initialSessions }: UpcomingSessionsViewPr
                 </div>
               </div>
 
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">Max Capacity (Participants)</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={50}
-                  value={capacity}
-                  onChange={(e) => setCapacity(Number(e.target.value))}
-                  className="w-full rounded-xl border border-slate-200 p-2.5 text-xs font-medium focus:border-[var(--primary-button)] focus:outline-none"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Max Capacity (Participants)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={capacity}
+                    onChange={(e) => setCapacity(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-200 p-2.5 text-xs font-medium focus:border-[var(--primary-button)] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Price (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={price}
+                    onChange={(e) => setPrice(e.target.value)}
+                    placeholder="e.g. 500"
+                    className="w-full rounded-xl border border-slate-200 p-2.5 text-xs font-medium focus:border-[var(--primary-button)] focus:outline-none"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="font-bold text-slate-700 block mb-1">Location / Meeting Link (Optional)</label>
-                <input
-                  type="text"
-                  value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                  placeholder="Studio address or private video link"
-                  className="w-full rounded-xl border border-slate-200 p-2.5 text-xs font-medium focus:border-[var(--primary-button)] focus:outline-none"
-                />
+              {deliveryMode.toLowerCase().includes("online") ? (
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Meeting Link</label>
+                  <input
+                    type="url"
+                    value={location}
+                    onChange={(e) => setLocation(e.target.value)}
+                    placeholder="https://meet.google.com/..."
+                    className="w-full rounded-xl border border-slate-200 p-2.5 text-xs font-medium focus:border-[var(--primary-button)] focus:outline-none"
+                  />
+                </div>
+              ) : null}
+
+              <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-br from-slate-50/80 to-slate-100/40 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-700 flex items-center gap-1.5">
+                    <QrIcon className="h-4 w-4 text-[var(--primary-button)]" />
+                    Auto-Generated Session Code & Attendance QR
+                  </span>
+                  <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 border border-emerald-200">
+                    Auto-Generated
+                  </span>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-center gap-4 bg-white rounded-xl border border-slate-200 p-4">
+                  <div className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-slate-50 p-2.5 shrink-0 shadow-xs">
+                    {qrDataUrl ? (
+                      <img
+                        src={qrDataUrl}
+                        alt={`QR Code for ${sessionCode}`}
+                        className="h-28 w-28 rounded-lg object-contain"
+                      />
+                    ) : (
+                      <div className="h-28 w-28 flex items-center justify-center text-slate-400">
+                        <RefreshCw className="h-6 w-6 animate-spin" />
+                      </div>
+                    )}
+                    <span className="mt-1.5 text-[9px] font-mono text-slate-400">Stable Payload</span>
+                  </div>
+
+                  <div className="space-y-2 flex-1 w-full text-center sm:text-left">
+                    <div>
+                      <p className="text-[11px] text-slate-500">Unique Session Attendance Code</p>
+                      <p className="font-mono text-lg font-black tracking-wider text-[var(--navy)]">
+                        {sessionCode}
+                      </p>
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      This permanent code and QR are embedded into the session. Members will scan this QR or type the code to mark attendance.
+                    </p>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1 justify-center sm:justify-start">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(sessionCode);
+                          setCopied(true);
+                          setTimeout(() => setCopied(false), 1800);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 transition"
+                      >
+                        {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                        {copied ? "Copied!" : "Copy Code"}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setSessionCode(`SES-FIT-${Math.random().toString(36).slice(2, 8).toUpperCase()}`)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 transition"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5 text-slate-500" />
+                        Generate New
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
@@ -471,7 +567,7 @@ export function UpcomingSessionsView({ initialSessions }: UpcomingSessionsViewPr
                   disabled={isPending}
                   className="rounded-xl bg-[var(--primary-button)] px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-[var(--primary-button-hover)] transition disabled:opacity-50"
                 >
-                  {isPending ? "Scheduling..." : "Save & Open Slot"}
+                  {isPending ? "Submitting..." : "Submit Class"}
                 </button>
               </div>
             </form>

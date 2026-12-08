@@ -710,7 +710,7 @@ export async function reviewVerification(input: {
           ? "/doctors/profile-completion"
           : "/doctors/verification-status"
       : request.module === "LAWYERS"
-        ? "/lawyer/verification-status"
+        ? status === "APPROVED" ? "/lawyer/dashboard" : "/lawyer/verification-status"
         : request.module === "FITNESS"
           ? "/fitness/trainer/verification-status"
           : request.module === "MARTIAL_ARTS"

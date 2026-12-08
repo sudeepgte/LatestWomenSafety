@@ -191,6 +191,13 @@ async function applyPaidEffects(tx: Tx, order: PaymentOrder) {
             nextStatus = "PENDING";
           }
         }
+        if (booking.module === "LAWYERS") {
+          const lawProfile = await tx.lawyerProfile.findUnique({ where: { userId: booking.providerId } });
+          const pd = lawProfile?.professionalData as { consultation?: { autoConfirm?: boolean } } | null;
+          if (pd?.consultation?.autoConfirm === false) {
+            nextStatus = "PENDING";
+          }
+        }
         if (
           booking.module === "FITNESS" &&
           (booking.resourceType === "TRAINER_SESSION" ||

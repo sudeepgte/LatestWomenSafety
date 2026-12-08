@@ -7,18 +7,26 @@ import { GlowBooker } from "@/components/glow/glow-public";
 
 export const dynamic = "force-dynamic";
 
-export default async function SalonPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function SalonPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams?: Promise<{ serviceId?: string }>;
+}) {
   try {
-    const salon = await getSalon((await params).id);
+    const { id } = await params;
+    const query = searchParams ? await searchParams : {};
+    const salon = await getSalon(id);
     const profile = salon.profile;
     const isDemo = salon.owner.isDemo || salon.isDemo;
     const independent = salon.providerType === "INDEPENDENT";
 
     return (
-      <section className="mx-auto max-w-6xl px-4 py-8">
-        <div className="grid gap-6 lg:grid-cols-[1.35fr_0.75fr]">
+      <section className="mx-auto w-full min-w-0 max-w-[1440px] px-4 py-6 sm:py-8 md:px-8">
+        <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-8">
           {/* Left Storefront Details */}
-          <div className="min-w-0 space-y-5">
+          <div className="min-w-0 max-w-full space-y-5">
             {/* Hero Storefront Card */}
             <article className="overflow-hidden rounded-3xl border border-[#fecdd3]/80 bg-white shadow-xs">
               {salon.coverFileId ? (
@@ -247,9 +255,11 @@ export default async function SalonPage({ params }: { params: Promise<{ id: stri
           </div>
 
           {/* Right Sticky Booker */}
-          <div id="book" className="lg:sticky lg:top-20 lg:self-start">
+          <div id="book" className="min-w-0 max-w-full scroll-mt-24 lg:sticky lg:top-20 lg:self-start">
             <GlowBooker
               salonId={salon.id}
+              salonName={salon.name}
+              initialServiceId={query.serviceId}
               services={salon.services.map((service) => ({
                 id: service.id,
                 name: service.name,

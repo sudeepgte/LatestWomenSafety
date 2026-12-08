@@ -4,6 +4,7 @@ import { requirePageUser } from "@/server/auth/page-guard";
 import { prisma } from "@/server/database/prisma";
 import { getTrainerStudioDashboard } from "@/server/services/fitness-trainer-dashboard-service";
 import { TrainerStudioDashboardView } from "@/components/fitness/trainer-studio-dashboard-view";
+import { assessTrainerProfile, mergeTrainerProfile } from "@/lib/fitness-profile";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Coach Studio Dashboard | Fight D Fear" };
@@ -112,5 +113,8 @@ export default async function TrainerDashboardPage() {
   }
 
   const dashboardData = await getTrainerStudioDashboard(user.id);
-  return <TrainerStudioDashboardView initialData={dashboardData} />;
+  const merged = mergeTrainerProfile(profile?.professionalData, { name: user.name, phone: user.phone || "" });
+  const assessment = assessTrainerProfile(merged);
+
+  return <TrainerStudioDashboardView initialData={dashboardData} completionPercent={assessment.percent} />;
 }

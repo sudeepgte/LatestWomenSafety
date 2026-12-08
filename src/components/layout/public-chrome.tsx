@@ -4,11 +4,13 @@ import { PublicNavbar } from "@/components/navigation/public-navbar";
 import { BrandLogo } from "@/components/common/brand-logo";
 import { ShieldCheck, PhoneCall, Heart, ArrowUpRight } from "lucide-react";
 import type { PublicUser } from "@/server/auth/session";
+import { resolveUserWorkspaceHref } from "@/server/auth/workspace-nav";
 
-export function PublicChrome({ user, children }: { user: PublicUser | null; children: React.ReactNode }) {
+export async function PublicChrome({ user, children }: { user: PublicUser | null; children: React.ReactNode }) {
+  const dashboardHref = user ? await resolveUserWorkspaceHref(user) : "";
   return (
     <div className="min-h-screen flex flex-col bg-[#f8fafc]">
-      <PublicNavbar user={user} />
+      <PublicNavbar user={user} dashboardHref={dashboardHref} />
       <main className="flex-1">{children}</main>
       
       {/* PREMIUM ENTERPRISE FOOTER */}

@@ -5,6 +5,7 @@ import path from "node:path";
 
 const port = Number(process.env.DEV_DB_PORT || 5433);
 const dataDir = path.join(process.cwd(), ".data", "pglite");
+fs.mkdirSync(dataDir, { recursive: true });
 
 // CRC-32C (Castagnoli) for PostgreSQL pg_control validation and repair
 const CRC32C_TABLE = new Uint32Array(256);

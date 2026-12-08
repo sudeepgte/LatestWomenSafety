@@ -7,10 +7,12 @@ export const metadata = {
 export default async function LawyerLoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ email?: string }>;
+  searchParams: Promise<{ email?: string; signedOut?: string; registered?: string }>;
 }) {
   const params = await searchParams;
   const prefilledEmail = typeof params.email === "string" ? params.email.trim() : "";
+  const isSignedOut = params.signedOut === "1";
+  const isRegistered = params.registered === "1";
 
   return (
     <div className="space-y-5">
@@ -24,6 +26,24 @@ export default async function LawyerLoginPage({
       </div>
 
       <div className="rounded-2xl border border-slate-200/85 bg-white p-6 shadow-[var(--shadow-card)] sm:p-8">
+        {isSignedOut ? (
+          <div
+            role="status"
+            className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900"
+          >
+            You have been signed out of the Lawyer Portal. Sign in again to continue.
+          </div>
+        ) : null}
+
+        {isRegistered ? (
+          <div
+            role="status"
+            className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800"
+          >
+            Your account has been created successfully. Please sign in to continue.
+          </div>
+        ) : null}
+
         <LawyerLoginForm defaultEmail={prefilledEmail} />
       </div>
     </div>
