@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -45,6 +45,18 @@ export function AdminDashboardShell({
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const navRef = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    const el = navRef.current;
+    if (!el) return;
+    try {
+      const saved = sessionStorage.getItem("admin-sidebar-scroll-top");
+      if (saved) el.scrollTop = Number(saved) || 0;
+    } catch {
+      // ignore storage errors
+    }
+  }, [pathname]);
 
   // Initialize expanded module based on current URL
   const findActiveModuleId = () => {
@@ -129,6 +141,14 @@ export function AdminDashboardShell({
 
         {/* Independently Scrollable Navigation Section */}
         <nav
+          ref={navRef}
+          onScroll={(e) => {
+            try {
+              sessionStorage.setItem("admin-sidebar-scroll-top", String(e.currentTarget.scrollTop));
+            } catch {
+              // ignore storage errors
+            }
+          }}
           className="flex-1 overflow-y-auto px-3 py-4 scrollbar-thin scrollbar-thumb-slate-200"
           aria-label="Admin Platform Navigation"
         >

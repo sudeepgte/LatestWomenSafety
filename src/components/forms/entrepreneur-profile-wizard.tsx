@@ -9,7 +9,6 @@ import {
   ChevronRight,
   Clock3,
   FileText,
-  Pencil,
   Save,
   Send,
   ShieldCheck,
@@ -18,6 +17,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { ClinicMapPicker } from "@/components/doctors/clinic-map-picker";
+import { EntrepreneurReviewSection } from "@/components/entrepreneur/entrepreneur-review-section";
+import { EntrepreneurVerificationStatusView } from "@/components/entrepreneur/entrepreneur-verification-status-view";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useToasts } from "@/components/ui/toast";
 import { api } from "@/lib/api-client";
@@ -86,6 +87,8 @@ export function EntrepreneurProfileWizard({
 
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const [showSubmittedSuccess, setShowSubmittedSuccess] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sameAsPrimaryPhone, setSameAsPrimaryPhone] = useState(false);
 
   // Step 1
   const [portraitFileId, setPortraitFileId] = useState(initialProfile.personal.portraitFileId);
@@ -360,43 +363,32 @@ export function EntrepreneurProfileWizard({
   }
 
   if (isPendingReview && showSubmittedSummary) {
+    const displayCity = city === "Other" ? customCity : city;
+    const locationSummary = [displayCity, state, country].filter(Boolean).join(", ");
+    const docsCount =
+      (savedAadhaarMasked || aadhaarNumber ? 1 : 0) +
+      (panNumber ? 1 : 0) +
+      (pitchDeckFileId ? 1 : 0);
+
     return (
-      <div className="space-y-5">
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 shadow-[var(--shadow-card)]">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3.5">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-[#F59E0B] shadow-2xs">
-                <Clock3 className="h-5 w-5" />
-              </div>
-              <div>
-                <span className="inline-flex items-center rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-amber-700 border border-amber-200">
-                  Pending Admin Verification
-                </span>
-                <h1 className="mt-2 text-xl font-bold text-[#172033]">Profile Submitted Successfully</h1>
-                <p className="mt-1 text-xs leading-relaxed text-amber-900">
-                  Your entrepreneur profile has been submitted and is currently under review by the Fight D Fear admin team.
-                  Proposal creation and investor discovery will unlock automatically once approved.
-                </p>
-                {verification.submittedAt ? (
-                  <p className="mt-2 text-xs font-semibold text-amber-800">
-                    Submitted on: {formatWhen(verification.submittedAt)}
-                  </p>
-                ) : null}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setStep(7);
-                setShowSubmittedSummary(false);
-              }}
-              className="shrink-0 rounded-full bg-[#E91E63] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#d81b60]"
-            >
-              View Submitted Profile
-            </button>
-          </div>
-        </div>
-      </div>
+      <EntrepreneurVerificationStatusView
+        portraitFileId={portraitFileId}
+        fullName={fullName}
+        designation={designation}
+        businessName={businessName}
+        category={category}
+        experienceYears={experienceYears}
+        locationSummary={locationSummary}
+        completionPercentage={assessment.percentage}
+        documentsCount={docsCount}
+        galleryCount={showcaseFileIds.length}
+        verificationStatus={verification.status}
+        submittedAt={verification.submittedAt}
+        onViewSubmittedProfile={() => {
+          setStep(7);
+          setShowSubmittedSummary(false);
+        }}
+      />
     );
   }
 
@@ -404,84 +396,52 @@ export function EntrepreneurProfileWizard({
 
   return (
     <div className="space-y-5">
-      {/* Header & Progress Bar */}
-      <div className="rounded-2xl border border-[#E8EAF0] bg-white p-5 shadow-[var(--shadow-card)] sm:p-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-[#172033] sm:text-2xl">
+      {isPendingReview && !showSubmittedSummary ? (
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setShowSubmittedSummary(true)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-xs font-bold text-[#0F172A] shadow-2xs hover:bg-[#F8FAFC]"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            Back to Verification Status
+          </button>
+        </div>
+      ) : null}
+
+      {/* Glow-style Header & Progress Bar */}
+      <header className="rounded-3xl border border-[#fecdd3] bg-gradient-to-r from-[#fff1f2] via-white to-[#fff5f7] p-5 shadow-xs sm:p-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full border border-[#fecdd3] bg-white px-2.5 py-0.5 text-[10px] font-extrabold tracking-wider text-[#e11d48] uppercase">
+              {isEditApprovedMode ? "Profile Edit" : "Founder Onboarding"}
+            </div>
+            <h1 className="truncate text-xl font-black tracking-tight text-[#0f172a] sm:text-2xl">
               {isEditApprovedMode ? "Edit Entrepreneur Profile" : "Complete Your Entrepreneur Profile"}
             </h1>
-            <p className="mt-1 text-xs leading-relaxed text-[#64748B] sm:text-sm">
-              Complete all 6 sections so our admin team can verify your identity, venture, and payout details.
+            <p className="mt-1 text-xs leading-relaxed text-[#64748b] sm:text-sm">
+              Step {step} of 7 · {WIZARD_STEPS.find((s) => s.num === step)?.title ?? "Review & Submit"}
             </p>
           </div>
-          <div className="shrink-0 text-left sm:text-right">
-            <span className="text-xs font-semibold text-[#64748B]">Overall Completion</span>
-            <p className="text-lg font-bold text-[#E91E63]">
-              {assessment.percentage}% ({assessment.completedSections.length}/6)
-            </p>
+          <div className="flex shrink-0 items-center gap-3.5">
+            <div className="text-right">
+              <p className="text-[11px] font-bold tracking-wider text-[#64748b] uppercase">Completion</p>
+              <p className="text-xl font-black text-[#e11d48]">{assessment.percentage}%</p>
+            </div>
+            <div className="w-28 sm:w-36">
+              <div className="h-2.5 overflow-hidden rounded-full bg-[#ffe4e6]">
+                <div
+                  className="h-full rounded-full bg-[#f43f5e] transition-all duration-500"
+                  style={{ width: `${assessment.percentage}%` }}
+                />
+              </div>
+              <p className="mt-1 text-right text-[11px] font-semibold text-[#64748b]">
+                {assessment.completedSections.length}/6 ready
+              </p>
+            </div>
           </div>
         </div>
-
-        <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-[#F43F5E] to-[#E91E63] transition-all duration-300"
-            style={{ width: `${assessment.percentage}%` }}
-          />
-        </div>
-
-        {/* 6-step navigation indicator */}
-        <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-          {WIZARD_STEPS.map((s) => {
-            const active = step === s.num;
-            const completed = assessment.completedSections.includes(
-              s.num === 1
-                ? "Personal Information"
-                : s.num === 2
-                  ? "Business Information"
-                  : s.num === 3
-                    ? "Contact Information"
-                    : s.num === 4
-                      ? "Business Location"
-                      : s.num === 5
-                        ? "Financial & Disbursement Information"
-                        : "Verification Documents & Showcase",
-            );
-            return (
-              <button
-                key={s.num}
-                type="button"
-                disabled={isPendingReview}
-                onClick={() => {
-                  setStepError(null);
-                  setFieldErrors({});
-                  setStep(s.num);
-                }}
-                className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition ${
-                  active
-                    ? "border-[#E91E63] bg-[#FFF1F5] font-semibold text-[#E91E63]"
-                    : completed
-                      ? "border-emerald-200 bg-emerald-50/70 font-medium text-[#172033]"
-                      : "border-[#E8EAF0] bg-white font-medium text-[#64748B] hover:bg-[#F8FAFC]"
-                }`}
-              >
-                <span
-                  className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-bold ${
-                    active
-                      ? "bg-[#E91E63] text-white"
-                      : completed
-                        ? "bg-[#16A36A] text-white"
-                        : "bg-slate-100 text-[#64748B]"
-                  }`}
-                >
-                  {completed ? "✓" : s.num}
-                </span>
-                <span className="truncate">{s.title}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      </header>
 
       {/* Rejection Feedback Banner */}
       {isRejected && verification.reviewNote ? (
@@ -512,7 +472,175 @@ export function EntrepreneurProfileWizard({
         </div>
       ) : null}
 
-      {/* Form Content Card */}
+      {/* Mobile Compact Collapsible Step Navigator */}
+      <div className="rounded-2xl border border-[#fecdd3] bg-white p-3.5 shadow-xs md:hidden">
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen((prev) => !prev)}
+          aria-expanded={mobileNavOpen}
+          className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 text-left"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#f43f5e] text-xs font-black text-white">
+              {step}
+            </span>
+            <span className="truncate text-sm font-bold text-[#0f172a]">
+              {WIZARD_STEPS.find((s) => s.num === step)?.title ?? "Review & Submit"}
+            </span>
+          </div>
+          <span className="rounded-full bg-[#fff1f2] px-2.5 py-0.5 text-[11px] font-black text-[#e11d48]">
+            {assessment.percentage}%
+          </span>
+        </button>
+
+        {mobileNavOpen ? (
+          <nav aria-label="Mobile profile sections" className="mt-3 grid gap-1.5 border-t border-[#f1f5f9] pt-3 sm:grid-cols-2">
+            {WIZARD_STEPS.map((s) => {
+              const active = step === s.num;
+              const completed = assessment.completedSections.includes(
+                s.num === 1
+                  ? "Personal Information"
+                  : s.num === 2
+                    ? "Business Information"
+                    : s.num === 3
+                      ? "Contact Information"
+                      : s.num === 4
+                        ? "Business Location"
+                        : s.num === 5
+                          ? "Financial & Disbursement Information"
+                          : "Verification Documents & Showcase",
+              );
+              return (
+                <button
+                  key={s.num}
+                  type="button"
+                  disabled={isPendingReview}
+                  onClick={() => {
+                    setStepError(null);
+                    setFieldErrors({});
+                    setStep(s.num);
+                    setMobileNavOpen(false);
+                  }}
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold transition ${
+                    active
+                      ? "border-[#f43f5e] bg-[#fff1f2] text-[#e11d48]"
+                      : completed
+                        ? "border-emerald-200 bg-emerald-50/70 text-[#0f172a]"
+                        : "border-[#e2e8f0] bg-white text-[#334155]"
+                  }`}
+                >
+                  <span>
+                    {s.num}. {s.title}
+                  </span>
+                  {completed ? <CheckCircle2 className="h-4 w-4 shrink-0 text-[#059669]" /> : null}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              disabled={isPendingReview}
+              onClick={() => {
+                setStepError(null);
+                setFieldErrors({});
+                setStep(7);
+                setMobileNavOpen(false);
+              }}
+              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold transition ${
+                step === 7 ? "border-[#f43f5e] bg-[#fff1f2] text-[#e11d48]" : "border-[#e2e8f0] bg-white text-[#334155]"
+              }`}
+            >
+              <span>7. Review &amp; Submit</span>
+            </button>
+          </nav>
+        ) : null}
+      </div>
+
+      {/* Main Split Stepper + Active Section Canvas */}
+      <div className="grid items-start gap-5 md:grid-cols-[248px_minmax(0,1fr)] lg:gap-6">
+        <aside className="hidden md:block rounded-3xl border border-[#e2e8f0] bg-white p-3.5 shadow-xs md:sticky md:top-20 self-start max-h-[calc(100vh-6rem)] overflow-y-auto">
+          <p className="px-2 pb-2 text-[10px] font-extrabold tracking-wider text-[#64748b] uppercase">
+            Profile Sections
+          </p>
+          <nav aria-label="Profile sections" className="grid grid-cols-2 gap-1.5 md:grid-cols-1">
+            {WIZARD_STEPS.map((s) => {
+              const active = step === s.num;
+              const completed = assessment.completedSections.includes(
+                s.num === 1
+                  ? "Personal Information"
+                  : s.num === 2
+                    ? "Business Information"
+                    : s.num === 3
+                      ? "Contact Information"
+                      : s.num === 4
+                        ? "Business Location"
+                        : s.num === 5
+                          ? "Financial & Disbursement Information"
+                          : "Verification Documents & Showcase",
+              );
+              return (
+                <button
+                  key={s.num}
+                  type="button"
+                  disabled={isPendingReview}
+                  onClick={() => {
+                    setStepError(null);
+                    setFieldErrors({});
+                    setStep(s.num);
+                  }}
+                  className={`flex items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 text-left text-xs font-bold transition ${
+                    active
+                      ? "border-[#f43f5e] bg-[#fff1f2] text-[#e11d48] shadow-2xs"
+                      : completed
+                        ? "border-emerald-200/80 bg-emerald-50/50 text-[#0f172a] hover:bg-emerald-50"
+                        : "border-transparent bg-transparent text-[#475569] hover:bg-[#f8fafc]"
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg text-[11px] font-black ${
+                        active
+                          ? "bg-[#f43f5e] text-white"
+                          : completed
+                            ? "bg-[#059669] text-white"
+                            : "bg-slate-100 text-[#64748b]"
+                      }`}
+                    >
+                      {completed ? "✓" : s.num}
+                    </span>
+                    <span className="leading-snug">{s.title}</span>
+                  </span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              disabled={isPendingReview}
+              onClick={() => {
+                setStepError(null);
+                setFieldErrors({});
+                setStep(7);
+              }}
+              className={`flex items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 text-left text-xs font-bold transition ${
+                step === 7
+                  ? "border-[#f43f5e] bg-[#fff1f2] text-[#e11d48] shadow-2xs"
+                  : "border-transparent bg-transparent text-[#475569] hover:bg-[#f8fafc]"
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span
+                  className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg text-[11px] font-black ${
+                    step === 7 ? "bg-[#f43f5e] text-white" : "bg-slate-100 text-[#64748b]"
+                  }`}
+                >
+                  7
+                </span>
+                <span className="leading-snug">Review &amp; Submit</span>
+              </span>
+            </button>
+          </nav>
+        </aside>
+
+        {/* Form Content Card */}
       <div className="rounded-2xl border border-[#E8EAF0] bg-white p-5 shadow-[var(--shadow-card)] sm:p-6 space-y-6">
         <div className="flex items-center justify-between border-b border-[#E8EAF0] pb-3.5">
           <h2 className="text-base font-bold text-[#172033] sm:text-lg">
@@ -600,10 +728,15 @@ export function EntrepreneurProfileWizard({
                 </label>
                 <input
                   value={fullName}
+                  maxLength={80}
                   onChange={(e) => setFullName(e.target.value)}
+                  onBlur={() => setFullName((v) => v.trim())}
                   className={INPUT_CLASS}
                   placeholder="Enter full name"
                 />
+                <p className="mt-1 text-[11px] text-[#64748B]">
+                  Enter your name as it appears on your professional records.
+                </p>
                 {fieldErrors.fullName ? (
                   <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.fullName}</p>
                 ) : null}
@@ -615,10 +748,14 @@ export function EntrepreneurProfileWizard({
                 </label>
                 <input
                   type="date"
+                  max={new Date().toISOString().split("T")[0]}
                   value={dob}
                   onChange={(e) => setDob(e.target.value)}
                   className={INPUT_CLASS}
                 />
+                <p className="mt-1 text-[11px] text-[#64748B]">
+                  Must be at least 18 years old. Future dates are disabled.
+                </p>
                 {fieldErrors.dob ? (
                   <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.dob}</p>
                 ) : null}
@@ -659,10 +796,15 @@ export function EntrepreneurProfileWizard({
               </label>
               <input
                 value={businessName}
+                maxLength={120}
                 onChange={(e) => setBusinessName(e.target.value)}
+                onBlur={() => setBusinessName((v) => v.trim())}
                 placeholder="e.g. Aarohi Artisanal Crafts"
                 className={INPUT_CLASS}
               />
+              <p className="mt-1 text-[11px] text-[#64748B]">
+                Enter your registered or trading venture name.
+              </p>
               {fieldErrors.businessName ? (
                 <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.businessName}</p>
               ) : null}
@@ -695,18 +837,19 @@ export function EntrepreneurProfileWizard({
                   Business Description &amp; Pitch Vision <span className="text-[#DC2626]">*</span>
                 </label>
                 <span className={`text-xs font-semibold ${description.trim().length < 10 ? "text-amber-600" : "text-[#16A36A]"}`}>
-                  {description.trim().length} characters
+                  {description.trim().length}/4000 characters
                 </span>
               </div>
               <textarea
                 rows={4}
+                maxLength={4000}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Describe your product/service, market opportunity, and vision..."
                 className="mt-1.5 w-full rounded-xl border border-[#E8EAF0] bg-white p-3.5 text-sm text-[#172033] focus:border-[#E91E63] focus:outline-none focus:ring-2 focus:ring-[#E91E63]/15"
               />
               <p className="mt-1 text-[11px] text-[#64748B]">
-                Investors review this description before participating in funding.
+                Briefly describe your business, products, and objectives (minimum 10 characters).
               </p>
               {fieldErrors.description ? (
                 <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.description}</p>
@@ -718,14 +861,17 @@ export function EntrepreneurProfileWizard({
                 Business Experience (Years) <span className="text-[#DC2626]">*</span>
               </label>
               <input
-                type="number"
-                min={0}
-                max={60}
+                type="text"
+                inputMode="numeric"
+                maxLength={2}
                 value={experienceYears}
-                onChange={(e) => setExperienceYears(e.target.value)}
+                onChange={(e) => setExperienceYears(e.target.value.replace(/\D/g, "").slice(0, 2))}
                 placeholder="0 - 60"
                 className={INPUT_CLASS}
               />
+              <p className="mt-1 text-[11px] text-[#64748B]">
+                Enter whole years of business experience (0–60).
+              </p>
               {fieldErrors.experienceYears ? (
                 <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.experienceYears}</p>
               ) : null}
@@ -737,15 +883,24 @@ export function EntrepreneurProfileWizard({
         {step === 3 ? (
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-[#172033]">
-                Official / Account Email <span className="text-[#DC2626]">*</span>
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-[#172033]">
+                  Official / Account Email <span className="text-[#DC2626]">*</span>
+                </label>
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-[#16A36A] border border-emerald-200">
+                  Verified Account Email
+                </span>
+              </div>
               <input
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className={INPUT_CLASS}
+                readOnly
+                disabled
+                className={`${INPUT_CLASS} bg-slate-50 text-slate-500 cursor-not-allowed`}
               />
+              <p className="mt-1 text-[11px] text-[#64748B]">
+                Registered account email is read-only to preserve verification integrity.
+              </p>
               {fieldErrors.email ? (
                 <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.email}</p>
               ) : null}
@@ -758,25 +913,52 @@ export function EntrepreneurProfileWizard({
               <input
                 type="tel"
                 inputMode="numeric"
+                maxLength={10}
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, "").slice(0, 10);
+                  setPhone(digits);
+                  if (sameAsPrimaryPhone) setWhatsapp(digits);
+                }}
                 placeholder="10-digit mobile number"
                 className={INPUT_CLASS}
               />
+              <p className="mt-1 text-[11px] text-[#64748B]">
+                Enter your valid 10-digit Indian mobile number.
+              </p>
               {fieldErrors.phone ? (
                 <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.phone}</p>
               ) : null}
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#172033]">
-                WhatsApp Helpline / Communication Number
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-[#172033]">
+                  WhatsApp Helpline / Communication Number
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-[#E91E63]">
+                  <input
+                    type="checkbox"
+                    checked={sameAsPrimaryPhone}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setSameAsPrimaryPhone(checked);
+                      if (checked) setWhatsapp(phone);
+                    }}
+                    className="h-3.5 w-3.5 accent-[#E91E63]"
+                  />
+                  Same as Primary
+                </label>
+              </div>
               <input
                 type="tel"
                 inputMode="numeric"
+                maxLength={10}
                 value={whatsapp}
-                onChange={(e) => setWhatsapp(e.target.value)}
+                onChange={(e) => {
+                  setSameAsPrimaryPhone(false);
+                  setWhatsapp(e.target.value.replace(/\D/g, "").slice(0, 10));
+                }}
                 placeholder="Optional 10-digit WhatsApp number"
                 className={INPUT_CLASS}
               />
@@ -896,11 +1078,23 @@ export function EntrepreneurProfileWizard({
                   Postal Pincode / ZIP <span className="text-[#DC2626]">*</span>
                 </label>
                 <input
+                  type="text"
+                  inputMode={country === "India" ? "numeric" : "text"}
+                  maxLength={country === "India" ? 6 : 12}
                   value={pincode}
-                  onChange={(e) => setPincode(e.target.value)}
+                  onChange={(e) => {
+                    const val =
+                      country === "India"
+                        ? e.target.value.replace(/\D/g, "").slice(0, 6)
+                        : e.target.value.slice(0, 12);
+                    setPincode(val);
+                  }}
                   placeholder={country === "India" ? "6-digit pincode" : "Postal / ZIP code"}
                   className={INPUT_CLASS}
                 />
+                <p className="mt-1 text-[11px] text-[#64748B]">
+                  {country === "India" ? "Enter your valid 6-digit Indian PIN code." : "Enter your postal / ZIP code."}
+                </p>
                 {fieldErrors.pincode ? (
                   <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.pincode}</p>
                 ) : null}
@@ -976,13 +1170,17 @@ export function EntrepreneurProfileWizard({
                   Investment / Capital Required (₹) <span className="text-[#DC2626]">*</span>
                 </label>
                 <input
-                  type="number"
-                  min={1000}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={10}
                   value={capitalRequiredInr}
-                  onChange={(e) => setCapitalRequiredInr(e.target.value)}
+                  onChange={(e) => setCapitalRequiredInr(e.target.value.replace(/\D/g, "").slice(0, 10))}
                   placeholder="Minimum ₹1,000"
                   className={INPUT_CLASS}
                 />
+                <p className="mt-1 text-[11px] text-[#64748B]">
+                  Enter the total funding your business requires in INR (minimum ₹1,000).
+                </p>
                 {fieldErrors.capitalRequiredInr ? (
                   <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.capitalRequiredInr}</p>
                 ) : null}
@@ -993,13 +1191,17 @@ export function EntrepreneurProfileWizard({
                   Expected Monthly Revenue (₹) <span className="text-[#DC2626]">*</span>
                 </label>
                 <input
-                  type="number"
-                  min={100}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={10}
                   value={expectedMonthlyRevenueInr}
-                  onChange={(e) => setExpectedMonthlyRevenueInr(e.target.value)}
+                  onChange={(e) => setExpectedMonthlyRevenueInr(e.target.value.replace(/\D/g, "").slice(0, 10))}
                   placeholder="Minimum ₹100"
                   className={INPUT_CLASS}
                 />
+                <p className="mt-1 text-[11px] text-[#64748B]">
+                  Enter your estimated monthly business revenue in INR (minimum ₹100).
+                </p>
                 {fieldErrors.expectedMonthlyRevenueInr ? (
                   <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.expectedMonthlyRevenueInr}</p>
                 ) : null}
@@ -1113,11 +1315,15 @@ export function EntrepreneurProfileWizard({
                 <div>
                   <label className="block text-xs font-semibold text-[#172033]">IFSC Code</label>
                   <input
+                    maxLength={11}
                     value={ifscCode}
-                    onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
+                    onChange={(e) => setIfscCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 11))}
                     placeholder="e.g. SBIN0001234"
                     className={INPUT_CLASS}
                   />
+                  <p className="mt-1 text-[11px] text-[#64748B]">
+                    Enter the 11-character IFSC code of your bank branch (e.g. SBIN0001234).
+                  </p>
                   {fieldErrors.ifscCode ? (
                     <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.ifscCode}</p>
                   ) : null}
@@ -1341,82 +1547,51 @@ export function EntrepreneurProfileWizard({
 
         {/* STEP 7: PROFILE COMPLETION REVIEW */}
         {step === 7 ? (
-          <div className="space-y-4">
-            <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-[#16A36A]">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              <span>
-                {assessment.percentage === 100
-                  ? "100% – All Required Sections Completed."
-                  : `${assessment.percentage}% Completed. Review your details below.`}
-              </span>
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              <ReviewCard
-                title="1. Personal Information"
-                onEdit={isPendingReview ? undefined : () => setStep(1)}
-                rows={[
-                  ["Full Name", fullName || "—"],
-                  ["Date of Birth", dob || "—"],
-                  ["Designation", designation || "—"],
-                  ["Gender", "Female"],
-                ]}
-              />
-              <ReviewCard
-                title="2. Business Information"
-                onEdit={isPendingReview ? undefined : () => setStep(2)}
-                rows={[
-                  ["Business Name", businessName || "—"],
-                  ["Category", category || "—"],
-                  ["Experience", experienceYears !== "" ? `${experienceYears} years` : "—"],
-                  ["Description", description || "—"],
-                ]}
-              />
-              <ReviewCard
-                title="3. Contact Information"
-                onEdit={isPendingReview ? undefined : () => setStep(3)}
-                rows={[
-                  ["Official Email", email || "—"],
-                  ["Primary Mobile", phone || "—"],
-                  ["WhatsApp", whatsapp || "—"],
-                ]}
-              />
-              <ReviewCard
-                title="4. Business Location"
-                onEdit={isPendingReview ? undefined : () => setStep(4)}
-                rows={[
-                  ["Country", country || "—"],
-                  ["State / UT", state || "—"],
-                  ["City / District", (city === "Other" ? customCity : city) || "—"],
-                  ["Pincode", pincode || "—"],
-                  ["Street Address", streetAddress || "—"],
-                  ["Coordinates", latitude !== null && longitude !== null ? `${latitude}, ${longitude}` : "—"],
-                ]}
-              />
-              <ReviewCard
-                title="5. Financial & Disbursement Information"
-                onEdit={isPendingReview ? undefined : () => setStep(5)}
-                rows={[
-                  ["Capital Required", capitalRequiredInr ? `₹${capitalRequiredInr}` : "—"],
-                  ["Expected Monthly Revenue", expectedMonthlyRevenueInr ? `₹${expectedMonthlyRevenueInr}` : "—"],
-                  ["UPI ID", upiId || "—"],
-                  ["Bank Name", bankName || "—"],
-                  ["Account Number", savedAccountMasked || (accountNumber ? "Entered (will be encrypted)" : "—")],
-                  ["IFSC / Branch", ifscCode ? `${ifscCode} · ${branchName}` : "—"],
-                ]}
-              />
-              <ReviewCard
-                title="6. Verification Documents & Showcase"
-                onEdit={isPendingReview ? undefined : () => setStep(6)}
-                rows={[
-                  ["Aadhaar Number", savedAadhaarMasked || (aadhaarNumber ? "Entered (will be encrypted)" : "—")],
-                  ["PAN / Tax Credential", panNumber || "—"],
-                  ["Pitch Deck", pitchDeckFileName || (pitchDeckFileId ? "Uploaded" : "—")],
-                  ["Showcase Gallery", `${showcaseFileIds.length}/5 photos`],
-                ]}
-              />
-            </div>
-          </div>
+          <EntrepreneurReviewSection
+            portraitFileId={portraitFileId}
+            fullName={fullName}
+            dob={dob}
+            designation={designation}
+            businessName={businessName}
+            category={category}
+            experienceYears={experienceYears}
+            description={description}
+            email={email}
+            phone={phone}
+            whatsapp={whatsapp}
+            country={country}
+            state={state}
+            city={city}
+            customCity={customCity}
+            pincode={pincode}
+            streetAddress={streetAddress}
+            latitude={latitude}
+            longitude={longitude}
+            googleMapsUrl={googleMapsUrl}
+            capitalRequiredInr={capitalRequiredInr}
+            expectedMonthlyRevenueInr={expectedMonthlyRevenueInr}
+            upiId={upiId}
+            bankName={bankName}
+            accountHolderName={accountHolderName}
+            savedAccountMasked={savedAccountMasked}
+            accountNumber={accountNumber}
+            ifscCode={ifscCode}
+            branchName={branchName}
+            savedAadhaarMasked={savedAadhaarMasked}
+            aadhaarNumber={aadhaarNumber}
+            panNumber={panNumber}
+            pitchDeckFileId={pitchDeckFileId}
+            pitchDeckFileName={pitchDeckFileName}
+            showcaseFileIds={showcaseFileIds}
+            verificationStatus={verification.status}
+            assessment={assessment}
+            isPendingReview={isPendingReview}
+            onNavigateStep={(targetStep) => {
+              setStepError(null);
+              setFieldErrors({});
+              setStep(targetStep);
+            }}
+          />
         ) : null}
 
         {/* Wizard Navigation Footer */}
@@ -1468,6 +1643,7 @@ export function EntrepreneurProfileWizard({
             ) : null}
           </div>
         </div>
+      </div>
       </div>
 
       {/* Submit Confirmation Popup */}
@@ -1535,41 +1711,6 @@ export function EntrepreneurProfileWizard({
           </div>
         </div>
       ) : null}
-    </div>
-  );
-}
-
-function ReviewCard({
-  title,
-  rows,
-  onEdit,
-}: {
-  title: string;
-  rows: Array<[string, string]>;
-  onEdit?: () => void;
-}) {
-  return (
-    <div className="rounded-xl border border-[#E8EAF0] bg-[#F8FAFC] p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2 border-b border-[#E8EAF0] pb-2">
-        <h3 className="text-xs font-bold text-[#172033]">{title}</h3>
-        {onEdit ? (
-          <button
-            type="button"
-            onClick={onEdit}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-[#E91E63] hover:underline"
-          >
-            <Pencil className="h-3 w-3" /> Edit
-          </button>
-        ) : null}
-      </div>
-      <dl className="space-y-1.5 text-xs">
-        {rows.map(([label, value]) => (
-          <div key={label} className="flex items-start justify-between gap-3">
-            <dt className="text-[#64748B] shrink-0">{label}</dt>
-            <dd className="text-right font-medium text-[#172033] break-words">{value}</dd>
-          </div>
-        ))}
-      </dl>
     </div>
   );
 }

@@ -55,7 +55,7 @@ export default async function EntrepreneurProfilePage() {
           </Link>
         </div>
 
-        <div className="grid gap-5 md:grid-cols-2">
+        <div className="grid items-start gap-5 md:grid-cols-2">
           <SectionCard
             title="1. Personal Information"
             rows={[
@@ -92,9 +92,11 @@ export default async function EntrepreneurProfilePage() {
               ["Street Address", profile.location.streetAddress || "—"],
               [
                 "Map Coordinates",
-                profile.location.latitude !== null && profile.location.longitude !== null
+                profile.location.latitude !== null &&
+                profile.location.longitude !== null &&
+                !(profile.location.latitude === 0 && profile.location.longitude === 0)
                   ? `${profile.location.latitude}, ${profile.location.longitude}`
-                  : "—",
+                  : "Location not selected",
               ],
             ]}
           />
@@ -170,12 +172,22 @@ function SectionCard({ title, rows }: { title: string; rows: Array<[string, stri
     <div className="rounded-2xl border border-[#E8EAF0] bg-white p-5 shadow-[var(--shadow-card)] space-y-3">
       <h2 className="border-b border-slate-100 pb-2.5 text-sm font-bold text-[#172033]">{title}</h2>
       <dl className="space-y-2 text-xs">
-        {rows.map(([label, value]) => (
-          <div key={label} className="flex items-start justify-between gap-3">
-            <dt className="shrink-0 text-[#64748B]">{label}</dt>
-            <dd className="text-right font-medium text-[#172033] break-words">{value}</dd>
-          </div>
-        ))}
+        {rows.map(([label, value]) => {
+          const isLong = value.length > 45 || value.includes("\n") || label === "Pitch Vision" || label === "Street Address";
+          return isLong ? (
+            <div key={label} className="space-y-1 pt-1 border-t border-slate-100 first:border-t-0 first:pt-0">
+              <dt className="text-[#64748B] font-semibold">{label}</dt>
+              <dd className="min-w-0 max-w-full font-medium text-[#172033] text-left leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {value}
+              </dd>
+            </div>
+          ) : (
+            <div key={label} className="flex items-start justify-between gap-3">
+              <dt className="shrink-0 text-[#64748B]">{label}</dt>
+              <dd className="min-w-0 text-right font-medium text-[#172033] [overflow-wrap:anywhere]">{value}</dd>
+            </div>
+          );
+        })}
       </dl>
     </div>
   );
