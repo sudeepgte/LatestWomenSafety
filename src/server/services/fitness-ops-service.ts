@@ -264,10 +264,43 @@ async function activatePackagePurchaseIfPending(packagePurchaseId: string | null
 export async function trainerBookingAction(userId: string, bookingId: string, action: string, body: { reason?: string; date?: string; time?: string }) {
   const { user } = await trainerOrThrow(userId);
   const booking = await prisma.booking.findFirst({ where: { id: bookingId, providerId: userId, module: "FITNESS" }, include: { member: true, paymentOrder: true } });
-  if (!booking) throw new AppError("Booking not found.", 404, "NOT_FOUND");
+  if (!booking) {
+    const pkgPurchase = await prisma.packagePurchase.findFirst({
+      where: { id: bookingId, package: { trainer: { userId } } },
+      include: { member: true, package: true, paymentOrder: true },
+    });
+    if (!pkgPurchase) throw new AppError("Booking not found.", 404, "NOT_FOUND");
+    if (action === "approve") {
+      const updated = await prisma.packagePurchase.update({
+        where: { id: pkgPurchase.id },
+        data: { startsAt: pkgPurchase.startsAt || new Date() },
+      });
+      await notify({
+        userId: pkgPurchase.memberId,
+        type: "BOOKING_CONFIRMED",
+        title: "Package request approved",
+        body: `${user.name} approved your ${pkgPurchase.package.name} request. You can now complete payment.`,
+        href: "/fitness/my-bookings",
+      });
+      return updated;
+    }
+    if (action === "reject") {
+      return prisma.packagePurchase.update({
+        where: { id: pkgPurchase.id },
+        data: { status: "CANCELLED" },
+      });
+    }
+    if (action === "delete") {
+      return prisma.packagePurchase.delete({ where: { id: pkgPurchase.id } });
+    }
+    throw new AppError("Booking not found.", 404, "NOT_FOUND");
+  }
   const reason = body.reason?.trim() || "";
   const packagePurchaseId = await findLinkedPackagePurchaseId(booking);
 
+  if (action === "delete") {
+    return prisma.booking.delete({ where: { id: booking.id } });
+  }
   if (action === "approve") {
     if (booking.status !== "PENDING") throw new AppError("Only pending requests can be approved.", 409, "INVALID_STATE");
     const updated = await prisma.booking.update({ where: { id: booking.id }, data: { status: "CONFIRMED" } });

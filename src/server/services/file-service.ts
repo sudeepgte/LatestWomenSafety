@@ -115,8 +115,19 @@ export async function readStoredFile(storageKey: string) {
   if (storageKey.includes("..") || path.isAbsolute(storageKey)) {
     throw new AppError("File not found.", 404, "NOT_FOUND");
   }
-  const fullPath = path.join(rootDir(), storageKey);
-  return readFile(fullPath);
+  const candidates = [
+    path.join(rootDir(), storageKey),
+    path.join(process.cwd(), ".next", "standalone", "storage", "private", storageKey),
+    path.resolve(process.cwd(), "..", "..", "storage", "private", storageKey),
+  ];
+  for (const candidate of candidates) {
+    try {
+      return await readFile(candidate);
+    } catch {
+      // try next storage location
+    }
+  }
+  throw new AppError("File not found.", 404, "NOT_FOUND");
 }
 
 export async function getOwnedFile(fileId: string, userId: string, allowAdmin: boolean) {

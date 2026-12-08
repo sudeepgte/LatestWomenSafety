@@ -188,7 +188,7 @@ export function PassQrPreviewModal({
           </button>
         </div>
 
-        <div className="p-6 text-center space-y-4">
+        <div className="p-5 text-center space-y-3">
           <div className="flex flex-wrap items-center justify-center gap-2">
             <MembershipStatusPill membership={membership} />
             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-700">
@@ -199,9 +199,9 @@ export function PassQrPreviewModal({
           <div className="mx-auto flex w-fit items-center justify-center rounded-2xl border border-slate-200 bg-white p-4 shadow-inner">
             {qrDataUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={qrDataUrl} alt={`QR Code ${membership.reference}`} className="h-48 w-48 object-contain" />
+              <img src={qrDataUrl} alt={`QR Code ${membership.reference}`} className="h-40 w-40 object-contain" />
             ) : (
-              <div className="flex h-48 w-48 items-center justify-center text-xs text-slate-400">Generating QR…</div>
+              <div className="flex h-40 w-40 items-center justify-center text-xs text-slate-400">Generating QR…</div>
             )}
           </div>
 

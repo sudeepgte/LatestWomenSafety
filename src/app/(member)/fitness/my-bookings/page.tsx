@@ -19,10 +19,10 @@ export default async function MemberFitnessPage({
     listTrainers(new URLSearchParams()),
     prisma.fitnessPackage.findMany({
       where: { active: true, archivedAt: null },
-      select: { id: true, trainerId: true, name: true, description: true, category: true, deliveryMode: true, validityDays: true, priceMinor: true, reference: true },
+      select: { id: true, trainerId: true, name: true, description: true, category: true, deliveryMode: true, sessions: true, validityDays: true, priceMinor: true, reference: true },
     }),
     prisma.coachingSession.findMany({
-      where: { status: "SCHEDULED", startsAt: { gte: new Date() } },
+      where: { status: "SCHEDULED" },
       orderBy: { startsAt: "asc" },
       select: { id: true, trainerId: true, title: true, description: true, category: true, deliveryMode: true, startsAt: true, endsAt: true, capacity: true, bookedCount: true, priceMinor: true },
     }),
