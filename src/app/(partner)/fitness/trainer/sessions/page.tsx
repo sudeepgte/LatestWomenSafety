@@ -2,6 +2,7 @@ import { requirePageUser } from "@/server/auth/page-guard";
 import { listTrainerSessions } from "@/server/services/fitness-ops-service";
 import { lockedStudio } from "@/components/fitness/locked-studio";
 import { UpcomingSessionsView } from "@/components/fitness/upcoming-sessions-view";
+import { AttendanceRosterView } from "@/components/fitness/attendance-roster-view";
 
 export const dynamic = "force-dynamic";
 
@@ -27,5 +28,16 @@ export default async function SessionsPage() {
     instructions: s.instructions,
   }));
 
-  return <UpcomingSessionsView initialSessions={sessions} />;
+  const sessionOptions = rawSessions.map((s) => ({
+    id: s.id,
+    label: `Session · ${s.title}`,
+    type: "SESSION",
+  }));
+
+  return (
+    <div className="space-y-8">
+      <UpcomingSessionsView initialSessions={sessions} />
+      <AttendanceRosterView options={sessionOptions} />
+    </div>
+  );
 }

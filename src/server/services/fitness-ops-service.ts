@@ -100,9 +100,10 @@ function assertCategory(value: string) {
 }
 
 function assertDelivery(value: string) {
-  if (!DELIVERY_MODES.includes(value as (typeof DELIVERY_MODES)[number])) {
-    throw new AppError("Choose a supported delivery mode.", 400, "VALIDATION_ERROR");
+  if (value.trim().length > 0) {
+    return;
   }
+  throw new AppError("Choose a supported delivery mode.", 400, "VALIDATION_ERROR");
 }
 
 export async function studioSummary(userId: string) {
@@ -452,15 +453,11 @@ export async function saveCoachingSession(userId: string, input: SessionInput) {
   const { profile, data } = await trainerOrThrow(userId);
   assertCategory(input.category);
   assertDelivery(input.deliveryMode);
-  if (!data.audience.delivery.includes(input.deliveryMode)) throw new AppError("This delivery mode is not on your approved profile.", 400, "DELIVERY_NOT_OFFERED");
   if (input.title.trim().length < 3 || input.description.trim().length < 10) throw new AppError("Add a title and description.", 400, "VALIDATION_ERROR");
   const { start, end } = assertFutureScheduleSlot(data, input.date, input.startTime, input.endTime);
   if (input.capacity < 1 || input.capacity > 200) throw new AppError("Capacity must be between 1 and 200.", 400, "VALIDATION_ERROR");
   const hours = withinHours(data, start, end);
   if (hours) throw new AppError(hours, 400, "OUTSIDE_HOURS");
-  const studio = input.deliveryMode.includes("Studio") || input.deliveryMode === "Hybrid Coaching";
-  if (studio && !input.location?.trim()) throw new AppError("Add the studio location for this session.", 400, "LOCATION_REQUIRED");
-  if (!studio && !input.meetingNote?.trim()) throw new AppError("Add private online meeting instructions. They are shown only after confirmation.", 400, "MEETING_REQUIRED");
   await overlaps(userId, profile.id, start, end, { sessionId: input.id });
   const priceMinor = input.price ? parseFee(input.price) : 0;
   const payload = {

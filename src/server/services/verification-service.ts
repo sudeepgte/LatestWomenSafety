@@ -2,6 +2,7 @@ import type { ModuleKey, Prisma, UserRole, VerificationStatus } from "@prisma/cl
 import { assessDoctorVerificationReadiness } from "@/lib/doctor-admin";
 import { isDoctorProfileComplete } from "@/lib/doctor-profile";
 import { assessTrainerProfile, mergeTrainerProfile } from "@/lib/fitness-profile";
+import { assessGlowProfile, mergeGlowProfile } from "@/lib/glow-profile";
 import { assessLawyerVerificationReadiness } from "@/lib/lawyer-admin";
 import { isLawyerProfileComplete } from "@/lib/lawyer-profile";
 import { AppError } from "@/lib/errors";
@@ -62,6 +63,13 @@ export async function submitForReview(userId: string, module: ModuleKey) {
     const check = assessTrainerProfile(mergeTrainerProfile(profile?.professionalData));
     if (!check.readyToSubmit) {
       throw new AppError(`Cannot submit incomplete profile. Missing: ${check.missing.join(", ")}`, 400, "INCOMPLETE");
+    }
+  }
+  if (module === "GLOW_SPACE") {
+    const salon = await prisma.salon.findUnique({ where: { ownerId: userId } });
+    const check = assessGlowProfile(mergeGlowProfile(salon?.profileData));
+    if (!check.readyToSubmit) {
+      throw new AppError(`Cannot submit incomplete profile. Missing: ${check.missing[0] || "required sections"}`, 400, "INCOMPLETE");
     }
   }
   const isResubmit = request.status === "CHANGES_REQUESTED" || request.status === "REJECTED";
@@ -134,6 +142,34 @@ export async function submitForReview(userId: string, module: ModuleKey) {
         html: submissionEmail.html,
         attachments: [submissionEmail.attachment],
       }).catch((err) => console.error("Failed to send martial arts submission email:", err));
+    }
+  }
+  if (module === "GLOW_SPACE") {
+    const owner = await prisma.user.findUnique({ where: { id: userId }, select: { name: true, email: true } });
+    const salon = await prisma.salon.findUnique({ where: { ownerId: userId }, select: { name: true } });
+    if (owner) {
+      const submissionEmail = renderBrandedEmail({
+        subject: "Fight D Fear — Glow Space Profile Submitted for Verification",
+        moduleName: "Glow Space",
+        heading: "Profile Submitted for Verification",
+        subHeading: "Your Glow Space professional profile is in the review queue",
+        greeting: `Hello ${owner.name},`,
+        statusLabel: "PENDING REVIEW",
+        statusTone: "warning",
+        paragraphs: [
+          `Your profile${salon?.name ? ` for ${salon.name}` : ""} has been submitted for administrator verification.`,
+          "Operational booking tools stay locked until the profile is approved.",
+        ],
+        ctaLabel: "View Verification Status",
+        ctaUrl: `${resolveAppOrigin()}/salons/verification-status`,
+      });
+      await sendEmail({
+        to: owner.email,
+        subject: submissionEmail.subject,
+        body: submissionEmail.text,
+        html: submissionEmail.html,
+        attachments: [submissionEmail.attachment],
+      }).catch((err) => console.error("Failed to send Glow Space submission email:", err));
     }
   }
   await notifyAdmins({
@@ -619,6 +655,32 @@ export async function reviewVerification(input: {
     }).catch((err) => console.error("Failed to send martial arts verification email:", err));
   }
 
+  if (request.module === "GLOW_SPACE") {
+    const glowEmail = renderBrandedEmail({
+      subject: status === "APPROVED" ? "Your Glow Space Profile Has Been Approved" : "Glow Space Verification Update",
+      moduleName: "Glow Space",
+      heading: status === "APPROVED" ? "Profile Approved" : "Verification Update",
+      subHeading: "Fight D Fear Glow Space",
+      greeting: `Hello ${request.user.name},`,
+      statusLabel: status.replaceAll("_", " "),
+      statusTone: status === "APPROVED" ? "success" : status === "CHANGES_REQUESTED" ? "warning" : "danger",
+      paragraphs: [
+        status === "APPROVED"
+          ? "Your Glow Space profile is approved. You can open the studio dashboard and manage services, availability, and appointments."
+          : input.note || "Your Glow Space application was updated. Open verification status for the administrator note.",
+      ],
+      ctaLabel: status === "APPROVED" ? "Open Glow Space" : "Review Profile",
+      ctaUrl: status === "APPROVED" ? `${resolveAppOrigin()}/salons/dashboard` : `${resolveAppOrigin()}/salons/verification-status`,
+    });
+    await sendEmail({
+      to: request.user.email,
+      subject: glowEmail.subject,
+      body: glowEmail.text,
+      html: glowEmail.html,
+      attachments: [glowEmail.attachment],
+    }).catch((err) => console.error("Failed to send Glow Space verification email:", err));
+  }
+
   const type = status === "APPROVED" ? "APPROVED" : status === "CHANGES_REQUESTED" ? "CHANGES_REQUESTED" : "REJECTED";
   await notify({
     userId: request.userId,
@@ -626,15 +688,23 @@ export async function reviewVerification(input: {
     title: `Profile ${status.replaceAll("_", " ").toLowerCase()}`,
     body: input.note?.slice(0, 180) || "Your verification status changed. Open your dashboard for details.",
     href: request.module === "DOCTORS"
-      ? status === "APPROVED" ? "/doctors/dashboard" : "/doctors/verification-status"
+      ? status === "APPROVED"
+        ? "/doctors/dashboard"
+        : status === "CHANGES_REQUESTED"
+          ? "/doctors/profile-completion"
+          : "/doctors/verification-status"
       : request.module === "LAWYERS"
         ? status === "APPROVED" ? "/lawyer/dashboard" : "/lawyer/verification-status"
         : request.module === "FITNESS"
           ? "/fitness/trainer/verification-status"
           : request.module === "MARTIAL_ARTS"
             ? "/centres/verification-status"
-            : "/notifications",
-    email: request.module !== "MARTIAL_ARTS" && request.module !== "DOCTORS" && request.module !== "LAWYERS",
+            : request.module === "GLOW_SPACE"
+              ? status === "APPROVED"
+                ? "/salons/dashboard"
+                : "/salons/verification-status"
+              : "/notifications",
+    email: request.module !== "MARTIAL_ARTS" && request.module !== "DOCTORS" && request.module !== "LAWYERS" && request.module !== "GLOW_SPACE",
   });
   await audit({
     actorId: input.actorId,

@@ -184,3 +184,25 @@ export function isDoctorProfileComplete(profile: {
   }
   return true;
 }
+
+/**
+ * Resolves the appropriate Doctor Portal destination based on profile completeness,
+ * verification status, and account status, bypassing the generic Partner Overview page.
+ */
+export function resolveDoctorPortalHref(input: {
+  profileComplete?: boolean;
+  verificationStatus?: string | null;
+  userStatus?: string | null;
+}): string {
+  const { profileComplete, verificationStatus, userStatus } = input;
+  if (verificationStatus === "APPROVED" && userStatus === "ACTIVE") {
+    return "/doctors/dashboard";
+  }
+  if (verificationStatus === "REJECTED" || userStatus === "SUSPENDED") {
+    return "/doctors/verification-status";
+  }
+  if (verificationStatus === "CHANGES_REQUESTED" || !profileComplete) {
+    return "/doctors/profile-completion";
+  }
+  return "/doctors/verification-status";
+}

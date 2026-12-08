@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Eye, EyeOff, Lock, Mail, Phone, User } from "lucide-react";
 import { api } from "@/lib/api-client";
+import { resolveDoctorPortalHref } from "@/lib/doctor-profile";
 import { useToasts } from "@/components/ui/toast";
 
 export function AuthForm({
@@ -56,7 +57,23 @@ export function AuthForm({
             method: "POST",
             body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
           });
-          const targetUrl = next || (res.user?.role === "ADMIN" || res.user?.role === "SUPER_ADMIN" ? "/admin/dashboard" : "/dashboard");
+          let targetUrl = next || (res.user?.role === "ADMIN" || res.user?.role === "SUPER_ADMIN" ? "/admin/dashboard" : "/dashboard");
+          if (!next && res.user?.role === "DOCTOR") {
+            try {
+              const me = await api<{
+                user?: { status?: string };
+                verification?: { status?: string } | null;
+                doctorProfileComplete?: boolean;
+              }>("/api/auth/me");
+              targetUrl = resolveDoctorPortalHref({
+                profileComplete: me.doctorProfileComplete,
+                verificationStatus: me.verification?.status,
+                userStatus: me.user?.status,
+              });
+            } catch {
+              targetUrl = "/doctors/dashboard";
+            }
+          }
           router.push(targetUrl);
           router.refresh();
         } catch (error) {

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { CheckCircle2, Eye, EyeOff, Loader2, ShieldCheck } from "lucide-react";
 import { api } from "@/lib/api-client";
+import { resolveDoctorPortalHref } from "@/lib/doctor-profile";
 import { consumePendingLawyerLoginEmail } from "@/lib/lawyer-auth-handoff";
 import { useToasts } from "@/components/ui/toast";
 
@@ -86,12 +87,29 @@ export function LawyerLoginForm({ defaultEmail = "" }: { defaultEmail?: string }
         return;
       }
 
-      const targetUrl =
+      let targetUrl =
         role === "ADMIN" || role === "SUPER_ADMIN"
           ? "/admin/dashboard"
           : role === "DOCTOR"
             ? "/doctors/dashboard"
             : "/dashboard";
+
+      if (role === "DOCTOR") {
+        try {
+          const me = await api<{
+            user?: { status?: string };
+            verification?: { status?: string } | null;
+            doctorProfileComplete?: boolean;
+          }>("/api/auth/me");
+          targetUrl = resolveDoctorPortalHref({
+            profileComplete: me.doctorProfileComplete,
+            verificationStatus: me.verification?.status,
+            userStatus: me.user?.status,
+          });
+        } catch {
+          targetUrl = "/doctors/dashboard";
+        }
+      }
 
       router.push(targetUrl);
       router.refresh();

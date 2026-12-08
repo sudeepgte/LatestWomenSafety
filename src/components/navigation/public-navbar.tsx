@@ -60,6 +60,8 @@ export function PublicNavbar({ user }: { user: PublicUser | null }) {
       ? "/dashboard"
       : user.role === "ADMIN" || user.role === "SUPER_ADMIN"
       ? "/admin/dashboard"
+      : user.role === "DOCTOR"
+      ? "/doctors/dashboard"
       : "/partner"
     : "";
 

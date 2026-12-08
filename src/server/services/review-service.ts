@@ -159,7 +159,7 @@ export async function replyToReview(providerId: string, reviewId: string, replyT
   await notify({
     userId: review.authorId,
     type: "GENERAL",
-    title: isLawyer ? "Lawyer replied to your review" : "Doctor replied to your review",
+    title: review.module === "GLOW_SPACE" ? "Your stylist replied to your review" : isLawyer ? "Lawyer replied to your review" : "Doctor replied to your review",
     body: isLawyer
       ? "Your lawyer responded to your consultation review."
       : "Your doctor responded to your consultation review.",

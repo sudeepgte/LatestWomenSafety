@@ -95,7 +95,12 @@ function loadRazorpayScript(): Promise<boolean> {
   });
 }
 
-function humanMode(mode: string | null | undefined): string {
+function humanMode(mode: string | null | undefined, module?: string): string {
+  if (module === "GLOW_SPACE") {
+    if (mode === "AT_HOME") return "At-home service";
+    if (mode === "IN_SALON") return "In-salon service";
+    return mode?.replaceAll("_", " ") || "Salon service";
+  }
   if (mode === "VIDEO") return "Video Consultation";
   if (mode === "AUDIO") return "Audio Consultation";
   if (mode === "CHAT") return "Chat Consultation";
@@ -113,13 +118,14 @@ function humanPaymentStatus(status: string | undefined): string {
   return status;
 }
 
-function humanBookingStatus(status: string | undefined, autoConfirm?: boolean): string {
+function humanBookingStatus(status: string | undefined, autoConfirm?: boolean, module?: string): string {
+  const awaiting = module === "GLOW_SPACE" ? "Awaiting professional confirmation" : "Awaiting Doctor Confirmation";
   if (status === "CONFIRMED") return "Appointment Confirmed";
-  if (status === "PENDING") return "Awaiting Doctor Confirmation";
+  if (status === "PENDING") return awaiting;
   if (status === "CANCELLED") return "Reservation Cancelled";
   if (status === "REFUNDED") return "Refunded";
   if (status === "PENDING_PAYMENT") return "Awaiting Payment";
-  return autoConfirm === false ? "Awaiting Doctor Confirmation" : "Appointment Confirmed";
+  return autoConfirm === false ? awaiting : "Appointment Confirmed";
 }
 
 function formatIstDate(iso: string | null | undefined): string {
@@ -481,7 +487,7 @@ function CheckoutForm() {
                     <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       Consultation Mode
                     </dt>
-                    <dd className="mt-1 text-sm font-bold text-[#0F172A]">{humanMode(order.booking.mode)}</dd>
+                    <dd className="mt-1 text-sm font-bold text-[#0F172A]">{humanMode(order.booking.mode, order.module)}</dd>
                   </div>
 
                   <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-3.5">
@@ -738,7 +744,7 @@ function CheckoutForm() {
                   </div>
                   <div className="flex justify-between gap-2">
                     <dt className="text-slate-500">Consultation Mode</dt>
-                    <dd className="font-semibold text-[#0F172A]">{humanMode(order.booking.mode)}</dd>
+                    <dd className="font-semibold text-[#0F172A]">{humanMode(order.booking.mode, order.module)}</dd>
                   </div>
                   <div className="flex justify-between gap-2">
                     <dt className="text-slate-500">Appointment Date</dt>
@@ -757,7 +763,7 @@ function CheckoutForm() {
                   <div className="flex justify-between gap-2">
                     <dt className="text-slate-500">Appointment Status</dt>
                     <dd className="font-bold text-[#059669]">
-                      {humanBookingStatus(order.booking.status, order.doctorSummary?.autoConfirm)}
+                      {humanBookingStatus(order.booking.status, order.doctorSummary?.autoConfirm, order.module)}
                     </dd>
                   </div>
                 </>

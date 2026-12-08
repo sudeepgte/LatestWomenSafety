@@ -1,49 +1,27 @@
-import { ActionForm } from "@/components/forms/action-form";
-import { PartnerFrame } from "@/components/layout/partner-frame";
-import { formatPaise } from "@/lib/money";
-import { formatWhen } from "@/lib/time";
+import Link from "next/link";
+import { redirect } from "next/navigation";
 import { requirePageUser } from "@/server/auth/page-guard";
 import { prisma } from "@/server/database/prisma";
+import { getGlowDashboard } from "@/server/services/glow-dashboard-service";
+import { assessGlowProfile, mergeGlowProfile } from "@/lib/glow-profile";
+import { GlowCommandCentre } from "@/components/glow/glow-command-centre";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Glow Space Dashboard | Fight D Fear" };
 
 export default async function Page() {
   const user = await requirePageUser(["SALON_OWNER"]);
-  const salon = await prisma.salon.findUnique({ where: { ownerId: user.id }, include: { services: true, stylists: true, offers: true } });
-  const bookings = await prisma.booking.findMany({
-    where: { providerId: user.id, module: "GLOW_SPACE" },
-    include: { member: { select: { name: true } } },
-    orderBy: { startsAt: "asc" },
-  });
+  const verification = await prisma.verificationRequest.findUnique({ where: { userId_module: { userId: user.id, module: "GLOW_SPACE" } } });
+  const status = verification?.status;
+  if (!status || status === "DRAFT" || status === "INCOMPLETE" || status === "CHANGES_REQUESTED") redirect("/salons/profile-completion");
+  if (status === "PENDING_REVIEW" || status === "REJECTED" || status === "SUSPENDED" || user.status === "SUSPENDED") redirect("/salons/verification-status");
+  const salon = await prisma.salon.findUnique({ where: { ownerId: user.id } });
+  const data = await getGlowDashboard(user.id, "30D");
+  const percent = assessGlowProfile(mergeGlowProfile(salon?.profileData, { name: user.name, phone: user.phone || "" })).percent;
   return (
-    <PartnerFrame title="Salon dashboard" links={[["/salons/profile", "Profile"]]}>
-      {!salon ? <p className="text-sm text-muted">Save the salon profile before adding services.</p> : null}
-      <ActionForm endpoint="/api/glow/provider/stylists" label="Save stylist" fields={[
-        { name: "name", label: "Name" },
-        { name: "phone", label: "Phone", optional: true },
-        { name: "email", label: "Email", optional: true },
-        { name: "specialization", label: "Specialization" },
-        { name: "experienceYears", label: "Experience years", type: "number" },
-        { name: "bio", label: "Biography", type: "textarea" },
-      ]} />
-      <ActionForm endpoint="/api/glow/provider/services" label="Save service" fields={[
-        { name: "name", label: "Service name" },
-        { name: "category", label: "Category" },
-        { name: "description", label: "Description", type: "textarea" },
-        { name: "durationMin", label: "Duration minutes", type: "number" },
-        { name: "bufferMin", label: "Buffer minutes", type: "number" },
-        { name: "price", label: "Price (INR)" },
-        { name: "mode", label: "Mode", options: ["IN_PERSON", "HOME"] },
-        { name: "stylistId", label: "Stylist id", optional: true },
-      ]} />
-      <ActionForm endpoint="/api/glow/provider/offers" label="Save offer" fields={[
-        { name: "title", label: "Offer title" },
-        { name: "percentOff", label: "Percent off", type: "number" },
-      ]} />
-      {salon?.stylists.map((item) => <p key={item.id} className="text-sm">{item.name} · {item.specialization} · id {item.id}</p>)}
-      {salon?.services.map((item) => <p key={item.id} className="text-sm">{item.name} · {formatPaise(item.priceMinor)} · {item.durationMin} min · {item.active ? "active" : "inactive"}</p>)}
-      {salon?.offers.map((item) => <p key={item.id} className="text-sm">{item.title} · {item.percentOff}%</p>)}
-      {bookings.map((item) => <p key={item.id} className="rounded-xl bg-white p-3 text-sm">{item.member.name} · {formatWhen(item.startsAt)} · {item.status}</p>)}
-    </PartnerFrame>
+    <div>
+      <GlowCommandCentre data={{ ...JSON.parse(JSON.stringify(data)), ownerName: user.name, percent }} />
+      <p className="mt-4 text-xs text-[#64748b]">Recorded earnings are payment records. Bank payout is <Link href="/salons/earnings">deferred</Link> until a settlement exists.</p>
+    </div>
   );
 }

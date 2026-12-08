@@ -243,6 +243,7 @@ model User {
   trainerProfile       FitnessTrainerProfile?
   ownedSalon           Salon?                @relation("SalonOwner")
   stylistProfile       Stylist?
+  glowPackagePurchases SalonPackagePurchase[]
   centreProfile        MartialCentre?
   eventHostProfile     EventHostProfile?
   entrepreneurProfile  EntrepreneurProfile?
@@ -491,6 +492,7 @@ model Booking {
   mode           String?
   idempotencyKey String?       @unique
   notes          String?
+  snapshot       Json?
   meetingLink    String?
   cancelReason   String?
   proposedStartsAt DateTime?
@@ -504,6 +506,7 @@ model Booking {
   prescription   Prescription?
   attendance     Attendance?
   legalMatter    LegalMatter?
+  glowPackagePurchase SalonPackagePurchase?
 
   @@index([memberId, module, status])
   @@index([providerId, status, startsAt])
@@ -864,12 +867,36 @@ model Salon {
   hygieneNotes String
   hours        Json
   isDemo       Boolean  @default(false)
+  providerType          String   @default("SALON")
+  designation           String?
+  whatsapp              String?
+  website               String?
+  yearEstablished       Int?
+  country               String?  @default("India")
+  state                 String?
+  district              String?
+  pincode               String?
+  landmark              String?
+  latitude              Float?
+  longitude             Float?
+  logoFileId            String?
+  coverFileId           String?
+  photoFileId           String?
+  profileData           Json?
+  acceptingBookings     Boolean  @default(true)
+  womenOnly             Boolean  @default(true)
+  experienceYears       Int      @default(0)
+  primarySpecialization String?
   stylists     Stylist[]
   services     SalonService[]
   offers       SalonOffer[]
   packages     SalonPackage[]
+  blockedDates SalonBlockedDate[]
+  gallery      SalonGalleryImage[]
+  packagePurchases SalonPackagePurchase[]
 
   @@index([city])
+  @@index([providerType, city])
 }
 
 model Stylist {
@@ -885,7 +912,14 @@ model Stylist {
   experienceYears  Int
   bio              String
   active           Boolean  @default(true)
+  photoFileId      String?
+  designation      String?
+  qualifications   String?
+  schedule         Json?
+  languages        String?
   services         SalonService[]
+
+  @@index([salonId, active])
 }
 
 model SalonService {
@@ -902,6 +936,11 @@ model SalonService {
   priceMinor  Int
   mode        String   @default("IN_PERSON")
   active      Boolean  @default(true)
+  subcategory String?
+  imageFileId String?
+  instructions String  @default("")
+  homePriceMinor Int?
+  assigneeIds Json?
 
   @@index([salonId, category, active])
 }
@@ -915,6 +954,14 @@ model SalonOffer {
   active     Boolean   @default(true)
   startsAt   DateTime?
   endsAt     DateTime?
+  description   String  @default("")
+  discountKind  String  @default("PERCENT")
+  discountMinor Int     @default(0)
+  usageLimit    Int?
+  usedCount     Int     @default(0)
+  minOrderMinor Int?
+  serviceIds    Json?
+  packageIds    Json?
 }
 
 model SalonPackage {
@@ -925,6 +972,71 @@ model SalonPackage {
   description String
   priceMinor  Int
   active      Boolean @default(true)
+  imageFileId  String?
+  validityDays Int     @default(90)
+  terms        String  @default("")
+  included     Json?
+  purchases    SalonPackagePurchase[]
+}
+
+model SalonBlockedDate {
+  id        String   @id @default(cuid())
+  salonId   String
+  salon     Salon    @relation(fields: [salonId], references: [id], onDelete: Cascade)
+  date      String
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@unique([salonId, date])
+  @@index([salonId])
+}
+
+model SalonGalleryImage {
+  id        String   @id @default(cuid())
+  salonId   String
+  salon     Salon    @relation(fields: [salonId], references: [id], onDelete: Cascade)
+  fileId    String
+  caption   String   @default("")
+  category  String   @default("PORTFOLIO")
+  sortOrder Int      @default(0)
+  isCover   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([salonId, sortOrder])
+}
+
+model SalonPackagePurchase {
+  id           String        @id @default(cuid())
+  packageId    String
+  package      SalonPackage  @relation(fields: [packageId], references: [id])
+  salonId      String
+  salon        Salon         @relation(fields: [salonId], references: [id])
+  memberId     String
+  member       User          @relation(fields: [memberId], references: [id])
+  bookingId    String?       @unique
+  booking      Booking?      @relation(fields: [bookingId], references: [id])
+  status       String        @default("PENDING_PAYMENT")
+  snapshot     Json
+  entitlements Json
+  expiresAt    DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  redemptions  SalonPackageRedemption[]
+
+  @@index([memberId, status])
+  @@index([salonId, status])
+}
+
+model SalonPackageRedemption {
+  id         String               @id @default(cuid())
+  purchaseId String
+  purchase   SalonPackagePurchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  bookingId  String               @unique
+  serviceId  String
+  quantity   Int                  @default(1)
+  createdAt  DateTime             @default(now())
+
+  @@index([purchaseId])
 }
 
 model MartialCentre {
