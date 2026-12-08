@@ -45,6 +45,8 @@ const COMPLETE_PROFILE = {
     },
     consultation: {
       modes: "BOTH",
+      feeOnline: "1500",
+      feeInPerson: "2000",
     },
     declarations: {
       accurateInfo: true,
