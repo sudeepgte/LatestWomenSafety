@@ -31,7 +31,6 @@ export function isLawyerProfileComplete(profile: LawyerProfileInput | null | und
   if (!profile) return { complete: false, missing: ["Profile not created"] };
 
   const pData = profile.professionalData && typeof profile.professionalData === "object" ? profile.professionalData : null;
-  const hasStructuredData = Boolean(pData && Object.keys(pData).length > 0);
   const personal = pData?.personal;
   const enrollment = pData?.enrollment;
   const education = pData?.education;
@@ -39,22 +38,6 @@ export function isLawyerProfileComplete(profile: LawyerProfileInput | null | und
   const office = pData?.office;
   const consultation = pData?.consultation;
   const declarations = pData?.declarations;
-
-  if (!hasStructuredData) {
-    const barCouncilId = profile.barCouncilId?.trim();
-    if (!barCouncilId || barCouncilId === "PENDING-BAR") missing.push("Bar Council Enrollment Number");
-    if (!profile.qualifications?.trim()) missing.push("At least one Legal Qualification (e.g. LLB)");
-    if (!profile.practiceAreas?.trim()) missing.push("Primary Practice Area");
-    if (!profile.bio?.trim() || profile.bio.trim().length < 20) missing.push("Professional Biography (min 20 characters)");
-    const mode = profile.modes || "BOTH";
-    if (mode === "IN_PERSON" || mode === "BOTH") {
-      if (!profile.officeAddress?.trim() || profile.officeAddress.trim() === "Chamber Address Pending") {
-        missing.push("Chamber / Office Street Address (Required for In-Person Consultation)");
-      }
-      if (!profile.city?.trim()) missing.push("Office City");
-    }
-    return { complete: missing.length === 0, missing };
-  }
 
   // Personal validation
   if (!personal?.firstName?.trim()) missing.push("First Name");
@@ -95,10 +78,10 @@ export function isLawyerProfileComplete(profile: LawyerProfileInput | null | und
   if (!declarations?.agreeToPartnerTerms) {
     missing.push("Statutory Declaration 3: Agreement to Legal Partner Terms");
   }
-  if (declarations?.advocateConductAgreement === false) {
+  if (!declarations?.advocateConductAgreement) {
     missing.push("Statutory Declaration 4: Compliance with Bar Council Professional Conduct & Etiquette");
   }
-  if (declarations?.clientConfidentialityAgreement === false) {
+  if (!declarations?.clientConfidentialityAgreement) {
     missing.push("Statutory Declaration 5: Adherence to Client Privilege & Confidentiality");
   }
 

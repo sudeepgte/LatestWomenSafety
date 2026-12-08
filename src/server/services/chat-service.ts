@@ -1,12 +1,46 @@
 import type { ModuleKey } from "@prisma/client";
 import { AppError } from "@/lib/errors";
 import { encodeChatMessage, messagePreviewText, type ChatCallPayload } from "@/lib/chat-message";
+import { resolvePeerMessagingMeta } from "@/lib/messaging-meta";
 import { prisma } from "@/server/database/prisma";
 import { publishUserEvent } from "@/server/redis/pubsub";
 import { notify } from "@/server/services/notification-service";
 
 const SENSITIVE = new Set<ModuleKey>(["DOCTORS", "LAWYERS", "ENTREPRENEURS", "INVESTORS"]);
 const PAIR_SCOPED_MODULES = new Set<ModuleKey>(["DOCTORS", "LAWYERS"]);
+const GROUPABLE_MODULES = new Set<ModuleKey>([
+  "DOCTORS",
+  "LAWYERS",
+  "GLOW_SPACE",
+  "FITNESS",
+  "MARTIAL_ARTS",
+  "EVENTS",
+]);
+const BOOKING_MODULES: ModuleKey[] = ["DOCTORS", "LAWYERS", "GLOW_SPACE", "FITNESS", "MARTIAL_ARTS"];
+
+const PEER_USER_SELECT = {
+  id: true,
+  name: true,
+  role: true,
+  doctorProfile: { select: { specialization: true, clinicName: true, professionalData: true } },
+  lawyerProfile: { select: { practiceAreas: true, professionalData: true } },
+  trainerProfile: { select: { specializations: true, professionalData: true } },
+  ownedSalon: {
+    select: {
+      name: true,
+      providerType: true,
+      designation: true,
+      photoFileId: true,
+      logoFileId: true,
+      primarySpecialization: true,
+    },
+  },
+  centreProfile: { select: { name: true, designation: true, logoFileId: true } },
+  eventHostProfile: { select: { organization: true, professionalData: true } },
+  entrepreneurProfile: { select: { businessName: true, professionalData: true } },
+  investorProfile: { select: { industries: true, professionalData: true } },
+  memberProfile: { select: { avatarKey: true } },
+} as const;
 
 function canonicalSubjectTypeFor(module: "DOCTORS" | "LAWYERS") {
   return module === "DOCTORS" ? "DOCTOR_MEMBER" : "LAWYER_MEMBER";
@@ -77,10 +111,13 @@ function computeDoctorCommunicationAccess(
 }
 
 async function providerPeerPairKey(conversation: {
+  id: string;
   module: ModuleKey;
+  subjectType: string;
   participants: Array<{ userId: string }>;
 }): Promise<string | null> {
-  if (!PAIR_SCOPED_MODULES.has(conversation.module) || conversation.participants.length < 2) return null;
+  if (conversation.subjectType === "LEGAL_MATTER") return null;
+  if (!GROUPABLE_MODULES.has(conversation.module) || conversation.participants.length < 2) return null;
   const ids = conversation.participants.map((p) => p.userId).sort();
   return `${conversation.module}:${ids[0]}:${ids[1]}`;
 }
@@ -154,14 +191,7 @@ export async function listConversations(userId: string) {
       participants: {
         include: {
           user: {
-            select: {
-              id: true,
-              name: true,
-              role: true,
-              doctorProfile: { select: { specialization: true, professionalData: true } },
-              lawyerProfile: { select: { practiceAreas: true, professionalData: true } },
-              memberProfile: { select: { avatarKey: true } },
-            },
+            select: PEER_USER_SELECT,
           },
         },
       },
@@ -182,7 +212,7 @@ export async function listConversations(userId: string) {
   });
   const unreadByConv = new Map(unreadRows.map((r) => [r.conversationId, r._count._all]));
 
-  // Deduplicate DOCTORS and LAWYERS conversations per unique (providerId, memberId) pair
+  // Group compatible conversations once per (module, peer) pair (never merging distinct legal matters)
   const grouped = new Map<string, typeof raw>();
   for (const conv of raw) {
     const pairKey = await providerPeerPairKey(conv);
@@ -192,11 +222,11 @@ export async function listConversations(userId: string) {
     grouped.set(key, list);
   }
 
-  // Load DOCTORS & LAWYERS bookings for all peer pairs in one batch
+  // Load bookings across all booking-backed modules for all peer pairs in one batch
   const peerIds = new Set<string>();
   for (const convs of grouped.values()) {
     const rep = convs[0];
-    if (PAIR_SCOPED_MODULES.has(rep.module)) {
+    if (BOOKING_MODULES.includes(rep.module)) {
       for (const p of rep.participants) {
         if (p.userId !== userId) peerIds.add(p.userId);
       }
@@ -206,7 +236,7 @@ export async function listConversations(userId: string) {
   const providerBookings = peerIds.size
     ? await prisma.booking.findMany({
         where: {
-          module: { in: ["DOCTORS", "LAWYERS"] },
+          module: { in: BOOKING_MODULES },
           OR: [
             { providerId: userId, memberId: { in: [...peerIds] } },
             { memberId: userId, providerId: { in: [...peerIds] } },
@@ -233,7 +263,7 @@ export async function listConversations(userId: string) {
 
     const peerId = peer?.id || "";
     const relatedBookings: AppointmentContextItem[] =
-      PAIR_SCOPED_MODULES.has(canonical.module) && peerId
+      BOOKING_MODULES.includes(canonical.module) && peerId
         ? providerBookings
             .filter(
               (b) =>
@@ -258,11 +288,7 @@ export async function listConversations(userId: string) {
         ? computeDoctorCommunicationAccess(relatedBookings, anyBlocked)
         : { canMessage: !anyBlocked, canVoiceCall: false, canVideoCall: false, reason: null };
 
-    const docPd = peer?.doctorProfile?.professionalData as { personal?: { avatarFileId?: string } } | null | undefined;
-    const avatarFileId =
-      peer?.role === "DOCTOR"
-        ? docPd?.personal?.avatarFileId || null
-        : peer?.memberProfile?.avatarKey || null;
+    const peerMeta = peer ? resolvePeerMessagingMeta(peer, canonical.module) : null;
 
     result.push({
       id: canonical.id,
@@ -281,18 +307,19 @@ export async function listConversations(userId: string) {
           role: p.user.role,
         },
       })),
-      peer: peer
-        ? {
-            id: peer.id,
-            name: peer.name,
-            role: peer.role,
-            avatarFileId,
-            subtitle:
-              peer.role === "DOCTOR"
-                ? peer.doctorProfile?.specialization || "Doctor"
-                : "Patient",
-          }
-        : null,
+      peer:
+        peer && peerMeta
+          ? {
+              id: peer.id,
+              name: peer.name,
+              role: peer.role,
+              avatarFileId: peerMeta.avatarFileId,
+              designation: peerMeta.designation,
+              moduleLabel: peerMeta.moduleLabel,
+              businessName: peerMeta.businessName,
+              subtitle: peerMeta.subtitle,
+            }
+          : null,
       unreadCount,
       latestMessage: latestMessage
         ? {
@@ -325,13 +352,14 @@ async function resolveSiblingConversationIds(userId: string, conversationId: str
     include: { participants: true },
   });
   if (!base) throw new AppError("Conversation not found.", 404, "NOT_FOUND");
-  if (!PAIR_SCOPED_MODULES.has(base.module) || base.participants.length < 2) {
+  if (base.subjectType === "LEGAL_MATTER" || !GROUPABLE_MODULES.has(base.module) || base.participants.length < 2) {
     return { base, siblingIds: [base.id] };
   }
   const pIds = base.participants.map((p) => p.userId);
   const siblings = await prisma.conversation.findMany({
     where: {
       module: base.module,
+      subjectType: { not: "LEGAL_MATTER" },
       AND: pIds.map((pid) => ({ participants: { some: { userId: pid } } })),
     },
     select: { id: true },
@@ -355,13 +383,7 @@ export async function getConversation(
         participants: {
           include: {
             user: {
-              select: {
-                id: true,
-                name: true,
-                role: true,
-                doctorProfile: { select: { specialization: true, clinicName: true, professionalData: true } },
-                memberProfile: { select: { avatarKey: true } },
-              },
+              select: PEER_USER_SELECT,
             },
           },
         },
@@ -407,7 +429,7 @@ export async function getConversation(
 
   const peer = conversation.participants.find((p) => p.userId !== userId)?.user || null;
   const appointments: AppointmentContextItem[] =
-    PAIR_SCOPED_MODULES.has(conversation.module) && peer
+    BOOKING_MODULES.includes(conversation.module) && peer
       ? (
           await prisma.booking.findMany({
             where: {
@@ -433,7 +455,7 @@ export async function getConversation(
 
   const anyBlocked = conversation.participants.some((p) => p.blocked);
   const communicationAccess =
-    PAIR_SCOPED_MODULES.has(conversation.module)
+    conversation.module === "DOCTORS"
       ? computeDoctorCommunicationAccess(appointments, anyBlocked)
       : { canMessage: !anyBlocked, canVoiceCall: false, canVideoCall: false, reason: null };
 
@@ -488,6 +510,18 @@ export async function sendMessage(userId: string, conversationId: string, body: 
     ? "You have a new message."
     : messagePreviewText(trimmed).slice(0, 80);
 
+  const senderUser = await prisma.user.findUnique({
+    where: { id: userId },
+    select: PEER_USER_SELECT,
+  });
+  const senderMeta = senderUser
+    ? resolvePeerMessagingMeta(senderUser, participant.conversation.module)
+    : null;
+  const notifTitle =
+    senderUser && senderMeta
+      ? `New message from ${senderUser.name} (${senderMeta.subtitle})`
+      : "New message";
+
   for (const p of participant.conversation.participants) {
     await publishUserEvent(p.userId, {
       kind: "chat_message",
@@ -508,7 +542,7 @@ export async function sendMessage(userId: string, conversationId: string, body: 
       await notify({
         userId: p.userId,
         type: "MESSAGE",
-        title: "New message",
+        title: notifTitle,
         body: preview,
         href: `/messages/${conversationId}`,
         email: false,

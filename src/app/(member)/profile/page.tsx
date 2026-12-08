@@ -9,7 +9,7 @@ export default async function UserProfilePage() {
   const mp = await prisma.memberProfile.findUnique({ where: { userId: user.id } });
 
   return (
-    <section className="mx-auto max-w-4xl">
+    <section className="mx-auto max-w-6xl min-w-0">
       <ProfileSettings
         initial={{
           name: user.name,

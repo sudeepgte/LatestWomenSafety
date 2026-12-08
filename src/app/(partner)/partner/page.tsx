@@ -3,6 +3,7 @@ import { MODULES } from "@/config/modules";
 import { PARTNER_COPY } from "@/config/partners";
 import { isPartner } from "@/lib/rbac";
 import { getCurrentUser } from "@/server/auth/session";
+import { resolveUserWorkspaceHref } from "@/server/auth/workspace-nav";
 import { PublicChrome } from "@/components/layout/public-chrome";
 import { ModuleIcon } from "@/components/common/module-icon";
 
@@ -11,6 +12,7 @@ export const dynamic = "force-dynamic";
 export default async function PartnerHomePage() {
   const user = await getCurrentUser();
   const isSignedInPartner = Boolean(user && isPartner(user.role));
+  const studioHref = user && isSignedInPartner ? await resolveUserWorkspaceHref(user) : "";
 
   return (
     <PublicChrome user={user}>
@@ -25,9 +27,9 @@ export default async function PartnerHomePage() {
           <p className="mt-4 text-sm text-[var(--text-dark)] md:text-base">
             Join a trusted community of professionals and businesses working together to empower women through healthcare, legal guidance, wellness, self-defense, events, and entrepreneurship.
           </p>
-          {isSignedInPartner ? (
+          {isSignedInPartner && studioHref ? (
             <div className="mt-6">
-              <Link className="bg-brand inline-flex" href="/fitness/trainer/dashboard">
+              <Link className="bg-brand inline-flex" href={studioHref}>
                 Go to Partner Studio
               </Link>
             </div>

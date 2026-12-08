@@ -42,6 +42,7 @@ const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
   reactStrictMode: true,
+  devIndicators: false,
   allowedDevOrigins: Array.from(
     new Set(["localhost", "127.0.0.1", "192.168.0.9", ...(appOriginHost ? [appOriginHost] : [])]),
   ),
