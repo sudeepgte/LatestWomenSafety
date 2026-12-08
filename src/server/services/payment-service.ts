@@ -68,7 +68,7 @@ export async function createPaymentOrder(
       module: input.module,
       referenceType: input.referenceType,
       amountMinor: input.amountMinor,
-      provider: input.module === "DOCTORS" ? activePaymentProvider() : "SANDBOX",
+      provider: input.module === "DOCTORS" || input.module === "FITNESS" ? activePaymentProvider() : "SANDBOX",
       status: input.amountMinor === 0 ? "PAID" : "CREATED",
       paidAt: input.amountMinor === 0 ? new Date() : null,
       bookingId: input.bookingId,

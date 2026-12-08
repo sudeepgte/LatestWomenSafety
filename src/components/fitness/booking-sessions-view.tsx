@@ -377,6 +377,15 @@ export function BookingSessionsView({
                         >
                           <Eye className="h-3.5 w-3.5" />
                         </button>
+
+                        <button
+                          onClick={() => handleAction(b.id, "delete")}
+                          disabled={isPending}
+                          className="rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-600 hover:bg-rose-100 transition"
+                          title="Delete"
+                        >
+                          Delete
+                        </button>
                       </div>
                     </td>
                   </tr>

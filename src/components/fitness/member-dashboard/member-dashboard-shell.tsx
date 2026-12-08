@@ -24,6 +24,8 @@ import {
   Ticket,
 } from "lucide-react";
 import { COACHING_CATEGORIES } from "@/lib/fitness-profile";
+import { api } from "@/lib/api-client";
+import { useToasts } from "@/components/ui/toast";
 import {
   computeDashboardStats,
   isValidTab,
@@ -58,6 +60,7 @@ export interface DirectoryTrainerItem {
     description?: string;
     category: string;
     deliveryMode: string;
+    sessions?: number;
     validityDays: number;
     priceMinor: number;
     reference?: string | null;
@@ -86,11 +89,14 @@ export function MemberDashboardShell({
   trainers?: DirectoryTrainerItem[];
 }) {
   const router = useRouter();
+  const push = useToasts((s) => s.push);
   const [activeTab, setActiveTab] = useState<FitnessTabKey>(initialTab);
   const [qrModalMembership, setQrModalMembership] = useState<SerializedMembership | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [selectedTrainerId, setSelectedTrainerId] = useState<string | null>(null);
+  const [viewPackage, setViewPackage] = useState<NonNullable<DirectoryTrainerItem["packages"]>[number] | null>(null);
+  const [viewSession, setViewSession] = useState<NonNullable<DirectoryTrainerItem["upcomingSessions"]>[number] | null>(null);
   const catScrollRef = useRef<HTMLDivElement | null>(null);
 
   const filteredTrainers = useMemo(() => {
@@ -531,9 +537,16 @@ export function MemberDashboardShell({
                     {activeTrainer.packages && activeTrainer.packages.length > 0 ? (
                       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                         {activeTrainer.packages.map((pkg) => {
-                          const paidMembership = initialData.memberships.find(
-                            (m) => m.packageId === pkg.id && (m.status === "ACTIVE" || m.paymentOrder?.status === "PAID")
+                          const membership = initialData.memberships.find((m) => m.packageId === pkg.id);
+                          const isPaid = Boolean(
+                            membership && (membership.status === "ACTIVE" || membership.paymentOrder?.status === "PAID")
                           );
+                          const isApprovedToPay = Boolean(
+                            membership &&
+                              !isPaid &&
+                              (membership.startsAt !== null || membership.linkedBookingStatus === "CONFIRMED" || membership.status === "APPROVED")
+                          );
+                          const isPendingApproval = Boolean(membership && !isPaid && !isApprovedToPay);
                           return (
                             <div
                               key={pkg.id}
@@ -556,37 +569,67 @@ export function MemberDashboardShell({
                                     <p className="mt-0.5 text-sm font-black text-slate-900">₹{(pkg.priceMinor / 100).toFixed(2)}</p>
                                   </div>
                                   <div>
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">SESSIONS</p>
+                                    <p className="mt-0.5 text-xs font-bold text-slate-800">{pkg.sessions ?? 0} Sessions</p>
+                                  </div>
+                                  <div>
                                     <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">VALIDITY</p>
                                     <p className="mt-0.5 text-xs font-bold text-slate-800">{pkg.validityDays} Days</p>
                                   </div>
                                 </div>
                               </div>
-                              {paidMembership ? (
-                                <div className="mt-4 flex items-center justify-between gap-2 rounded-2xl border border-rose-100 bg-rose-50/60 px-3.5 py-2.5">
-                                  <div>
-                                    <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">PACKAGE CODE</p>
-                                    <p className="font-mono text-xs font-bold text-slate-900">{paidMembership.reference}</p>
-                                  </div>
+                              <div className="mt-4 flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setViewPackage(pkg)}
+                                  className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
+                                >
+                                  View
+                                </button>
+                                {isPaid && membership ? (
                                   <button
                                     type="button"
-                                    onClick={() => setQrModalMembership(paidMembership)}
-                                    className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-[var(--primary-button)] hover:bg-rose-50"
+                                    onClick={() => setQrModalMembership(membership)}
+                                    className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-3.5 py-2.5 text-xs font-bold text-[var(--primary-button)] hover:bg-rose-50 transition"
                                   >
                                     <QrCode className="h-3.5 w-3.5" />
-                                    QR
+                                    QR &amp; Code
                                   </button>
-                                </div>
-                              ) : (
-                                <div className="mt-4">
-                                  <Link
-                                    href={`/fitness/trainer/${selectedTrainerId}?packageId=${pkg.id}`}
-                                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--primary-button)] px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[var(--primary-button-hover)] transition"
+                                ) : isApprovedToPay && membership?.paymentOrder?.id ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => router.push(`/payments/checkout?orderId=${membership.paymentOrder!.id}`)}
+                                    className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition"
+                                  >
+                                    Pay Now · ₹{(pkg.priceMinor / 100).toFixed(0)}
+                                    <ArrowRight className="h-3.5 w-3.5" />
+                                  </button>
+                                ) : isPendingApproval ? (
+                                  <button
+                                    type="button"
+                                    disabled
+                                    className="flex flex-1 cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-700"
+                                  >
+                                    <Clock className="h-3.5 w-3.5" />
+                                    Pending Request
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await api("/api/fitness/packages", {
+                                        method: "POST",
+                                        body: JSON.stringify({ packageId: pkg.id }),
+                                      });
+                                      router.refresh();
+                                    }}
+                                    className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--primary-button)] px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[var(--primary-button-hover)] transition"
                                   >
                                     Book Session · ₹{(pkg.priceMinor / 100).toFixed(0)}
                                     <ArrowRight className="h-3.5 w-3.5" />
-                                  </Link>
-                                </div>
-                              )}
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           );
                         })}
@@ -638,24 +681,92 @@ export function MemberDashboardShell({
                                   </div>
                                 </div>
                               </div>
-                              <div className="mt-4">
+                              <div className="mt-4 flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setViewSession(ses)}
+                                  className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
+                                >
+                                  View
+                                </button>
                                 {isLockedByDate ? (
                                   <button
                                     type="button"
                                     disabled
-                                    className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-400"
+                                    className="flex flex-1 cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-400"
                                   >
                                     Opens on {new Date(ses.startsAt).toLocaleDateString()}
                                   </button>
-                                ) : (
-                                  <Link
-                                    href={`/fitness/trainer/${selectedTrainerId}?sessionId=${ses.id}`}
-                                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--primary-button)] px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[var(--primary-button-hover)] transition"
-                                  >
-                                    Book Session
-                                    <ArrowRight className="h-3.5 w-3.5" />
-                                  </Link>
-                                )}
+                                ) : (() => {
+                                  const sesBooking = initialData.bookings.find(
+                                    (b) => b.resourceId === ses.id || b.startsAt === ses.startsAt
+                                  );
+                                  const isConfirmed = sesBooking?.status === "CONFIRMED" || sesBooking?.status === "COMPLETED";
+                                  const isPending = sesBooking?.status === "PENDING";
+                                  if (isConfirmed && ses.priceMinor > 0 && sesBooking?.paymentOrder?.status !== "PAID") {
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (sesBooking?.paymentOrder?.id) {
+                                            router.push(`/payments/checkout?orderId=${sesBooking.paymentOrder.id}`);
+                                          }
+                                        }}
+                                        className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition"
+                                      >
+                                        Pay Now · ₹{(ses.priceMinor / 100).toFixed(0)}
+                                        <ArrowRight className="h-3.5 w-3.5" />
+                                      </button>
+                                    );
+                                  }
+                                  if (isConfirmed) {
+                                    return (
+                                      <button
+                                        type="button"
+                                        disabled
+                                        className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-700"
+                                      >
+                                        Confirmed
+                                      </button>
+                                    );
+                                  }
+                                  if (isPending) {
+                                    return (
+                                      <button
+                                        type="button"
+                                        disabled
+                                        className="flex flex-1 cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-700"
+                                      >
+                                        <Clock className="h-3.5 w-3.5" />
+                                        Pending Request
+                                      </button>
+                                    );
+                                  }
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        try {
+                                          await api(`/api/fitness/trainers/${selectedTrainerId}/bookings`, {
+                                            method: "POST",
+                                            body: JSON.stringify({
+                                              startsAt: ses.startsAt,
+                                              mode: ses.deliveryMode.toLowerCase().includes("online") ? "ONLINE" : "IN_PERSON",
+                                            }),
+                                          });
+                                          push("Booking request sent to trainer.", "ok");
+                                          router.refresh();
+                                        } catch (err) {
+                                          push(err instanceof Error ? err.message : "Could not send booking request.", "err");
+                                        }
+                                      }}
+                                      className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--primary-button)] px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[var(--primary-button-hover)] transition"
+                                    >
+                                      Book Session
+                                      <ArrowRight className="h-3.5 w-3.5" />
+                                    </button>
+                                  );
+                                })()}
                               </div>
                             </div>
                           );
@@ -685,6 +796,139 @@ export function MemberDashboardShell({
 
         {/* Global Digital Pass Enlarged QR Modal */}
         <PassQrPreviewModal membership={qrModalMembership} onClose={() => setQrModalMembership(null)} />
+
+        {/* Package View Details Modal */}
+        {viewPackage ? (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+            <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--primary-button)]">{viewPackage.category}</span>
+                  <h3 className="text-lg font-extrabold text-slate-900">{viewPackage.name}</h3>
+                </div>
+                <button type="button" onClick={() => setViewPackage(null)} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                  ✕
+                </button>
+              </div>
+              {viewPackage.description ? <p className="text-xs text-slate-600 leading-relaxed">{viewPackage.description}</p> : null}
+              <div className="grid grid-cols-2 gap-3 rounded-2xl bg-slate-50 p-3.5 text-xs border border-slate-100">
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-slate-400">PRICE</p>
+                  <p className="font-black text-slate-900">₹{(viewPackage.priceMinor / 100).toFixed(2)}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-slate-400">SESSIONS</p>
+                  <p className="font-bold text-slate-800">{viewPackage.sessions ?? 0} Sessions</p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-slate-400">VALIDITY</p>
+                  <p className="font-bold text-slate-800">{viewPackage.validityDays} Days</p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-slate-400">DELIVERY MODE</p>
+                  <p className="font-bold text-slate-800">{viewPackage.deliveryMode}</p>
+                </div>
+              </div>
+              {(() => {
+                const paid = initialData.memberships.find(
+                  (m) => m.packageId === viewPackage.id && (m.status === "ACTIVE" || m.paymentOrder?.status === "PAID")
+                );
+                return paid ? (
+                  <div className="flex items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50/70 p-3.5">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-slate-500">ATTENDANCE CODE</p>
+                      <p className="font-mono text-sm font-black text-slate-900">{paid.reference}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewPackage(null);
+                        setQrModalMembership(paid);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--primary-button)] px-3 py-2 text-xs font-bold text-white"
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      View QR
+                    </button>
+                  </div>
+                ) : (
+                  <p className="rounded-xl bg-slate-50 p-3 text-[11px] text-slate-500 border border-slate-100">
+                    Scanner &amp; attendance code will be unlocked automatically after payment.
+                  </p>
+                );
+              })()}
+            </div>
+          </div>
+        ) : null}
+
+        {/* Session View Details Modal */}
+        {viewSession ? (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+            <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">{viewSession.category}</span>
+                  <h3 className="text-lg font-extrabold text-slate-900">{viewSession.title}</h3>
+                </div>
+                <button type="button" onClick={() => setViewSession(null)} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                  ✕
+                </button>
+              </div>
+              {viewSession.description ? <p className="text-xs text-slate-600 leading-relaxed">{viewSession.description}</p> : null}
+              <div className="grid grid-cols-2 gap-3 rounded-2xl bg-slate-50 p-3.5 text-xs border border-slate-100">
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-slate-400">PRICE</p>
+                  <p className="font-black text-slate-900">{viewSession.priceMinor > 0 ? `₹${(viewSession.priceMinor / 100).toFixed(2)}` : "Free"}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase text-slate-400">SEATS</p>
+                  <p className="font-bold text-slate-800">{viewSession.bookedCount}/{viewSession.capacity} Booked</p>
+                </div>
+                <div className="col-span-2">
+                  <p className="text-[10px] font-bold uppercase text-slate-400">DELIVERY MODE</p>
+                  <p className="font-bold text-slate-800">{viewSession.deliveryMode}</p>
+                </div>
+                <div className="col-span-2">
+                  <p className="text-[10px] font-bold uppercase text-slate-400">DATE &amp; TIME</p>
+                  <p className="font-bold text-slate-800">
+                    {new Date(viewSession.startsAt).toLocaleString()}
+                    {viewSession.endsAt ? ` – ${new Date(viewSession.endsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}
+                  </p>
+                </div>
+              </div>
+              {(() => {
+                const booked = initialData.bookings.find(
+                  (b) => b.resourceId === viewSession.id && (b.status === "CONFIRMED" || b.status === "COMPLETED")
+                );
+                return booked ? (
+                  <div className="flex items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50/70 p-3.5">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-slate-500">CHECK-IN CODE</p>
+                      <p className="font-mono text-sm font-black text-slate-900">{booked.id.slice(0, 10).toUpperCase()}</p>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--primary-button)] px-3 py-2 text-xs font-bold text-white">
+                      <QrCode className="h-3.5 w-3.5" />
+                      QR Ready
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50/70 p-3.5">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase text-[var(--primary-button)]">QR &amp; CHECK-IN CODE</p>
+                      <p className="text-[11px] font-medium text-slate-700 mt-0.5">
+                        Unlocked automatically after booking/payment.
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-bold text-[var(--primary-button)] shrink-0">
+                      <QrCode className="h-3.5 w-3.5" />
+                      Locked
+                    </span>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        ) : null}
           </>
         )}
       </section>
