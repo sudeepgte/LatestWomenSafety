@@ -626,9 +626,9 @@ export async function reviewVerification(input: {
     title: `Profile ${status.replaceAll("_", " ").toLowerCase()}`,
     body: input.note?.slice(0, 180) || "Your verification status changed. Open your dashboard for details.",
     href: request.module === "DOCTORS"
-      ? "/doctors/verification-status"
+      ? status === "APPROVED" ? "/doctors/dashboard" : "/doctors/verification-status"
       : request.module === "LAWYERS"
-        ? "/lawyer/verification-status"
+        ? status === "APPROVED" ? "/lawyer/dashboard" : "/lawyer/verification-status"
         : request.module === "FITNESS"
           ? "/fitness/trainer/verification-status"
           : request.module === "MARTIAL_ARTS"

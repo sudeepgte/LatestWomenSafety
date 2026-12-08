@@ -5,7 +5,8 @@ import { LawyerOnboardingForm } from "@/components/forms/lawyer-onboarding-form"
 import { LawyerProfileManager } from "@/components/lawyers/lawyer-profile-manager";
 import { LAWYER_LOCKED_WHEN_NOT_APPROVED, lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
 import { prisma } from "@/server/database/prisma";
-import { isLawyerProfileComplete } from "@/lib/lawyer-profile";
+import { isLawyerProfileComplete, isLawyerWorkspaceUnlocked, type LawyerProfileInput } from "@/lib/lawyer-profile";
+import { LawyerVerificationSync } from "@/components/lawyers/lawyer-verification-sync";
 
 export const dynamic = "force-dynamic";
 
@@ -19,8 +20,12 @@ export default async function LawyerProfileCompletionPage() {
     prisma.lawyerProfile.findUnique({ where: { userId: user.id } }),
     prisma.verificationRequest.findUnique({ where: { userId_module: { userId: user.id, module: "LAWYERS" } } }),
   ]);
-  const check = isLawyerProfileComplete(profile as Parameters<typeof isLawyerProfileComplete>[0]);
-  const unlocked = check.complete && verification?.status === "APPROVED";
+  const check = isLawyerProfileComplete(profile as LawyerProfileInput | null);
+  const unlocked = isLawyerWorkspaceUnlocked({
+    profile: profile as LawyerProfileInput | null,
+    verificationStatus: verification?.status,
+    userStatus: user.status,
+  });
   const pd = (profile?.professionalData as Record<string, unknown> | null) || {};
   const personal = (pd.personal as Record<string, unknown> | undefined) || {};
   const avatarUrl = typeof personal.avatarFileId === "string" && personal.avatarFileId ? `/api/files/${personal.avatarFileId}` : null;
@@ -66,6 +71,7 @@ export default async function LawyerProfileCompletionPage() {
       lockedHrefs={unlocked ? [] : LAWYER_LOCKED_WHEN_NOT_APPROVED}
       sidebarExtra={sidebarExtra}
     >
+      <LawyerVerificationSync unlocked={unlocked} />
       <section className="w-full space-y-5">
         <div>
           <p className="text-xs font-bold tracking-[0.16em] text-[var(--primary-button)] uppercase">Advocate Onboarding</p>

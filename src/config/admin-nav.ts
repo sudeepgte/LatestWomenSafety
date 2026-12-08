@@ -85,6 +85,8 @@ export const ADMIN_NAVIGATION: AdminNavSection[] = [
           { id: "suspended-lawyers", label: "Suspended Lawyers", href: "/admin/suspended-lawyers" },
           { id: "lawyer-consultations", label: "Consultations", href: "/admin/lawyer-consultations" },
           { id: "lawyer-matters", label: "Legal Matters", href: "/admin/lawyer-matters" },
+          { id: "lawyer-commissions", label: "Commissions", href: "/admin/lawyer-commissions" },
+          { id: "lawyer-reviews", label: "Reviews", href: "/admin/lawyer-reviews" },
         ],
       },
       {

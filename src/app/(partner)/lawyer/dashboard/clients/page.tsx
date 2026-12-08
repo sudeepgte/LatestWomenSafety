@@ -1,8 +1,6 @@
 import Link from "next/link";
 import { requireCompletedLawyerProfile } from "@/server/auth/page-guard";
-import { DashboardShell } from "@/components/layout/dashboard-shell";
-import { ROLE_LABELS } from "@/config/status";
-import { LAWYER_LOCKED_WHEN_NOT_APPROVED, lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
+import { LawyerDashboardShell } from "@/components/lawyers/lawyer-dashboard-shell";
 import { lawyerPracticeSummary } from "@/server/services/lawyer-service";
 import { Users } from "lucide-react";
 
@@ -17,14 +15,10 @@ export default async function LawyerClientsPage() {
   const summary = await lawyerPracticeSummary(user.id);
 
   return (
-    <DashboardShell
-      homeHref="/lawyer/dashboard"
-      brandSubtitle="Lawyer Portal"
-      name={user.name}
-      roleLabel={ROLE_LABELS.LAWYER || "Lawyer Partner"}
-      links={lawyerNav}
-      groups={lawyerNavGroups}
-      lockedHrefs={LAWYER_LOCKED_WHEN_NOT_APPROVED}
+    <LawyerDashboardShell
+      user={user}
+      headerTitle="My Clients"
+      breadcrumbs={[{ label: "Lawyer Portal", href: "/lawyer/dashboard" }, { label: "My Clients" }]}
     >
       <div className="space-y-6">
         <div>
@@ -81,7 +75,7 @@ export default async function LawyerClientsPage() {
                           View Details
                         </Link>
                         <Link
-                          href={`/messages?with=${c.id}`}
+                          href={`/lawyer/dashboard/messages?with=${c.id}`}
                           className="rounded-lg border border-line bg-white px-3 py-1.5 font-semibold text-[var(--navy)] hover:bg-slate-50"
                         >
                           Message
@@ -95,6 +89,6 @@ export default async function LawyerClientsPage() {
           )}
         </div>
       </div>
-    </DashboardShell>
+    </LawyerDashboardShell>
   );
 }

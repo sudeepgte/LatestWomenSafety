@@ -1,7 +1,9 @@
-import type { Prisma } from "@prisma/client";
+import type { PaymentProvider, PaymentStatus, Prisma } from "@prisma/client";
 import { AppError } from "@/lib/errors";
 import {
   assessLawyerVerificationReadiness,
+  type LawyerCommissionRow,
+  type LawyerCommissionsPayload,
   type LawyerConsultationRow,
   type LawyerConsultationsPayload,
   type LawyerMatterRow,
@@ -10,8 +12,11 @@ import {
   type LawyerProfessionalData,
   type LawyerQueuePayload,
   type LawyerQueueRow,
+  type LawyerReviewRow,
+  type LawyerReviewsPayload,
   type LawyerApplicationDetail,
 } from "@/lib/lawyer-admin";
+import { bpsToPercentLabel, calculateCommissionBreakdown } from "@/lib/commission";
 import { pageMeta, pageParams } from "@/lib/pagination";
 import { prisma } from "@/server/database/prisma";
 import { renderBrandedEmail, resolveAppOrigin } from "@/server/email/branded-template";
@@ -1415,5 +1420,360 @@ export async function getLawyerMatterDetail(matterId: string): Promise<LawyerMat
     privacyNotice: MATTER_PRIVACY_NOTICE,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function escapeCsvCell(value: string | number | null | undefined): string {
+  const s = String(value ?? "");
+  if (s.includes(",") || s.includes('"') || s.includes("\n") || s.includes("\r")) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+function parseDateBounds(dateFrom?: string | null, dateTo?: string | null): Prisma.DateTimeFilter | undefined {
+  const gte = dateFrom ? new Date(`${dateFrom}T00:00:00`) : undefined;
+  const lte = dateTo ? new Date(`${dateTo}T23:59:59.999`) : undefined;
+  const filter: Prisma.DateTimeFilter = {};
+  if (gte && !Number.isNaN(gte.getTime())) filter.gte = gte;
+  if (lte && !Number.isNaN(lte.getTime())) filter.lte = lte;
+  return filter.gte || filter.lte ? filter : undefined;
+}
+
+export async function queryLawyerCommissions(search: URLSearchParams): Promise<LawyerCommissionsPayload> {
+  const { page: requestedPage, pageSize } = pageParams(search.get("page"), clampPageSize(search.get("pageSize")));
+  const q = search.get("q")?.trim() || "";
+  const paymentStatus = search.get("paymentStatus") || "ALL";
+  const environment = search.get("environment") || "ALL";
+  const dateFrom = search.get("dateFrom");
+  const dateTo = search.get("dateTo");
+  const sort = search.get("sort") || "created_desc";
+
+  const dateBounds = parseDateBounds(dateFrom, dateTo);
+  const isFiltered = Boolean(q || paymentStatus !== "ALL" || environment !== "ALL" || dateFrom || dateTo);
+
+  const where: Prisma.PaymentOrderWhereInput = {
+    module: "LAWYERS",
+    ...(paymentStatus !== "ALL" ? { status: paymentStatus as PaymentStatus } : {}),
+    ...(environment === "SANDBOX" || environment === "RAZORPAY" ? { provider: environment as PaymentProvider } : {}),
+    ...(dateBounds ? { createdAt: dateBounds } : {}),
+    ...(q
+      ? {
+          OR: [
+            { id: { contains: q, mode: "insensitive" } },
+            { providerPaymentId: { contains: q, mode: "insensitive" } },
+            { providerOrderId: { contains: q, mode: "insensitive" } },
+            { user: { name: { contains: q, mode: "insensitive" } } },
+            { booking: { provider: { name: { contains: q, mode: "insensitive" } } } },
+          ],
+        }
+      : {}),
+  };
+
+  let orderBy: Prisma.PaymentOrderOrderByWithRelationInput = { createdAt: "desc" };
+  if (sort === "created_asc") orderBy = { createdAt: "asc" };
+  else if (sort === "amount_desc") orderBy = { amountMinor: "desc" };
+  else if (sort === "amount_asc") orderBy = { amountMinor: "asc" };
+
+  const [allMatchingOrders, lawyerUsers, activeRule] = await Promise.all([
+    prisma.paymentOrder.findMany({
+      where,
+      include: {
+        user: { select: { name: true } },
+        booking: {
+          select: {
+            id: true,
+            provider: {
+              select: {
+                id: true,
+                name: true,
+                lawyerProfile: { select: { practiceAreas: true } },
+              },
+            },
+          },
+        },
+        commission: true,
+        appliedCommissionRule: { select: { version: true } },
+        refunds: true,
+      },
+      orderBy,
+    }),
+    prisma.user.findMany({ where: { role: "LAWYER" }, select: { id: true } }),
+    resolveCommissionForOrder(prisma, { module: "LAWYERS", amountMinor: 100000 }),
+  ]);
+
+  const settledPayoutAgg = await prisma.payout.aggregate({
+    where: {
+      status: "PAID",
+      providerId: { in: lawyerUsers.map((u) => u.id) },
+    },
+    _sum: { amountMinor: true },
+  });
+
+  let grossRecordedMinor = 0;
+  let platformCommissionMinor = 0;
+  let lawyerShareMinor = 0;
+  let refundedMinor = 0;
+  let paidCount = 0;
+  let sandboxGrossMinor = 0;
+  let sandboxCommissionMinor = 0;
+  let liveGrossMinor = 0;
+  let liveCommissionMinor = 0;
+
+  const normalizedRows: LawyerCommissionRow[] = allMatchingOrders.map((ord) => {
+    const rateBps = ord.appliedCommissionRateBps ?? ord.commission?.rateBps ?? 1000;
+    const isSettledOrRefunded = ["PAID", "PARTIALLY_REFUNDED", "REFUNDED"].includes(ord.status);
+    const breakdown = calculateCommissionBreakdown(ord.amountMinor, rateBps, true);
+    const commissionMinor =
+      ord.appliedCommissionMinor ?? ord.commission?.amountMinor ?? (isSettledOrRefunded ? breakdown.commissionMinor : 0);
+    const lawyerShare =
+      ord.appliedProviderShareMinor ?? (isSettledOrRefunded ? Math.max(0, ord.amountMinor - commissionMinor) : 0);
+    const ordRefundMinor = ord.refunds
+      .filter((r) => r.status === "PAID" || r.status === "REFUNDED")
+      .reduce((acc, r) => acc + r.amountMinor, 0);
+
+    if (isSettledOrRefunded) {
+      grossRecordedMinor += ord.amountMinor;
+      platformCommissionMinor += commissionMinor;
+      lawyerShareMinor += lawyerShare;
+      paidCount += 1;
+      if (ord.provider === "RAZORPAY") {
+        liveGrossMinor += ord.amountMinor;
+        liveCommissionMinor += commissionMinor;
+      } else {
+        sandboxGrossMinor += ord.amountMinor;
+        sandboxCommissionMinor += commissionMinor;
+      }
+    }
+    refundedMinor += ordRefundMinor;
+
+    const primaryArea =
+      ord.booking?.provider.lawyerProfile?.practiceAreas?.split(",")[0]?.trim() || "Legal Consultation";
+
+    return {
+      orderId: ord.id,
+      referenceCode: `TXN-${ord.id.slice(-8).toUpperCase()}`,
+      bookingId: ord.booking?.id ?? null,
+      bookingRef: ord.booking?.id ? `LEG-${ord.booking.id.slice(-8).toUpperCase()}` : null,
+      lawyerId: ord.booking?.provider.id || "",
+      lawyerName: ord.booking?.provider.name || "Advocate",
+      practiceArea: primaryArea,
+      memberName: ord.user.name,
+      createdAt: ord.createdAt.toISOString(),
+      paidAt: ord.paidAt?.toISOString() ?? null,
+      grossMinor: ord.amountMinor,
+      appliedRateBps: rateBps,
+      appliedPercentLabel: bpsToPercentLabel(rateBps),
+      commissionMinor,
+      lawyerShareMinor: lawyerShare,
+      refundedMinor: ordRefundMinor,
+      paymentStatus: ord.status,
+      provider: ord.provider,
+      snapshotVersion: ord.appliedCommissionRule?.version ?? null,
+      commissionSnapshotAt: ord.commissionSnapshotAt?.toISOString() ?? null,
+    };
+  });
+
+  const total = normalizedRows.length;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(Math.max(1, requestedPage), pageCount);
+  const skip = (safePage - 1) * pageSize;
+
+  return {
+    generatedAt: new Date().toISOString(),
+    isFiltered,
+    summary: {
+      grossRecordedMinor,
+      platformCommissionMinor,
+      lawyerShareMinor,
+      refundedMinor,
+      paidCount,
+      settledPayoutsMinor: settledPayoutAgg._sum?.amountMinor || 0,
+      sandboxGrossMinor,
+      sandboxCommissionMinor,
+      liveGrossMinor,
+      liveCommissionMinor,
+    },
+    currentRule: {
+      rateBps: activeRule.rateBps,
+      percentLabel: bpsToPercentLabel(activeRule.rateBps),
+      version: activeRule.version ?? null,
+    },
+    items: normalizedRows.slice(skip, skip + pageSize),
+    pagination: { page: safePage, pageSize, total, pageCount },
+  };
+}
+
+export async function exportLawyerCommissionsCsv(adminId: string, search: URLSearchParams): Promise<string> {
+  const sp = new URLSearchParams(search);
+  sp.set("page", "1");
+  sp.set("pageSize", "100");
+  const payload = await queryLawyerCommissions(sp);
+
+  const header = [
+    "Order ID",
+    "Consultation Ref",
+    "Advocate",
+    "Practice Area",
+    "Client",
+    "Environment",
+    "Status",
+    "Gross (INR)",
+    "Applied Rate (%)",
+    "Platform Commission (INR)",
+    "Advocate Share (INR)",
+    "Refunded (INR)",
+    "Created At",
+  ];
+  const lines = [header.map(escapeCsvCell).join(",")];
+  for (const row of payload.items) {
+    lines.push(
+      [
+        row.orderId,
+        row.bookingRef || "",
+        row.lawyerName,
+        row.practiceArea,
+        row.memberName,
+        row.provider,
+        row.paymentStatus,
+        (row.grossMinor / 100).toFixed(2),
+        row.appliedPercentLabel,
+        (row.commissionMinor / 100).toFixed(2),
+        (row.lawyerShareMinor / 100).toFixed(2),
+        (row.refundedMinor / 100).toFixed(2),
+        row.createdAt,
+      ]
+        .map(escapeCsvCell)
+        .join(","),
+    );
+  }
+
+  await audit({
+    actorId: adminId,
+    action: "LAWYER_COMMISSIONS_EXPORT_CSV",
+    resourceType: "PaymentOrder",
+    reason: `Exported ${payload.items.length} Lawyer commission transaction rows.`,
+  });
+
+  return lines.join("\r\n");
+}
+
+export async function queryLawyerReviews(search: URLSearchParams): Promise<LawyerReviewsPayload> {
+  const { page: requestedPage, pageSize } = pageParams(search.get("page"), clampPageSize(search.get("pageSize")));
+  const q = search.get("q")?.trim() || "";
+  const ratingFilter = search.get("rating") || "ALL";
+  const dateFrom = search.get("dateFrom");
+  const dateTo = search.get("dateTo");
+  const sort = search.get("sort") || "newest";
+
+  const [allModuleReviews, starGroups] = await Promise.all([
+    prisma.review.findMany({
+      where: { module: "LAWYERS" },
+      select: { rating: true, isDemo: true },
+    }),
+    prisma.review.groupBy({
+      by: ["rating"],
+      where: { module: "LAWYERS" },
+      _count: true,
+    }),
+  ]);
+
+  const totalReviews = allModuleReviews.length;
+  const fiveStarCount = allModuleReviews.filter((r) => r.rating === 5).length;
+  const lowRatedCount = allModuleReviews.filter((r) => r.rating <= 2).length;
+  const demoCount = allModuleReviews.filter((r) => r.isDemo).length;
+  const averageRating =
+    totalReviews > 0
+      ? Number((allModuleReviews.reduce((s, r) => s + r.rating, 0) / totalReviews).toFixed(2))
+      : null;
+
+  const starCountMap = new Map(starGroups.map((g) => [g.rating, g._count]));
+  const denom = Math.max(1, totalReviews);
+  const distribution = [5, 4, 3, 2, 1].map((stars) => {
+    const count = starCountMap.get(stars) || 0;
+    return { stars, count, percent: Math.round((count / denom) * 100) };
+  });
+
+  const dateBounds = parseDateBounds(dateFrom, dateTo);
+  const where: Prisma.ReviewWhereInput = {
+    module: "LAWYERS",
+    ...(dateBounds ? { createdAt: dateBounds } : {}),
+    ...(ratingFilter === "LOW"
+      ? { rating: { lte: 2 } }
+      : ["5", "4", "3", "2", "1"].includes(ratingFilter)
+        ? { rating: Number(ratingFilter) }
+        : {}),
+    ...(q
+      ? {
+          OR: [
+            { subject: { name: { contains: q, mode: "insensitive" } } },
+            { author: { name: { contains: q, mode: "insensitive" } } },
+            { comment: { contains: q, mode: "insensitive" } },
+            { title: { contains: q, mode: "insensitive" } },
+          ],
+        }
+      : {}),
+  };
+
+  let orderBy: Prisma.ReviewOrderByWithRelationInput[] = [{ createdAt: "desc" }];
+  if (sort === "oldest") orderBy = [{ createdAt: "asc" }];
+  else if (sort === "highest") orderBy = [{ rating: "desc" }, { createdAt: "desc" }];
+  else if (sort === "lowest") orderBy = [{ rating: "asc" }, { createdAt: "desc" }];
+
+  const total = await prisma.review.count({ where });
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(Math.max(1, requestedPage), pageCount);
+  const skip = (safePage - 1) * pageSize;
+
+  const rows = await prisma.review.findMany({
+    where,
+    include: {
+      subject: {
+        select: {
+          id: true,
+          name: true,
+          lawyerProfile: { select: { practiceAreas: true } },
+        },
+      },
+      author: { select: { name: true } },
+      booking: { select: { id: true, startsAt: true, mode: true, status: true } },
+    },
+    orderBy,
+    skip,
+    take: pageSize,
+  });
+
+  const items: LawyerReviewRow[] = rows.map((r) => ({
+    id: r.id,
+    lawyerId: r.subject.id,
+    lawyerName: r.subject.name,
+    practiceArea: r.subject.lawyerProfile?.practiceAreas?.split(",")[0]?.trim() || "Legal Consultation",
+    authorId: r.authorId,
+    authorName: r.author.name,
+    bookingId: r.bookingId || "",
+    bookingStartsAt: r.booking?.startsAt.toISOString() ?? null,
+    consultationMode: r.booking?.mode ?? null,
+    rating: r.rating,
+    title: r.title,
+    comment: r.comment,
+    providerReply: r.doctorReply ?? null,
+    providerRepliedAt: r.doctorRepliedAt?.toISOString() ?? null,
+    isDemo: r.isDemo,
+    createdAt: r.createdAt.toISOString(),
+  }));
+
+  return {
+    generatedAt: new Date().toISOString(),
+    summary: {
+      totalReviews,
+      averageRating,
+      fiveStarCount,
+      lowRatedCount,
+      demoCount,
+      realCount: totalReviews - demoCount,
+    },
+    distribution,
+    items,
+    pagination: { page: safePage, pageSize, total, pageCount },
   };
 }

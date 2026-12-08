@@ -96,7 +96,7 @@ async function razorpayClient() {
 
 export async function attachProviderOrder(order: PaymentOrder) {
   if (order.provider !== "RAZORPAY" || order.providerOrderId || order.amountMinor === 0) return order;
-  if (order.module === "DOCTORS" && order.bookingId) {
+  if ((order.module === "DOCTORS" || order.module === "LAWYERS") && order.bookingId) {
     const booking = await prisma.booking.findUnique({ where: { id: order.bookingId } });
     if (!booking || booking.status !== "PENDING_PAYMENT") {
       throw new AppError("This appointment reservation has expired or is no longer payable.", 409, "RESERVATION_EXPIRED");
@@ -105,11 +105,17 @@ export async function attachProviderOrder(order: PaymentOrder) {
       throw new AppError("Appointment fee mismatch.", 409, "AMOUNT_MISMATCH");
     }
     const approved = await prisma.verificationRequest.findUnique({
-      where: { userId_module: { userId: booking.providerId, module: "DOCTORS" } },
+      where: { userId_module: { userId: booking.providerId, module: order.module } },
       select: { status: true },
     });
     if (approved?.status !== "APPROVED") {
-      throw new AppError("This doctor is currently not accepting appointments.", 409, "PROVIDER_UNAVAILABLE");
+      throw new AppError(
+        order.module === "DOCTORS"
+          ? "This doctor is currently not accepting appointments."
+          : "This advocate is currently not accepting consultations.",
+        409,
+        "PROVIDER_UNAVAILABLE",
+      );
     }
   }
   const client = await razorpayClient();
@@ -165,6 +171,13 @@ async function applyPaidEffects(tx: Tx, order: PaymentOrder) {
         if (booking.module === "DOCTORS") {
           const docProfile = await tx.doctorProfile.findUnique({ where: { userId: booking.providerId } });
           const pd = docProfile?.professionalData as { consultation?: { autoConfirm?: boolean } } | null;
+          if (pd?.consultation?.autoConfirm === false) {
+            nextStatus = "PENDING";
+          }
+        }
+        if (booking.module === "LAWYERS") {
+          const lawProfile = await tx.lawyerProfile.findUnique({ where: { userId: booking.providerId } });
+          const pd = lawProfile?.professionalData as { consultation?: { autoConfirm?: boolean } } | null;
           if (pd?.consultation?.autoConfirm === false) {
             nextStatus = "PENDING";
           }
@@ -507,10 +520,15 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
         await notify({
           userId: booking.providerId,
           type: "BOOKING_CONFIRMED",
-          title: booking.module === "DOCTORS" ? "New paid appointment" : `New appointment (${booking.status})`,
-          body:
+          title:
             booking.module === "DOCTORS"
-              ? `You have received a new paid appointment from ${booking.member.name} for ${whenStr} · Ref ${booking.id.slice(0, 10)}.`
+              ? "New paid appointment"
+              : booking.module === "LAWYERS"
+                ? "New paid legal consultation"
+                : `New appointment (${booking.status})`,
+          body:
+            booking.module === "DOCTORS" || booking.module === "LAWYERS"
+              ? `You have received a new paid ${booking.module === "LAWYERS" ? "legal consultation" : "appointment"} from ${booking.member.name} for ${whenStr} · Ref ${booking.id.slice(0, 10)}.`
               : `${booking.member.name} booked ${booking.mode || "IN_PERSON"} for ${whenStr} · Ref ${booking.id.slice(0, 10)} · Payment PAID`,
           href: providerHref,
         });

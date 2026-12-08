@@ -2,9 +2,7 @@ import Link from "next/link";
 import { Star, ThumbsDown, ThumbsUp } from "lucide-react";
 import { formatWhen } from "@/lib/time";
 import { requireCompletedLawyerProfile } from "@/server/auth/page-guard";
-import { DashboardShell } from "@/components/layout/dashboard-shell";
-import { ROLE_LABELS } from "@/config/status";
-import { LAWYER_LOCKED_WHEN_NOT_APPROVED, lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
+import { LawyerDashboardShell } from "@/components/lawyers/lawyer-dashboard-shell";
 import { lawyerPracticeSummary } from "@/server/services/lawyer-service";
 import { lawyerReviewsQuery } from "@/server/services/review-service";
 import { ReviewReplyBox } from "@/components/doctors/review-reply-box";
@@ -51,14 +49,10 @@ export default async function LawyerReviewsPage({
   });
 
   return (
-    <DashboardShell
-      homeHref="/lawyer/dashboard"
-      brandSubtitle="Lawyer Portal"
-      name={user.name}
-      roleLabel={ROLE_LABELS.LAWYER || "Lawyer Partner"}
-      links={lawyerNav}
-      groups={lawyerNavGroups}
-      lockedHrefs={LAWYER_LOCKED_WHEN_NOT_APPROVED}
+    <LawyerDashboardShell
+      user={user}
+      headerTitle="Client Reviews"
+      breadcrumbs={[{ label: "Lawyer Portal", href: "/lawyer/dashboard" }, { label: "Reviews" }]}
     >
       <section className="space-y-6">
         <div>
@@ -202,6 +196,6 @@ export default async function LawyerReviewsPage({
           </div>
         )}
       </section>
-    </DashboardShell>
+    </LawyerDashboardShell>
   );
 }

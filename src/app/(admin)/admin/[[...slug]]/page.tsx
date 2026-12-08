@@ -51,12 +51,16 @@ import { LawyerQueueClient } from "@/components/admin/lawyers/lawyer-queue-clien
 import { LawyerApplicationClient } from "@/components/admin/lawyers/lawyer-application-client";
 import { LawyerConsultationsClient } from "@/components/admin/lawyers/lawyer-consultations-client";
 import { LawyerMattersClient } from "@/components/admin/lawyers/lawyer-matters-client";
+import { LawyerCommissionsClient } from "@/components/admin/lawyers/lawyer-commissions-client";
+import { LawyerReviewsClient } from "@/components/admin/lawyers/lawyer-reviews-client";
 import { LawyerEmptyState } from "@/components/admin/lawyers/lawyer-shared-ui";
 import {
   getLawyerApplicationDetail,
   getLawyerOverview,
+  queryLawyerCommissions,
   queryLawyerConsultations,
   queryLawyerMatters,
+  queryLawyerReviews,
   queryLawyerVerificationQueue,
 } from "@/server/services/lawyer-admin-service";
 import { getCommissionWorkspace } from "@/server/services/commission-service";
@@ -158,6 +162,8 @@ export default async function AdminPage({
           "suspended-lawyers",
           "lawyer-consultations",
           "lawyer-matters",
+          "lawyer-commissions",
+          "lawyer-reviews",
           "lawyer-application",
           "martial-overview",
           "martial-pending",
@@ -207,6 +213,8 @@ export default async function AdminPage({
         {key === "suspended-lawyers" ? <LawyerQueue status="SUSPENDED" query={query} /> : null}
         {key === "lawyer-consultations" ? <LawyerConsultations query={query} /> : null}
         {key === "lawyer-matters" ? <LawyerMatters query={query} /> : null}
+        {key === "lawyer-commissions" ? <LawyerCommissions query={query} /> : null}
+        {key === "lawyer-reviews" ? <LawyerReviews query={query} /> : null}
         {key === "lawyer-application" && slug[1] ? <LawyerApplication userId={slug[1]} /> : null}
         {key === "event-hosts" ? <EventHostsOverview q={query.q} status={query.status} /> : null}
         {key === "fitness-overview" ? <FitnessAdminOverview /> : null}
@@ -606,6 +614,16 @@ async function LawyerConsultations({ query }: { query?: Record<string, string | 
 async function LawyerMatters({ query }: { query?: Record<string, string | undefined> }) {
   const initialData = await queryLawyerMatters(toUrlSearchParams(query));
   return <LawyerMattersClient initialData={initialData} />;
+}
+
+async function LawyerCommissions({ query }: { query?: Record<string, string | undefined> }) {
+  const initialData = await queryLawyerCommissions(toUrlSearchParams(query));
+  return <LawyerCommissionsClient initialData={initialData} />;
+}
+
+async function LawyerReviews({ query }: { query?: Record<string, string | undefined> }) {
+  const initialData = await queryLawyerReviews(toUrlSearchParams(query));
+  return <LawyerReviewsClient initialData={initialData} />;
 }
 
 async function LawyerApplication({ userId }: { userId: string }) {
