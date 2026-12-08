@@ -1,13 +1,13 @@
 import { requireCompletedLawyerProfile } from "@/server/auth/page-guard";
-import { listConversations, openOrCreateLawyerConversation } from "@/server/services/chat-service";
+import { listConversations, openOrCreateDoctorConversation } from "@/server/services/chat-service";
 import { ClinicalConnect } from "@/components/chat/clinical-connect";
-import { LawyerDashboardShell } from "@/components/lawyers/lawyer-dashboard-shell";
+import { LawyerServerShell } from "@/components/lawyers/lawyer-server-shell";
 import { prisma } from "@/server/database/prisma";
 
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Client Messages | Fight D Fear",
+  title: "Messages | Lawyer Portal | Fight D Fear",
 };
 
 export default async function LawyerMessagesPage({
@@ -21,35 +21,28 @@ export default async function LawyerMessagesPage({
 
   if (resolved.with) {
     try {
-      const conv = await openOrCreateLawyerConversation(user.id, resolved.with);
+      const conv = await openOrCreateDoctorConversation(user.id, resolved.with);
       initialActiveId = conv.id;
     } catch {
-      // Fall back to conversation list
+      // Fall back to existing list
     }
   }
 
-  const [items, lawyerProfile] = await Promise.all([
-    listConversations(user.id),
-    prisma.lawyerProfile.findUnique({ where: { userId: user.id }, select: { professionalData: true } }),
-  ]);
-  const pd = (lawyerProfile?.professionalData as { personal?: { avatarFileId?: string } } | null) || null;
+  const items = await listConversations(user.id);
+  const avatarFileId = null;
 
   return (
-    <LawyerDashboardShell
-      user={user}
-      headerTitle="Client Messages"
-      breadcrumbs={[{ label: "Lawyer Portal", href: "/lawyer/dashboard" }, { label: "Messages" }]}
-    >
+    <LawyerServerShell user={user} headerTitle="Messages">
       <ClinicalConnect
         currentUser={{
           id: user.id,
           name: user.name,
           role: user.role,
-          avatarFileId: pd?.personal?.avatarFileId || null,
+          avatarFileId,
         }}
         initialConversations={items}
         initialActiveId={initialActiveId}
       />
-    </LawyerDashboardShell>
+    </LawyerServerShell>
   );
 }

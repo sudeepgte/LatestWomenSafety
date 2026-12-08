@@ -36,16 +36,19 @@ export async function requireCompletedDoctorProfile() {
 
 export async function requireCompletedLawyerProfile() {
   const user = await requirePageUser(["LAWYER"]);
+  if (user.status !== "ACTIVE") {
+    redirect("/lawyer/verification-status");
+  }
   const [profile, verification] = await Promise.all([
     prisma.lawyerProfile.findUnique({ where: { userId: user.id } }),
     prisma.verificationRequest.findUnique({ where: { userId_module: { userId: user.id, module: "LAWYERS" } } }),
   ]);
+  if (verification?.status === "APPROVED") {
+    return user;
+  }
   const check = isLawyerProfileComplete(profile as Parameters<typeof isLawyerProfileComplete>[0]);
-  if (!check.complete) {
+  if (!check.complete && verification?.status !== "PENDING_REVIEW") {
     redirect("/lawyer/profile-completion");
   }
-  if (verification?.status !== "APPROVED") {
-    redirect("/lawyer/verification-status");
-  }
-  return user;
+  redirect("/lawyer/verification-status");
 }

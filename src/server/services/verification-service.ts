@@ -4,7 +4,10 @@ import { isDoctorProfileComplete } from "@/lib/doctor-profile";
 import { assessTrainerProfile, mergeTrainerProfile } from "@/lib/fitness-profile";
 import { assessGlowProfile, mergeGlowProfile } from "@/lib/glow-profile";
 import { assessLawyerVerificationReadiness } from "@/lib/lawyer-admin";
-import { isLawyerProfileComplete } from "@/lib/lawyer-profile";
+import {
+  isLawyerProfileComplete,
+  LAWYER_MANDATORY_DOC_SLOTS,
+} from "@/lib/lawyer-profile";
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/server/database/prisma";
 import { audit } from "@/server/services/audit-service";
@@ -56,6 +59,19 @@ export async function submitForReview(userId: string, module: ModuleKey) {
     const check = isLawyerProfileComplete(profile as Parameters<typeof isLawyerProfileComplete>[0]);
     if (!check.complete) {
       throw new AppError(`Cannot submit incomplete profile. Missing: ${check.missing.join(", ")}`, 400, "INCOMPLETE");
+    }
+    const uploadedKinds = new Set(request.documents.map((d) => d.kind));
+    const missingDocs = LAWYER_MANDATORY_DOC_SLOTS.filter((slot) => !uploadedKinds.has(slot.kind)).map((s) => s.label);
+    const modes = profile?.modes || "BOTH";
+    if ((modes === "IN_PERSON" || modes === "BOTH") && !uploadedKinds.has("chamber_address_proof")) {
+      missingDocs.push("Chamber / Office Address Proof");
+    }
+    if (missingDocs.length > 0) {
+      throw new AppError(
+        `Upload required verification documents before submitting: ${missingDocs.join(", ")}.`,
+        400,
+        "DOCUMENT_REQUIRED",
+      );
     }
   }
   if (module === "FITNESS") {

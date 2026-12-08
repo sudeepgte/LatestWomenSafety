@@ -25,6 +25,10 @@ import {
 import { api, ApiClientError } from "@/lib/api-client";
 import { formatPaise } from "@/lib/money";
 import {
+  ALL_LAWYER_DOC_SLOTS,
+  LAWYER_MANDATORY_DOC_SLOTS,
+} from "@/lib/lawyer-profile";
+import {
   assertLawyerApplicationPayload,
   describeLawyerMode,
   type LawyerApplicationDetail,
@@ -172,8 +176,9 @@ export function LawyerApplicationClient({ initialData }: { initialData: LawyerAp
                 ) : null}
               </div>
               <p className="text-slate-600">
-                {pd?.enrollment?.stateBarCouncil || "State Bar Council Not Set"} · {profile?.experienceYears ?? 0} years experience ·{" "}
-                {profile?.city || "City Not Set"}
+                Bar Council ID: {profile?.barCouncilId || "Pending"}
+                {pd?.enrollment?.stateBarCouncil ? ` · ${pd.enrollment.stateBarCouncil}` : ""} ·{" "}
+                {profile?.experienceYears ?? 0} years experience · {profile?.city || "City Not Set"}
               </p>
               <p className="text-[11px] text-slate-400">
                 Submitted: {data.submittedAt ? new Date(data.submittedAt).toLocaleString("en-IN") : "Unsubmitted Draft"} · Last Reviewed:{" "}
@@ -538,6 +543,22 @@ export function LawyerApplicationClient({ initialData }: { initialData: LawyerAp
                   </span>
                 </div>
 
+                {(() => {
+                  const uploadedKinds = new Set(data.documents.map((d) => d.kind));
+                  const missingMandatory = LAWYER_MANDATORY_DOC_SLOTS.filter((s) => !uploadedKinds.has(s.kind)).map((s) => s.label);
+                  if (
+                    (profile?.modes === "IN_PERSON" || profile?.modes === "BOTH") &&
+                    !uploadedKinds.has("chamber_address_proof")
+                  ) {
+                    missingMandatory.push("Chamber / Office Address Proof");
+                  }
+                  return missingMandatory.length > 0 ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                      <span className="font-bold">Missing Mandatory Documents: </span>
+                      <span>{missingMandatory.join(", ")}</span>
+                    </div>
+                  ) : null;
+                })()}
                 {data.documents.length === 0 ? (
                   <LawyerEmptyState
                     title="No Bar Council Certificate Files Attached"
@@ -549,6 +570,13 @@ export function LawyerApplicationClient({ initialData }: { initialData: LawyerAp
                     {data.documents.map((doc) => {
                       const isPdf = doc.mimeType.includes("pdf") || doc.fileName.toLowerCase().endsWith(".pdf");
                       const isImage = doc.mimeType.startsWith("image/");
+                      const rawDocsMeta = (pd as Record<string, unknown> | null)?.documents as
+                        | { customLabels?: Record<string, string> }
+                        | undefined;
+                      const docLabel =
+                        rawDocsMeta?.customLabels?.[doc.kind] ||
+                        ALL_LAWYER_DOC_SLOTS.find((s) => s.kind === doc.kind)?.label ||
+                        doc.kind.replaceAll("_", " ");
                       return (
                         <div
                           key={doc.id}
@@ -557,7 +585,7 @@ export function LawyerApplicationClient({ initialData }: { initialData: LawyerAp
                           <div className="min-w-0 space-y-0.5">
                             <p className="font-bold text-[var(--navy)] truncate">{doc.fileName}</p>
                             <p className="text-[11px] text-slate-500">
-                              Kind: {doc.kind} · {(doc.sizeBytes / 1024).toFixed(1)} KB · Uploaded{" "}
+                              Type: {docLabel} · {(doc.sizeBytes / 1024).toFixed(1)} KB · Uploaded{" "}
                               {new Date(doc.uploadedAt).toLocaleDateString("en-IN")}
                             </p>
                           </div>

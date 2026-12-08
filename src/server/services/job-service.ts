@@ -174,9 +174,17 @@ export function startBullWorker() {
   const connection = getBullRedis();
   if (!connection) return null;
   if (globalJobs.fdfWorker) return globalJobs.fdfWorker;
+  let lastWorkerErrAt = 0;
   globalJobs.fdfWorker = new Worker(QUEUE_NAME, async (job) => processJob(job.name, job.data as JobPayload), {
     connection,
     concurrency: 4,
+  });
+  globalJobs.fdfWorker.on("error", (error) => {
+    const now = Date.now();
+    if (now - lastWorkerErrAt >= 30_000) {
+      lastWorkerErrAt = now;
+      console.error(`BullMQ worker error: ${error.message}`);
+    }
   });
   globalJobs.fdfWorker.on("failed", (job, error) => {
     console.error(`Job ${job?.name || "unknown"} failed: ${error.message}`);

@@ -55,7 +55,30 @@ export function UserLoginForm({ defaultEmail = "", next }: { defaultEmail?: stri
           ? "/admin/dashboard"
           : role === "DOCTOR"
             ? "/doctors/dashboard"
-            : "/dashboard");
+            : role === "LAWYER"
+              ? "/lawyer/dashboard"
+              : role === "FITNESS_TRAINER"
+                ? "/fitness/trainer/dashboard"
+                : "/dashboard");
+
+      if (!next && role === "LAWYER") {
+        try {
+          const me = await api<{
+            user?: { status?: string };
+            verification?: { status?: string } | null;
+            lawyerProfileComplete?: boolean;
+          }>("/api/auth/me");
+          if (me.verification?.status === "APPROVED" && me.user?.status === "ACTIVE") {
+            targetUrl = "/lawyer/dashboard";
+          } else if (!me.lawyerProfileComplete && me.verification?.status !== "PENDING_REVIEW") {
+            targetUrl = "/lawyer/profile-completion";
+          } else {
+            targetUrl = "/lawyer/verification-status";
+          }
+        } catch {
+          targetUrl = "/lawyer/dashboard";
+        }
+      }
 
       if (!next && role === "DOCTOR") {
         try {

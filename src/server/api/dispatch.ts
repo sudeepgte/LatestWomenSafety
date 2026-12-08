@@ -52,7 +52,28 @@ import {
 import { getPrescriptionWorkspace, listDoctors, getPublicDoctor, doctorSlots, bookDoctor, saveDoctorProfile, getDoctorOnboardingDraft, saveDoctorAvailability, memberAppointments, providerAppointments, addPrescription, updatePrescription, readPrescription, doctorPracticeSummary, doctorConsultationsQuery, doctorPrescriptionsQuery, doctorEarningsQuery, doctorPatientsQuery, doctorPatientDetail, assertDoctorApproved, assertDoctorProfileComplete, acknowledgeDoctorApprovalPopup } from "@/server/services/doctor-service";
 import { getDoctorAvailabilitySnapshot, getDoctorsAvailabilitySnapshots, recordDoctorHeartbeat, setDoctorManualAvailability } from "@/server/services/doctor-availability-service";
 import { generatePrescriptionPdfBuffer } from "@/server/services/prescription-pdf";
-import { acknowledgeLawyerPopup, assertLawyerProfileComplete, getLawyerOnboardingDraft, getLawyerOnlineStatus, lawyerAppointmentAction, listLawyers, getPublicLawyer, lawyerSlots, bookLawyer, saveLawyerProfile, saveLawyerAvailability, setLawyerOnlineStatus, myConsultations } from "@/server/services/lawyer-service";
+import {
+  acknowledgeLawyerPopup,
+  assertLawyerProfileComplete,
+  attachMatterDocument,
+  closeLegalMatter,
+  getLawyerOnboardingDraft,
+  getLawyerOnlineStatus,
+  getLegalMatterDetails,
+  getMemberLegalMatters,
+  lawyerAppointmentAction,
+  listLawyers,
+  getPublicLawyer,
+  lawyerSlots,
+  bookLawyer,
+  publishMatterClientUpdate,
+  saveLawyerProfile,
+  saveLawyerAvailability,
+  setLawyerOnlineStatus,
+  shareMatterDocument,
+  updateLegalMatter,
+  myConsultations,
+} from "@/server/services/lawyer-service";
 import { listTrainers, getTrainer, trainerSlots, bookTrainerSession, listClasses, bookClass, purchasePackage, saveTrainerProfile, saveTrainerAvailability, myFitness, addProgress, upsertClass, upsertPackage, deactivatePackage } from "@/server/services/fitness-service";
 import { addBlockedDate, attachProfileMedia, bookSalon, getGlowWorkspace, getSalon, glowGate, listSalons, listStylists, purchaseGlowPackage, removeBlockedDate, removeGalleryImage, reorderGallery, rescheduleGlowBooking, salonSlots, saveGalleryImage, saveGlowProfile, saveStylistSchedule, setCoverImage, setGlowAccepting, setServiceActive, setStylistActive, upsertOffer, upsertPackage as upsertGlowPackage, upsertService, upsertStylist } from "@/server/services/glow-service";
 import { getGlowDashboard, glowFinance, glowReviews, listGlowCustomers, listProviderAppointments, memberGlowBookings } from "@/server/services/glow-dashboard-service";
@@ -85,7 +106,7 @@ import { issueCheckInCode, redeemCheckIn } from "@/server/services/checkin-servi
 import { getConversation, listConversations, openOrCreateDoctorConversation, recordCallEvent, sendMessage, setBlocked } from "@/server/services/chat-service";
 import { createReview, doctorReviewsDashboardQuery, doctorReviewsQuery, lawyerReviewsQuery, myReviews, replyToReview } from "@/server/services/review-service";
 import { changeBookingStatus, rescheduleBooking } from "@/server/services/booking-service";
-import { attachProviderOrder, confirmSandboxPayment, createRefund, handleRazorpayWebhookEvent, verifyRazorpayCheckout } from "@/server/services/payment-service";
+import { activePaymentProvider, attachProviderOrder, confirmSandboxPayment, createRefund, handleRazorpayWebhookEvent, verifyRazorpayCheckout } from "@/server/services/payment-service";
 import { deleteVerificationDocument, getOwnedFile, readStoredFile, savePrivateFile } from "@/server/services/file-service";
 import { getAuthorizedInvoicePdf, sendPaymentConfirmationEmailNow } from "@/server/services/invoice-service";
 import { rateLimit } from "@/server/security/rate-limit";
@@ -136,7 +157,9 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (adminOpsResult !== undefined) return adminOpsResult;
 
   if (key === "GET health") {
-    return { status: "ok", service: "fight-d-fear" };
+    const { getSystemHealth } = await import("@/server/services/health-service");
+    const report = await getSystemHealth();
+    return NextResponse.json(report, { status: report.ok ? 200 : 503 });
   }
   if (a === "media" && b && method === "GET") {
     const file = await prisma.uploadedFile.findFirst({ where: { id: b } });
@@ -209,7 +232,8 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     ]);
     const lawyerProfileComplete =
       user.role === "LAWYER"
-        ? isLawyerProfileComplete(lawyerProfile as Parameters<typeof isLawyerProfileComplete>[0]).complete
+        ? (verification?.status === "APPROVED" && user.status === "ACTIVE") ||
+          isLawyerProfileComplete(lawyerProfile as Parameters<typeof isLawyerProfileComplete>[0]).complete
         : undefined;
     const doctorProfileComplete =
       user.role === "DOCTOR"
@@ -756,6 +780,10 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     const user = await requireUser(["LAWYER"]);
     return getLawyerOnboardingDraft(user.id);
   }
+  if (a === "lawyer" && b === "provider" && c === "documents" && d && method === "DELETE") {
+    const user = await requireUser(["LAWYER"]);
+    return deleteVerificationDocument(user.id, d);
+  }
   if (key === "POST lawyer/provider/approval-ack") {
     const user = await requireUser(["LAWYER"]);
     return acknowledgeLawyerPopup(user.id);
@@ -822,6 +850,87 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       to: sp.get("to") || undefined,
       sort: sp.get("sort") || undefined,
     });
+  }
+  if (a === "lawyer" && b === "matters" && c && !d && method === "PATCH") {
+    const user = await requireUser(["LAWYER"]);
+    await assertLawyerProfileComplete(user.id);
+    const body = await readJson(
+      request,
+      z.object({
+        status: z
+          .enum(["INTAKE", "CONFLICT_REVIEW", "ACTIVE", "AWAITING_CLIENT", "ON_HOLD", "COMPLETED", "CLOSED", "WITHDRAWN"])
+          .optional(),
+        conflictStatus: z.enum(["CLEARED", "POTENTIAL_CONFLICT", "FLAGGED"]).optional(),
+        conflictNotes: z.string().max(4000).optional(),
+        notes: z.string().max(8000).optional(),
+      }),
+    );
+    return updateLegalMatter(c, user.id, body);
+  }
+  if (a === "lawyer" && b === "matters" && c && d === "updates" && method === "POST") {
+    const user = await requireUser(["LAWYER"]);
+    await assertLawyerProfileComplete(user.id);
+    const body = await readJson(
+      request,
+      z.object({
+        title: z.string().trim().min(2).max(160),
+        description: z.string().trim().min(2).max(4000),
+        nextSteps: z.string().trim().max(1500).optional(),
+        documentIds: z.array(z.string()).optional(),
+      }),
+    );
+    return publishMatterClientUpdate(c, user.id, body);
+  }
+  if (a === "lawyer" && b === "matters" && c && d === "close" && method === "POST") {
+    const user = await requireUser(["LAWYER"]);
+    await assertLawyerProfileComplete(user.id);
+    const body = await readJson(
+      request,
+      z.object({
+        reason: z.string().trim().min(2).max(300),
+        finalSummary: z.string().trim().min(5).max(4000),
+        memberMessage: z.string().trim().min(5).max(2000),
+        nextSteps: z.string().trim().max(1500).optional(),
+      }),
+    );
+    return closeLegalMatter(c, user.id, body);
+  }
+  if (a === "lawyer" && b === "matters" && c && d === "documents" && !path[4] && method === "POST") {
+    const user = await requireUser(["LAWYER"]);
+    await assertLawyerProfileComplete(user.id);
+    const body = await readJson(
+      request,
+      z.object({
+        fileId: z.string().min(1),
+        category: z.string().trim().max(80).default("LAWYER_INTERNAL"),
+        description: z.string().trim().max(500).optional(),
+      }),
+    );
+    return attachMatterDocument(c, user.id, body.fileId, body.category || "LAWYER_INTERNAL", body.description);
+  }
+  if (a === "lawyer" && b === "matters" && c && d === "documents" && path[4] && path[5] === "share" && method === "PATCH") {
+    const user = await requireUser(["LAWYER"]);
+    await assertLawyerProfileComplete(user.id);
+    return shareMatterDocument(c, user.id, path[4]);
+  }
+  if (key === "GET member/matters") {
+    const user = await requireUser(["MEMBER"]);
+    return getMemberLegalMatters(user.id);
+  }
+  if (a === "member" && b === "matters" && c && !d && method === "GET") {
+    const user = await requireUser(["MEMBER"]);
+    return getLegalMatterDetails(c, user.id);
+  }
+  if (a === "member" && b === "matters" && c && d === "documents" && method === "POST") {
+    const user = await requireUser(["MEMBER"]);
+    const body = await readJson(
+      request,
+      z.object({
+        fileId: z.string().min(1),
+        description: z.string().trim().max(500).optional(),
+      }),
+    );
+    return attachMatterDocument(c, user.id, body.fileId, "CLIENT_SUBMITTED", body.description);
   }
 
   if (key === "GET fitness/trainers") return listTrainers(search(request));
@@ -1206,11 +1315,12 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       include: {
         booking: {
           include: {
+            legalMatter: { select: { id: true, category: true, title: true, matterNumber: true } },
             provider: {
               select: {
                 name: true,
                 doctorProfile: { select: { specialization: true, clinicName: true, clinicAddress: true, city: true, professionalData: true } },
-                lawyerProfile: { select: { practiceAreas: true, officeAddress: true, city: true } },
+                lawyerProfile: { select: { practiceAreas: true, officeAddress: true, city: true, professionalData: true } },
               },
             },
           },
@@ -1232,14 +1342,30 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     });
     if (!order) throw new AppError("Payment order not found.", 404, "NOT_FOUND");
     let resolvedOrder = order;
+    if (order.module === "LAWYERS" && order.status !== "PAID" && order.status !== "REFUNDED") {
+      if (activePaymentProvider() !== "RAZORPAY") {
+        throw new AppError(
+          "Razorpay payment gateway is not configured for legal consultations.",
+          503,
+          "PAYMENTS_UNAVAILABLE",
+        );
+      }
+      if (resolvedOrder.provider !== "RAZORPAY") {
+        const upgraded = await prisma.paymentOrder.update({
+          where: { id: order.id },
+          data: { provider: "RAZORPAY" },
+        });
+        resolvedOrder = { ...resolvedOrder, provider: upgraded.provider };
+      }
+    }
     if (
-      order.provider === "RAZORPAY" &&
-      !order.providerOrderId &&
-      order.amountMinor > 0 &&
-      order.status !== "PAID"
+      resolvedOrder.provider === "RAZORPAY" &&
+      !resolvedOrder.providerOrderId &&
+      resolvedOrder.amountMinor > 0 &&
+      resolvedOrder.status !== "PAID"
     ) {
-      const attached = await attachProviderOrder(order);
-      resolvedOrder = { ...order, providerOrderId: attached.providerOrderId, status: attached.status };
+      const attached = await attachProviderOrder(resolvedOrder);
+      resolvedOrder = { ...resolvedOrder, providerOrderId: attached.providerOrderId, status: attached.status };
     }
     const enrollSnap =
       order.enrollment?.snapshot && typeof order.enrollment.snapshot === "object"
@@ -1249,15 +1375,32 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       | { personal?: { avatarFileId?: string }; consultation?: { autoConfirm?: boolean } }
       | null
       | undefined;
-    const holdSetting = order.module === "DOCTORS" ? await prisma.platformSetting.findUnique({ where: { key: "unpaid_hold_minutes" } }) : null;
+    const lawyerPd = order.booking?.provider.lawyerProfile?.professionalData as
+      | { personal?: { avatarFileId?: string }; practice?: { areas?: unknown } }
+      | null
+      | undefined;
+    const holdSetting =
+      order.module === "DOCTORS" || order.module === "LAWYERS"
+        ? await prisma.platformSetting.findUnique({ where: { key: "unpaid_hold_minutes" } })
+        : null;
     const holdMinutesVal = Number(holdSetting?.value ?? 15);
     const holdExpiresAt =
       order.booking && order.booking.status === "PENDING_PAYMENT"
         ? new Date(order.booking.createdAt.getTime() + (Number.isInteger(holdMinutesVal) && holdMinutesVal > 0 ? holdMinutesVal : 15) * 60 * 1000).toISOString()
         : null;
+    const selectedPracticeArea =
+      order.booking?.legalMatter?.category?.trim() ||
+      (Array.isArray(lawyerPd?.practice?.areas)
+        ? lawyerPd.practice.areas.find((a): a is string => typeof a === "string" && a.trim().length > 0)?.trim()
+        : undefined) ||
+      order.booking?.provider.lawyerProfile?.practiceAreas?.split(",")[0]?.trim() ||
+      "Legal Consultation";
     return {
       ...resolvedOrder,
-      sandboxProof: resolvedOrder.provider === "SANDBOX" ? sandboxProof(resolvedOrder.id) : null,
+      sandboxProof:
+        resolvedOrder.provider === "SANDBOX" && resolvedOrder.module !== "LAWYERS"
+          ? sandboxProof(resolvedOrder.id)
+          : null,
       razorpayKeyId: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || process.env.RAZORPAY_KEY_ID || null,
       doctorSummary:
         order.module === "DOCTORS" && order.booking
@@ -1266,6 +1409,17 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
               clinicName: order.booking.provider.doctorProfile?.clinicName || null,
               autoConfirm: docPd?.consultation?.autoConfirm !== false,
               verificationStatus: "Verified Practitioner",
+              holdExpiresAt,
+            }
+          : null,
+      lawyerSummary:
+        order.module === "LAWYERS" && order.booking
+          ? {
+              avatarFileId: lawyerPd?.personal?.avatarFileId || null,
+              practiceArea: selectedPracticeArea,
+              city: order.booking.provider.lawyerProfile?.city || null,
+              officeAddress: order.booking.provider.lawyerProfile?.officeAddress || null,
+              verificationStatus: "Verified Advocate",
               holdExpiresAt,
             }
           : null,

@@ -11,7 +11,15 @@ import { invalidateMarketplace } from "@/server/redis/invalidate";
 import { changeBookingStatus } from "@/server/services/booking-service";
 import { bookFixedSlot, feeFromMode, openSlots, parseFee, replaceAvailability } from "@/server/services/schedule-service";
 import { ensureDraft } from "@/server/services/verification-service";
+import { audit } from "@/server/services/audit-service";
 import { notify, notifyAdmins } from "@/server/services/notification-service";
+import {
+  humanMatterStatus,
+  isMatterClosedStatus,
+  isPrivateLawyerDocCategory,
+  parseMatterSharedPayload,
+  serializeMatterSharedPayload,
+} from "@/lib/legal-matter";
 import type { lawyerProfileSchema } from "@/validations/profiles";
 import type { z } from "zod";
 
@@ -56,6 +64,7 @@ function sanitizeProfessionalDataForPublic(data: unknown): unknown {
   if (!data || typeof data !== "object") return data;
   const copy = { ...(data as Record<string, unknown>) };
   delete copy.payout;
+  delete copy.documents;
   return copy;
 }
 
@@ -94,29 +103,27 @@ async function loadLawyers(search: URLSearchParams) {
   const { page, pageSize, skip, take } = pageParams(search.get("page"));
   const q = search.get("q")?.trim();
   const feeMax = search.get("feeMax");
-  const feeMaxMinor = feeMax ? (Number(feeMax) > 1000 ? Number(feeMax) : Math.round(Number(feeMax) * 100)) : undefined;
+  const feeMaxNum = feeMax ? Number(feeMax) : NaN;
+  const feeMaxMinor =
+    Number.isFinite(feeMaxNum) && feeMaxNum > 0
+      ? feeMaxNum > 50000
+        ? feeMaxNum
+        : Math.round(feeMaxNum * 100)
+      : undefined;
   const experienceMin = Number(search.get("experienceMin") || "");
-  const sort = search.get("sort");
-  const practiceArea = search.get("practiceArea") || search.get("category");
-  const city = search.get("city");
-  const mode = search.get("mode");
+  const experienceMax = Number(search.get("experienceMax") || "");
+  const sort = search.get("sort") || "recommended";
+  const practiceArea = (search.get("practiceArea") || search.get("category") || "").trim();
+  const city = search.get("city")?.trim();
+  const mode = search.get("mode")?.trim();
+  const language = search.get("language")?.trim().toLowerCase();
   const availableDate = search.get("availableDate")?.trim();
-
-  const orderBy: Prisma.LawyerProfileOrderByWithRelationInput =
-    sort === "experience"
-      ? { experienceYears: "desc" }
-      : sort === "fee-asc"
-      ? { feeOnlineMinor: "asc" }
-      : sort === "fee-desc"
-      ? { feeOnlineMinor: "desc" }
-      : { experienceYears: "desc" };
 
   const where = approvedWhere({
     ...(city ? { city: { contains: city, mode: "insensitive" } } : {}),
-    ...(practiceArea ? { practiceAreas: { contains: practiceArea, mode: "insensitive" } } : {}),
     ...(mode === "ONLINE" || mode === "IN_PERSON" ? { modes: { in: [mode as "ONLINE" | "IN_PERSON", "BOTH"] } } : {}),
-    ...(feeMaxMinor !== undefined ? { feeMinor: { lte: feeMaxMinor } } : {}),
     ...(Number.isInteger(experienceMin) && experienceMin > 0 ? { experienceYears: { gte: experienceMin } } : {}),
+    ...(Number.isInteger(experienceMax) && experienceMax > 0 ? { experienceYears: { ...(Number.isInteger(experienceMin) && experienceMin > 0 ? { gte: experienceMin } : {}), lte: experienceMax } } : {}),
     ...(q
       ? {
           OR: [
@@ -128,10 +135,33 @@ async function loadLawyers(search: URLSearchParams) {
       : {}),
   });
 
+  const allApproved = await prisma.lawyerProfile.findMany({
+    where: approvedWhere(),
+    select: { practiceAreas: true, professionalData: true },
+  });
+  const practiceAreaCounts: Record<string, number> = {};
+  for (const row of allApproved) {
+    const pd = (row.professionalData && typeof row.professionalData === "object" ? row.professionalData : {}) as {
+      practice?: { areas?: unknown };
+    };
+    const areas = new Set<string>();
+    if (Array.isArray(pd.practice?.areas)) {
+      for (const a of pd.practice.areas) {
+        if (typeof a === "string" && a.trim()) areas.add(a.trim());
+      }
+    }
+    for (const a of (row.practiceAreas || "").split(",")) {
+      if (a.trim()) areas.add(a.trim());
+    }
+    for (const a of areas) {
+      practiceAreaCounts[a] = (practiceAreaCounts[a] || 0) + 1;
+    }
+  }
+
   const allRawItems = await prisma.lawyerProfile.findMany({
     where,
     select: publicLawyerSelect,
-    orderBy,
+    orderBy: { experienceYears: "desc" },
   });
 
   const userIds = allRawItems.map((l) => l.userId);
@@ -171,14 +201,89 @@ async function loadLawyers(search: URLSearchParams) {
   );
 
   let filtered = availableDate ? enrichedAll.filter((l) => l.hasDateMatch) : enrichedAll;
-  if (sort === "rating") {
+  if (practiceArea && practiceArea !== "All Practice Areas") {
+    const targetLower = practiceArea.toLowerCase();
+    filtered = filtered.filter((l) => {
+      const pd = (l.professionalData && typeof l.professionalData === "object" ? l.professionalData : {}) as {
+        practice?: { areas?: unknown };
+      };
+      const areas: string[] = [];
+      if (Array.isArray(pd.practice?.areas)) {
+        for (const a of pd.practice.areas) {
+          if (typeof a === "string" && a.trim()) areas.push(a.trim());
+        }
+      }
+      for (const a of (l.practiceAreas || "").split(",")) {
+        if (a.trim()) areas.push(a.trim());
+      }
+      return areas.some((a) => a.toLowerCase() === targetLower || a.toLowerCase().includes(targetLower));
+    });
+  }
+  if (feeMaxMinor !== undefined) {
+    filtered = filtered.filter((l) => {
+      const fees: number[] = [];
+      if (l.modes === "ONLINE" || l.modes === "BOTH") fees.push(l.feeOnlineMinor);
+      if (l.modes === "IN_PERSON" || l.modes === "BOTH") fees.push(l.feeInPersonMinor);
+      const effectiveMin = fees.length > 0 ? Math.min(...fees) : l.feeMinor;
+      return effectiveMin <= feeMaxMinor;
+    });
+  }
+  if (language) {
+    filtered = filtered.filter((l) => {
+      const pd = (l.professionalData && typeof l.professionalData === "object" ? l.professionalData : {}) as {
+        personal?: { languages?: unknown };
+      };
+      const langs = Array.isArray(pd.personal?.languages)
+        ? pd.personal.languages.filter((x): x is string => typeof x === "string")
+        : [];
+      return langs.some((item) => item.toLowerCase().includes(language));
+    });
+  }
+
+  const effectiveFee = (l: (typeof filtered)[number]) => {
+    const fees: number[] = [];
+    if (l.modes === "ONLINE" || l.modes === "BOTH") fees.push(l.feeOnlineMinor);
+    if (l.modes === "IN_PERSON" || l.modes === "BOTH") fees.push(l.feeInPersonMinor);
+    return fees.length > 0 ? Math.min(...fees) : l.feeMinor;
+  };
+
+  if (sort === "experience" || sort === "experience-desc") {
+    filtered = [...filtered].sort((a, b) => b.experienceYears - a.experienceYears);
+  } else if (sort === "experience-asc") {
+    filtered = [...filtered].sort((a, b) => a.experienceYears - b.experienceYears);
+  } else if (sort === "fee-asc") {
+    filtered = [...filtered].sort((a, b) => effectiveFee(a) - effectiveFee(b));
+  } else if (sort === "fee-desc") {
+    filtered = [...filtered].sort((a, b) => effectiveFee(b) - effectiveFee(a));
+  } else if (sort === "availability") {
+    filtered = [...filtered].sort((a, b) => {
+      if (a.nextAvailableSlot && b.nextAvailableSlot) return a.nextAvailableSlot.localeCompare(b.nextAvailableSlot);
+      if (a.nextAvailableSlot) return -1;
+      if (b.nextAvailableSlot) return 1;
+      return b.experienceYears - a.experienceYears;
+    });
+  } else if (sort === "name-asc") {
+    filtered = [...filtered].sort((a, b) => a.user.name.localeCompare(b.user.name));
+  } else if (sort === "rating") {
     filtered = [...filtered].sort((a, b) => b.averageRating - a.averageRating || b.reviewCount - a.reviewCount);
+  } else {
+    // Recommended: availability + rating + experience
+    filtered = [...filtered].sort((a, b) => {
+      const scoreA = (a.nextAvailableSlot ? 100 : 0) + a.averageRating * 10 + Math.min(a.experienceYears, 20);
+      const scoreB = (b.nextAvailableSlot ? 100 : 0) + b.averageRating * 10 + Math.min(b.experienceYears, 20);
+      return scoreB - scoreA;
+    });
   }
 
   const total = filtered.length;
   const items = filtered.slice(skip, skip + take);
 
-  return { items, ...pageMeta(total, page, pageSize) };
+  return {
+    items,
+    ...pageMeta(total, page, pageSize),
+    practiceAreaCounts,
+    totalEligibleLawyers: allApproved.length,
+  };
 }
 
 export async function getPublicLawyer(userId: string) {
@@ -251,8 +356,29 @@ export async function bookLawyer(input: {
   idempotencyKey?: string;
 }) {
   const lawyer = await getPublicLawyer(input.lawyerUserId);
-  const feeOnline = lawyer.feeOnlineMinor > 0 ? lawyer.feeOnlineMinor : lawyer.feeMinor;
-  const feeInPerson = lawyer.feeInPersonMinor > 0 ? lawyer.feeInPersonMinor : lawyer.feeMinor;
+  const requestedCategory = input.legalCategory?.trim();
+  if (requestedCategory && requestedCategory !== "General Consultation") {
+    const pd = (lawyer.professionalData && typeof lawyer.professionalData === "object" ? lawyer.professionalData : {}) as {
+      practice?: { areas?: unknown };
+    };
+    const supportedAreas = new Set<string>();
+    if (Array.isArray(pd.practice?.areas)) {
+      for (const a of pd.practice.areas) {
+        if (typeof a === "string" && a.trim()) supportedAreas.add(a.trim().toLowerCase());
+      }
+    }
+    for (const a of (lawyer.practiceAreas || "").split(",")) {
+      if (a.trim()) supportedAreas.add(a.trim().toLowerCase());
+    }
+    if (
+      supportedAreas.size > 0 &&
+      !Array.from(supportedAreas).some((a) => a === requestedCategory.toLowerCase() || a.includes(requestedCategory.toLowerCase()))
+    ) {
+      throw new AppError(`This advocate does not list "${requestedCategory}" in their verified practice areas.`, 400, "INVALID_PRACTICE_AREA");
+    }
+  }
+  const feeOnline = lawyer.feeOnlineMinor;
+  const feeInPerson = lawyer.feeInPersonMinor;
   const amountMinor = feeFromMode(lawyer.modes, input.mode, feeInPerson, feeOnline);
   const cfg = extractLawyerSlotConfig(lawyer.professionalData);
   const startDate = new Date(input.startsAt);
@@ -469,9 +595,27 @@ export async function saveLawyerProfile(
     where: { userId_module: { userId, module: "LAWYERS" } },
   });
 
-  const feeOnlineMinor = input.feeOnline ? parseFee(input.feeOnline) : input.fee ? parseFee(input.fee) : 0;
-  const feeInPersonMinor = input.feeInPerson ? parseFee(input.feeInPerson) : input.fee ? parseFee(input.fee) : 0;
-  const feeMinor = feeOnlineMinor > 0 ? feeOnlineMinor : feeInPersonMinor;
+  const rawOnlineFee = input.feeOnline?.trim() || (input.modes !== "IN_PERSON" ? input.fee?.trim() : "");
+  const rawInPersonFee = input.feeInPerson?.trim() || (input.modes !== "ONLINE" ? input.fee?.trim() : "");
+  const parseOptionalFee = (raw: string | undefined) => {
+    if (!raw) return 0;
+    try {
+      return parseFee(raw);
+    } catch (err) {
+      if (isDraft) return 0;
+      throw err;
+    }
+  };
+  const feeOnlineMinor = input.modes === "ONLINE" || input.modes === "BOTH" ? parseOptionalFee(rawOnlineFee) : 0;
+  const feeInPersonMinor = input.modes === "IN_PERSON" || input.modes === "BOTH" ? parseOptionalFee(rawInPersonFee) : 0;
+  const feeMinor =
+    input.modes === "ONLINE"
+      ? feeOnlineMinor
+      : input.modes === "IN_PERSON"
+        ? feeInPersonMinor
+        : feeOnlineMinor > 0 && feeInPersonMinor > 0
+          ? Math.min(feeOnlineMinor, feeInPersonMinor)
+          : Math.max(feeOnlineMinor, feeInPersonMinor);
   const cleanedPd = sanitizeLawyerProfessionalData(professionalData, existingPd, isDraft);
 
   if (!isDraft) {
@@ -647,18 +791,22 @@ export async function acknowledgeLawyerPopup(userId: string) {
 }
 
 export async function assertLawyerProfileComplete(userId: string) {
-  const [profile, verification] = await Promise.all([
+  const [user, profile, verification] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { status: true } }),
     prisma.lawyerProfile.findUnique({ where: { userId } }),
     lawyerVerification(userId),
   ]);
+  if (!user || user.status !== "ACTIVE" || verification?.status === "SUSPENDED") {
+    throw new AppError("Your lawyer account is currently restricted or suspended.", 403, "ACCOUNT_SUSPENDED");
+  }
+  if (verification?.status === "APPROVED") {
+    return profile;
+  }
   const check = isLawyerProfileComplete(profile as Parameters<typeof isLawyerProfileComplete>[0]);
   if (!check.complete) {
     throw new AppError("Please complete your lawyer profile before accessing this feature.", 403, "PROFILE_INCOMPLETE");
   }
-  if (verification?.status !== "APPROVED") {
-    throw new AppError("Your lawyer profile must be approved by an administrator before accessing this feature.", 403, "NOT_APPROVED");
-  }
-  return profile;
+  throw new AppError("Your lawyer profile must be approved by an administrator before accessing this feature.", 403, "NOT_APPROVED");
 }
 
 export async function lawyerVerification(userId: string) {
@@ -666,7 +814,13 @@ export async function lawyerVerification(userId: string) {
 }
 
 export async function assertLawyerApproved(userId: string) {
-  const request = await lawyerVerification(userId);
+  const [user, request] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { status: true } }),
+    lawyerVerification(userId),
+  ]);
+  if (!user || user.status !== "ACTIVE" || request?.status === "SUSPENDED") {
+    throw new AppError("Your lawyer account is currently restricted or suspended.", 403, "ACCOUNT_SUSPENDED");
+  }
   if (request?.status !== "APPROVED") {
     throw new AppError("Professional practice tools are accessible after Bar Council credentials verification approval.", 403, "NOT_APPROVED");
   }
@@ -693,7 +847,20 @@ export async function myConsultations(memberId: string) {
         },
       },
       legalMatter: {
-        select: { id: true, matterNumber: true, title: true, category: true, status: true, conflictStatus: true },
+        select: {
+          id: true,
+          matterNumber: true,
+          title: true,
+          category: true,
+          description: true,
+          status: true,
+          conflictStatus: true,
+          documents: {
+            include: {
+              file: { select: { id: true, fileName: true, mimeType: true } },
+            },
+          },
+        },
       },
       paymentOrder: {
         select: {
@@ -701,7 +868,10 @@ export async function myConsultations(memberId: string) {
           status: true,
           amountMinor: true,
           provider: true,
-          refunds: { select: { id: true, status: true, amountMinor: true } },
+          providerPaymentId: true,
+          paidAt: true,
+          createdAt: true,
+          refunds: { select: { id: true, status: true, amountMinor: true, reason: true, createdAt: true } },
         },
       },
       review: {
@@ -931,12 +1101,51 @@ export async function getLawyerLegalMatters(lawyerUserId: string) {
   });
 }
 
+export async function getMemberLegalMatters(memberUserId: string) {
+  const rows = await prisma.legalMatter.findMany({
+    where: { clientUserId: memberUserId },
+    include: {
+      lawyerUser: {
+        select: {
+          id: true,
+          name: true,
+          lawyerProfile: { select: { practiceAreas: true, city: true, officeAddress: true, professionalData: true } },
+        },
+      },
+      booking: { select: { id: true, startsAt: true, endsAt: true, status: true, mode: true } },
+      documents: { include: { file: true }, orderBy: { createdAt: "desc" } },
+    },
+    orderBy: { updatedAt: "desc" },
+  });
+
+  return rows.map((matter) => {
+    const payload = parseMatterSharedPayload(matter.sharedUpdates);
+    return {
+      ...matter,
+      notes: null,
+      conflictNotes: null,
+      opposingParty: null,
+      sharedUpdates: serializeMatterSharedPayload({
+        ...payload,
+        activityLog: payload.activityLog.filter((item) => item.clientVisible),
+      }),
+      documents: matter.documents.filter((doc) => !isPrivateLawyerDocCategory(doc.category)),
+    };
+  });
+}
+
 export async function getLegalMatterDetails(matterId: string, actorUserId: string) {
   const matter = await prisma.legalMatter.findUnique({
     where: { id: matterId },
     include: {
       clientUser: { select: { id: true, name: true, email: true, phone: true } },
-      lawyerUser: { select: { id: true, name: true, lawyerProfile: { select: { practiceAreas: true, officeAddress: true } } } },
+      lawyerUser: {
+        select: {
+          id: true,
+          name: true,
+          lawyerProfile: { select: { practiceAreas: true, city: true, officeAddress: true, professionalData: true } },
+        },
+      },
       booking: true,
       documents: { include: { file: true }, orderBy: { createdAt: "desc" } },
     },
@@ -948,80 +1157,420 @@ export async function getLegalMatterDetails(matterId: string, actorUserId: strin
   }
 
   // If the viewer is the client, protect confidential advocate notes, internal conflict screening notes,
-  // and filter out lawyer internal working documents
+  // internal activity events, and lawyer internal working documents.
   if (matter.clientUserId === actorUserId && matter.lawyerUserId !== actorUserId) {
+    const payload = parseMatterSharedPayload(matter.sharedUpdates);
     return {
       ...matter,
       notes: null,
       conflictNotes: null,
-      documents: matter.documents.filter(
-        (doc) => doc.category !== "LAWYER_INTERNAL" && doc.category !== "CONFIDENTIAL_WORK_PRODUCT"
-      ),
+      opposingParty: null,
+      sharedUpdates: serializeMatterSharedPayload({
+        ...payload,
+        activityLog: payload.activityLog.filter((item) => item.clientVisible),
+      }),
+      documents: matter.documents.filter((doc) => !isPrivateLawyerDocCategory(doc.category)),
     };
   }
 
   return matter;
 }
 
-export async function updateLegalMatter(matterId: string, lawyerUserId: string, data: {
-  status?: "INTAKE" | "CONFLICT_REVIEW" | "ACTIVE" | "AWAITING_CLIENT" | "ON_HOLD" | "COMPLETED" | "CLOSED" | "WITHDRAWN";
-  conflictStatus?: "CLEARED" | "POTENTIAL_CONFLICT" | "FLAGGED";
-  conflictNotes?: string;
-  notes?: string;
-  sharedUpdates?: string;
-}) {
+export async function updateLegalMatter(
+  matterId: string,
+  lawyerUserId: string,
+  data: {
+    status?: "INTAKE" | "CONFLICT_REVIEW" | "ACTIVE" | "AWAITING_CLIENT" | "ON_HOLD" | "COMPLETED" | "CLOSED" | "WITHDRAWN";
+    conflictStatus?: "CLEARED" | "POTENTIAL_CONFLICT" | "FLAGGED";
+    conflictNotes?: string;
+    notes?: string;
+    sharedUpdates?: string;
+  },
+) {
   await assertLawyerApproved(lawyerUserId);
-  const matter = await prisma.legalMatter.findUnique({ where: { id: matterId } });
+  const matter = await prisma.legalMatter.findUnique({
+    where: { id: matterId },
+    include: { lawyerUser: { select: { name: true } } },
+  });
   if (!matter || matter.lawyerUserId !== lawyerUserId) {
     throw new AppError("Legal matter not found or unauthorized.", 404, "NOT_FOUND");
   }
+  if (isMatterClosedStatus(matter.status)) {
+    throw new AppError("This legal matter is closed and cannot be modified.", 409, "MATTER_CLOSED");
+  }
 
+  const payload = parseMatterSharedPayload(matter.sharedUpdates);
+  const nextLog = [...payload.activityLog];
+  const nowIso = new Date().toISOString();
+  const actorName = matter.lawyerUser.name;
+
+  const statusChanged = Boolean(data.status && data.status !== matter.status);
+  if (statusChanged && data.status) {
+    nextLog.unshift({
+      id: `act_${Date.now()}_st`,
+      type: "STATUS_UPDATED",
+      title: `Status updated to ${humanMatterStatus(data.status).label}`,
+      description: `Matter lifecycle updated by ${actorName}.`,
+      actorName,
+      actorRole: "LAWYER",
+      clientVisible: true,
+      createdAt: nowIso,
+    });
+  }
+
+  const conflictChanged = Boolean(data.conflictStatus && data.conflictStatus !== matter.conflictStatus);
+  if (conflictChanged && data.conflictStatus) {
+    nextLog.unshift({
+      id: `act_${Date.now()}_cf`,
+      type: "CONFLICT_SCREENED",
+      title: `Conflict screening updated`,
+      description: `Conflict decision recorded as ${data.conflictStatus.replaceAll("_", " ")}.`,
+      actorName,
+      actorRole: "LAWYER",
+      clientVisible: false,
+      createdAt: nowIso,
+    });
+  }
   const updated = await prisma.legalMatter.update({
     where: { id: matterId },
-    data,
+    data: {
+      ...(data.status ? { status: data.status } : {}),
+      ...(data.conflictStatus ? { conflictStatus: data.conflictStatus } : {}),
+      ...(data.conflictNotes !== undefined ? { conflictNotes: data.conflictNotes } : {}),
+      ...(data.notes !== undefined ? { notes: data.notes } : {}),
+      sharedUpdates:
+        statusChanged || conflictChanged
+          ? serializeMatterSharedPayload({ ...payload, activityLog: nextLog })
+          : data.sharedUpdates !== undefined
+            ? data.sharedUpdates
+            : matter.sharedUpdates,
+    },
   });
 
-  if (data.sharedUpdates && data.sharedUpdates.trim()) {
+  await audit({
+    actorId: lawyerUserId,
+    action: "LEGAL_MATTER_UPDATED",
+    resourceType: "LegalMatter",
+    resourceId: matterId,
+  });
+
+  if (statusChanged && data.status) {
+    const label = humanMatterStatus(data.status).label;
     await notify({
       userId: matter.clientUserId,
-      type: "GENERAL",
-      title: "Legal consultation summary updated",
-      body: `Your advocate updated the shared summary for matter "${matter.title}".`,
-      href: `/lawyers/matters/${matterId}`,
+      type: "BOOKING_CONFIRMED",
+      title: `Legal Matter ${label}`,
+      body: `Case ${matter.matterNumber} status has been updated to "${label}".`,
+      href: `/lawyers/matters/${matter.id}`,
     });
   }
 
   return updated;
 }
 
-export async function attachMatterDocument(matterId: string, actorUserId: string, fileId: string, category: string, description?: string) {
-  const matter = await prisma.legalMatter.findUnique({ where: { id: matterId } });
+export async function publishMatterClientUpdate(
+  matterId: string,
+  lawyerUserId: string,
+  input: { title: string; description: string; nextSteps?: string; documentIds?: string[] },
+) {
+  await assertLawyerApproved(lawyerUserId);
+  const matter = await prisma.legalMatter.findUnique({
+    where: { id: matterId },
+    include: { lawyerUser: { select: { name: true } } },
+  });
+  if (!matter || matter.lawyerUserId !== lawyerUserId) {
+    throw new AppError("Legal matter not found or unauthorized.", 404, "NOT_FOUND");
+  }
+  if (isMatterClosedStatus(matter.status)) {
+    throw new AppError("This legal matter is closed and cannot accept new updates.", 409, "MATTER_CLOSED");
+  }
+
+  const payload = parseMatterSharedPayload(matter.sharedUpdates);
+  const nowIso = new Date().toISOString();
+  const updateId = `upd_${Date.now()}`;
+  const cleanTitle = input.title.trim();
+  const cleanDesc = input.description.trim();
+  const cleanNext = input.nextSteps?.trim() || null;
+
+  const nextPayload = serializeMatterSharedPayload({
+    ...payload,
+    updates: [
+      {
+        id: updateId,
+        title: cleanTitle,
+        description: cleanDesc,
+        nextSteps: cleanNext,
+        documentIds: input.documentIds || [],
+        publishedAt: nowIso,
+        publishedBy: matter.lawyerUser.name,
+      },
+      ...payload.updates,
+    ],
+    activityLog: [
+      {
+        id: `act_${Date.now()}_upd`,
+        type: "UPDATE_PUBLISHED",
+        title: cleanTitle,
+        description: cleanDesc,
+        actorName: matter.lawyerUser.name,
+        actorRole: "LAWYER",
+        clientVisible: true,
+        createdAt: nowIso,
+      },
+      ...payload.activityLog,
+    ],
+  });
+
+  const updated = await prisma.legalMatter.update({
+    where: { id: matterId },
+    data: { sharedUpdates: nextPayload },
+  });
+
+  await audit({
+    actorId: lawyerUserId,
+    action: "LEGAL_MATTER_UPDATE_PUBLISHED",
+    resourceType: "LegalMatter",
+    resourceId: matterId,
+  });
+
+  await notify({
+    userId: matter.clientUserId,
+    type: "BOOKING_CONFIRMED",
+    title: "New Case Update Published",
+    body: `Your advocate published a new update on ${matter.matterNumber}: "${cleanTitle}".`,
+    href: `/lawyers/matters/${matter.id}`,
+  });
+
+  return updated;
+}
+
+export async function shareMatterDocument(matterId: string, lawyerUserId: string, docId: string) {
+  await assertLawyerApproved(lawyerUserId);
+  const matter = await prisma.legalMatter.findUnique({
+    where: { id: matterId },
+    include: { lawyerUser: { select: { name: true } } },
+  });
+  if (!matter || matter.lawyerUserId !== lawyerUserId) {
+    throw new AppError("Legal matter not found or unauthorized.", 404, "NOT_FOUND");
+  }
+  if (isMatterClosedStatus(matter.status)) {
+    throw new AppError("This legal matter is closed and documents cannot be modified.", 409, "MATTER_CLOSED");
+  }
+
+  const doc = await prisma.legalMatterDocument.findUnique({
+    where: { id: docId },
+    include: { file: true },
+  });
+  if (!doc || doc.matterId !== matterId) {
+    throw new AppError("Document not found on this legal matter.", 404, "NOT_FOUND");
+  }
+
+  const updatedDoc = await prisma.legalMatterDocument.update({
+    where: { id: docId },
+    data: { category: "SHARED_CLIENT_DOCUMENT" },
+    include: { file: true },
+  });
+
+  const payload = parseMatterSharedPayload(matter.sharedUpdates);
+  const nowIso = new Date().toISOString();
+  await prisma.legalMatter.update({
+    where: { id: matterId },
+    data: {
+      sharedUpdates: serializeMatterSharedPayload({
+        ...payload,
+        activityLog: [
+          {
+            id: `act_${Date.now()}_share`,
+            type: "DOCUMENT_SHARED",
+            title: "Document shared with client",
+            description: `${doc.file.fileName} is now accessible in your case workspace.`,
+            actorName: matter.lawyerUser.name,
+            actorRole: "LAWYER",
+            clientVisible: true,
+            createdAt: nowIso,
+          },
+          ...payload.activityLog,
+        ],
+      }),
+    },
+  });
+
+  await audit({
+    actorId: lawyerUserId,
+    action: "LEGAL_MATTER_DOCUMENT_SHARED",
+    resourceType: "LegalMatterDocument",
+    resourceId: docId,
+  });
+
+  await notify({
+    userId: matter.clientUserId,
+    type: "BOOKING_CONFIRMED",
+    title: "New Case Document Shared",
+    body: `Your advocate shared a document on case ${matter.matterNumber}. Open your case workspace to review it.`,
+    href: `/lawyers/matters/${matter.id}`,
+  });
+
+  return updatedDoc;
+}
+
+export async function closeLegalMatter(
+  matterId: string,
+  lawyerUserId: string,
+  input: { reason: string; finalSummary: string; memberMessage: string; nextSteps?: string },
+) {
+  await assertLawyerApproved(lawyerUserId);
+  const matter = await prisma.legalMatter.findUnique({
+    where: { id: matterId },
+    include: { lawyerUser: { select: { name: true } } },
+  });
+  if (!matter || matter.lawyerUserId !== lawyerUserId) {
+    throw new AppError("Legal matter not found or unauthorized.", 404, "NOT_FOUND");
+  }
+  if (isMatterClosedStatus(matter.status)) {
+    throw new AppError("This legal matter is already closed.", 409, "MATTER_CLOSED");
+  }
+
+  const payload = parseMatterSharedPayload(matter.sharedUpdates);
+  const nowIso = new Date().toISOString();
+  const nextPayload = serializeMatterSharedPayload({
+    ...payload,
+    closure: {
+      reason: input.reason.trim(),
+      finalSummary: input.finalSummary.trim(),
+      memberMessage: input.memberMessage.trim(),
+      nextSteps: input.nextSteps?.trim() || null,
+      closedAt: nowIso,
+      closedBy: matter.lawyerUser.name,
+    },
+    activityLog: [
+      {
+        id: `act_${Date.now()}_close`,
+        type: "MATTER_CLOSED",
+        title: "Legal matter closed",
+        description: input.memberMessage.trim(),
+        actorName: matter.lawyerUser.name,
+        actorRole: "LAWYER",
+        clientVisible: true,
+        createdAt: nowIso,
+      },
+      ...payload.activityLog,
+    ],
+  });
+
+  const closed = await prisma.legalMatter.update({
+    where: { id: matterId },
+    data: {
+      status: "CLOSED",
+      sharedUpdates: nextPayload,
+    },
+  });
+
+  await audit({
+    actorId: lawyerUserId,
+    action: "LEGAL_MATTER_CLOSED",
+    resourceType: "LegalMatter",
+    resourceId: matterId,
+  });
+
+  await notify({
+    userId: matter.clientUserId,
+    type: "BOOKING_CONFIRMED",
+    title: "Legal Matter Closed",
+    body: `Case ${matter.matterNumber} has been closed with a final summary from your advocate.`,
+    href: `/lawyers/matters/${matter.id}`,
+  });
+
+  return closed;
+}
+
+export async function attachMatterDocument(
+  matterId: string,
+  actorUserId: string,
+  fileId: string,
+  category: string,
+  description?: string,
+) {
+  const matter = await prisma.legalMatter.findUnique({
+    where: { id: matterId },
+    include: {
+      lawyerUser: { select: { name: true } },
+      clientUser: { select: { name: true } },
+    },
+  });
   if (!matter || (matter.lawyerUserId !== actorUserId && matter.clientUserId !== actorUserId)) {
     throw new AppError("Unauthorized to attach documents to this legal matter.", 403, "FORBIDDEN");
   }
+  if (isMatterClosedStatus(matter.status)) {
+    throw new AppError("This legal matter is closed and cannot accept new documents.", 409, "MATTER_CLOSED");
+  }
 
-  const doc = await prisma.legalMatterDocument.create({
+  const isClient = matter.clientUserId === actorUserId && matter.lawyerUserId !== actorUserId;
+  // Never default lawyer uploads to client-visible; require explicit sharing unless explicitly marked SHARED_CLIENT_DOCUMENT
+  const normalizedCategory = isClient
+    ? "CLIENT_SUBMITTED"
+    : category === "SHARED_CLIENT_DOCUMENT"
+      ? "SHARED_CLIENT_DOCUMENT"
+      : "LAWYER_INTERNAL";
+
+  const created = await prisma.legalMatterDocument.create({
     data: {
       matterId,
       fileId,
-      category,
+      category: normalizedCategory,
       description,
       uploadedBy: actorUserId,
     },
     include: { file: true },
   });
 
-  const isLawyerActor = actorUserId === matter.lawyerUserId;
-  const recipientId = isLawyerActor ? matter.clientUserId : matter.lawyerUserId;
-  await notify({
-    userId: recipientId,
-    type: "GENERAL",
-    title: isLawyerActor ? "New legal document available" : "Client shared a legal document",
-    body: `${isLawyerActor ? "Your advocate" : "Your client"} uploaded "${doc.file.fileName}" (${category}) in "${matter.title}".`,
-    href: isLawyerActor ? `/lawyers/matters/${matterId}` : `/lawyer/dashboard/legal-matters/${matterId}`,
+  const payload = parseMatterSharedPayload(matter.sharedUpdates);
+  const nowIso = new Date().toISOString();
+  const isClientVisible = !isPrivateLawyerDocCategory(normalizedCategory);
+  await prisma.legalMatter.update({
+    where: { id: matterId },
+    data: {
+      sharedUpdates: serializeMatterSharedPayload({
+        ...payload,
+        activityLog: [
+          {
+            id: `act_${Date.now()}_doc`,
+            type: isClient ? "CLIENT_DOCUMENT_SUBMITTED" : isClientVisible ? "DOCUMENT_SHARED" : "DOCUMENT_UPLOADED",
+            title: isClient
+              ? "Client submitted supporting document"
+              : isClientVisible
+                ? "Document uploaded & shared with client"
+                : "Private lawyer document uploaded",
+            description: created.file.fileName,
+            actorName: isClient ? matter.clientUser.name : matter.lawyerUser.name,
+            actorRole: isClient ? "MEMBER" : "LAWYER",
+            clientVisible: isClientVisible,
+            createdAt: nowIso,
+          },
+          ...payload.activityLog,
+        ],
+      }),
+    },
   });
 
-  return doc;
+  if (isClient) {
+    await notify({
+      userId: matter.lawyerUserId,
+      type: "BOOKING_CONFIRMED",
+      title: "Client Submitted Case Document",
+      body: `${matter.clientUser.name} uploaded a document for case ${matter.matterNumber}.`,
+      href: `/lawyer/dashboard/legal-matters/${matter.id}`,
+    });
+  } else if (isClientVisible) {
+    await notify({
+      userId: matter.clientUserId,
+      type: "BOOKING_CONFIRMED",
+      title: "New Case Document Shared",
+      body: `Your advocate shared a document on case ${matter.matterNumber}.`,
+      href: `/lawyers/matters/${matter.id}`,
+    });
+  }
+
+  return created;
 }
 
 export async function getLawyerOnlineStatus(userId: string): Promise<{ manualOnline: boolean; updatedAt: string | null }> {

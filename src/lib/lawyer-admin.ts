@@ -1,4 +1,8 @@
-import { isLawyerProfileComplete, type LawyerProfileInput } from "@/lib/lawyer-profile";
+import {
+  isLawyerProfileComplete,
+  LAWYER_MANDATORY_DOC_SLOTS,
+  type LawyerProfileInput,
+} from "@/lib/lawyer-profile";
 
 export type LawyerVerificationStatusKey =
   | "DRAFT"
@@ -303,8 +307,7 @@ export function assessLawyerVerificationReadiness(
     effectivePhone.replace(/\D/g, "").length >= 10;
   const hasBarEnrollment =
     Boolean(pData?.enrollment?.enrollmentNumber?.trim() || profile?.barCouncilId?.trim()) &&
-    (pData?.enrollment?.enrollmentNumber?.trim() || profile?.barCouncilId?.trim()) !== "PENDING-BAR" &&
-    Boolean(pData?.enrollment?.stateBarCouncil?.trim());
+    (pData?.enrollment?.enrollmentNumber?.trim() || profile?.barCouncilId?.trim()) !== "PENDING-BAR";
   const hasEducation =
     Boolean(pData?.education?.qualificationsList && pData.education.qualificationsList.length > 0) ||
     Boolean(profile?.qualifications?.trim());
@@ -335,8 +338,8 @@ export function assessLawyerVerificationReadiness(
       label: "Bar Council Enrollment & Licensure",
       passed: hasBarEnrollment,
       detail: hasBarEnrollment
-        ? `${pData?.enrollment?.enrollmentNumber || profile?.barCouncilId} (${pData?.enrollment?.stateBarCouncil})`
-        : "Bar Council ID or State Bar Council missing",
+        ? `${pData?.enrollment?.enrollmentNumber || profile?.barCouncilId}${pData?.enrollment?.stateBarCouncil ? ` (${pData.enrollment.stateBarCouncil})` : ""}`
+        : "Bar Council Enrollment ID missing",
     },
     {
       key: "education",

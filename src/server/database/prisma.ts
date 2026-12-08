@@ -16,6 +16,52 @@ if (process.env.NODE_ENV !== "production") {
   globalForPrisma.prisma = prisma;
 }
 
+const DB_ERROR_COOLDOWN_MS = 30_000;
+const lastDbErrorAt = new Map<string, number>();
+const dbHadError = new Set<string>();
+
+const DB_CONNECTION_ERROR_CODES = new Set(["P1000", "P1001", "P1002", "P1003", "P1008", "P1011", "P1017"]);
+
+export function isDatabaseConnectionError(error: unknown): boolean {
+  if (!error) return false;
+  if (error instanceof Prisma.PrismaClientInitializationError || error instanceof Prisma.PrismaClientRustPanicError) {
+    return true;
+  }
+  if (error instanceof Prisma.PrismaClientKnownRequestError && DB_CONNECTION_ERROR_CODES.has(error.code)) {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return (
+    message.includes("Can't reach database server") ||
+    message.includes("ECONNREFUSED") ||
+    message.includes("ECONNRESET") ||
+    message.includes("ETIMEDOUT") ||
+    message.includes("Connection terminated unexpectedly") ||
+    message.includes("Server has closed the connection")
+  );
+}
+
+export function logDbConnectivityError(context: string, error: unknown) {
+  const message = error instanceof Error ? error.message.split("\n")[0] : "Database connection error";
+  const key = `${context}:${message}`;
+  const now = Date.now();
+  const last = lastDbErrorAt.get(key) ?? 0;
+  dbHadError.add(context);
+  if (now - last >= DB_ERROR_COOLDOWN_MS) {
+    lastDbErrorAt.set(key, now);
+    console.error(`[db:${context}] ${message}`);
+  }
+}
+
+export function logDbConnectivityRecovered(context: string) {
+  if (!dbHadError.has(context)) return;
+  dbHadError.delete(context);
+  for (const key of lastDbErrorAt.keys()) {
+    if (key.startsWith(`${context}:`)) lastDbErrorAt.delete(key);
+  }
+  console.log(`[db:${context}] Database connection recovered.`);
+}
+
 const RETRYABLE_PRISMA_CODES = new Set(["P1000", "P1001", "P1002", "P1008", "P1017", "P2024"]);
 
 const CONNECTIVITY_MESSAGE_PATTERNS = [

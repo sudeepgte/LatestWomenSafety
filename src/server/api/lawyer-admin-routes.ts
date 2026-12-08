@@ -17,6 +17,22 @@ import {
   reviewLawyerVerificationDecision,
   sendLawyerResubmissionReminder,
 } from "@/server/services/lawyer-admin-service";
+import {
+  getAdminLawyerHeroBanner,
+  saveAdminLawyerHeroBanner,
+} from "@/server/services/lawyer-banner-service";
+
+const lawyerBannerSchema = z.object({
+  badge: z.string().trim().min(2).max(100),
+  heading: z.string().trim().min(2).max(160),
+  highlightedHeading: z.string().trim().min(2).max(160),
+  description: z.string().trim().min(10).max(500),
+  imageUrl: z.string().trim().max(300).optional(),
+  imageFileId: z.string().trim().max(120).nullable().optional(),
+  primaryButtonText: z.string().trim().min(2).max(60),
+  secondaryButtonText: z.string().trim().min(2).max(60),
+  published: z.boolean(),
+});
 
 const lawyerDecisionSchema = z.object({
   decision: z.enum(["APPROVED", "CHANGES_REQUESTED", "REJECTED", "SUSPENDED", "REOPEN_REVIEW", "REACTIVATE"]),
@@ -31,6 +47,17 @@ function sp(request: Request) {
 export async function handleLawyerAdminApi(request: Request, path: string[], method: string): Promise<unknown> {
   const [a, b, c, d, e] = path;
   if (a !== "admin" || b !== "lawyers") return undefined;
+
+  if (c === "banner" && !d && method === "GET") {
+    await requireAdmin();
+    return getAdminLawyerHeroBanner();
+  }
+
+  if (c === "banner" && !d && method === "PUT") {
+    await requireAdmin();
+    const body = await readJson(request, lawyerBannerSchema);
+    return saveAdminLawyerHeroBanner(body);
+  }
 
   if (c === "overview" && !d && method === "GET") {
     await requireAdmin();

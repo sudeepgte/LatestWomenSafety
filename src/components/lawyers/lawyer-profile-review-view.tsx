@@ -19,6 +19,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { WEEKDAYS } from "@/lib/locations";
+import { ALL_LAWYER_DOC_SLOTS } from "@/lib/lawyer-profile";
 
 export type LawyerReviewDraftData = {
   profile: {
@@ -43,8 +44,9 @@ export type LawyerReviewDraftData = {
     reviewedAt: string | null;
     documents: Array<{
       id: string;
-      category: string;
-      file: { id: string; originalName: string; mimeType: string; createdAt: string };
+      kind?: string;
+      category?: string;
+      file: { id: string; fileName?: string; originalName?: string; mimeType: string; createdAt: string };
     }>;
     history: Array<{
       id: string;
@@ -113,6 +115,11 @@ export function LawyerProfileReviewView({
   const blockedDates = Array.isArray(consultation.blockedDates)
     ? (consultation.blockedDates as string[])
     : [];
+  const customLabels =
+    pd.documents && typeof pd.documents.customLabels === "object" && pd.documents.customLabels
+      ? (pd.documents.customLabels as Record<string, string>)
+      : {};
+  const chamberPhotoIds = Array.isArray(personal.chamberPhotoIds) ? (personal.chamberPhotoIds as string[]) : [];
 
   const bioText = (typeof practice.bio === "string" && practice.bio) || p?.bio || "";
   const isLongBio = bioText.length > 280;
@@ -294,7 +301,7 @@ export function LawyerProfileReviewView({
               <IndianRupee className="h-4 w-4 text-[#F43F5E]" />
               Consultation Modes &amp; Fees
             </h3>
-            <button type="button" onClick={() => onEditStep(5)} className="text-xs font-semibold text-[#E11D48] hover:underline">
+            <button type="button" onClick={() => onEditStep(3)} className="text-xs font-semibold text-[#E11D48] hover:underline">
               Edit Section
             </button>
           </div>
@@ -358,7 +365,7 @@ export function LawyerProfileReviewView({
               <Wallet className="h-4 w-4 text-[#F43F5E]" />
               Payout &amp; Verification Documents
             </h3>
-            <button type="button" onClick={() => onEditStep(6)} className="text-xs font-semibold text-[#E11D48] hover:underline">
+            <button type="button" onClick={() => onEditStep(5)} className="text-xs font-semibold text-[#E11D48] hover:underline">
               Edit Section
             </button>
           </div>
@@ -375,37 +382,57 @@ export function LawyerProfileReviewView({
 
           <div className="space-y-2">
             {(data.verification?.documents || []).length > 0 ? (
-              data.verification!.documents.map((doc) => (
-                <div key={doc.id} className="flex items-center justify-between gap-2 rounded-xl border border-line px-3 py-2 text-xs">
-                  <div className="min-w-0 flex items-center gap-2">
-                    <FileText className="h-4 w-4 shrink-0 text-[#F43F5E]" />
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold text-[#0F172A]">{doc.file.originalName}</p>
-                      <p className="text-[11px] text-[#64748B]">{doc.category.replaceAll("_", " ")}</p>
+              data.verification!.documents.map((doc) => {
+                const rawKind = doc.kind || doc.category || "document";
+                const slotLabel =
+                  customLabels[rawKind] ||
+                  ALL_LAWYER_DOC_SLOTS.find((s) => s.kind === rawKind)?.label ||
+                  rawKind.replaceAll("_", " ");
+                const fileName = doc.file.fileName || doc.file.originalName || "Document";
+                return (
+                  <div key={doc.id} className="flex items-center justify-between gap-2 rounded-xl border border-line px-3 py-2 text-xs">
+                    <div className="min-w-0 flex items-center gap-2">
+                      <FileText className="h-4 w-4 shrink-0 text-[#F43F5E]" />
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-[#0F172A]">{fileName}</p>
+                        <p className="text-[11px] text-[#64748B]">{slotLabel}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <a
+                        href={`/api/files/${doc.file.id}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0F172A] hover:text-[#F43F5E]"
+                      >
+                        <ExternalLink className="h-3 w-3" /> Preview
+                      </a>
+                      <a
+                        href={`/api/files/${doc.file.id}?download=1`}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#E11D48] hover:underline"
+                      >
+                        <Download className="h-3 w-3" /> Download
+                      </a>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <a
-                      href={`/api/files/${doc.file.id}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0F172A] hover:text-[#F43F5E]"
-                    >
-                      <ExternalLink className="h-3 w-3" /> Preview
-                    </a>
-                    <a
-                      href={`/api/files/${doc.file.id}?download=1`}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#E11D48] hover:underline"
-                    >
-                      <Download className="h-3 w-3" /> Download
-                    </a>
-                  </div>
-                </div>
-              ))
+                );
+              })
             ) : (
               <p className="text-xs text-[#64748B]">No verification documents uploaded yet.</p>
             )}
           </div>
+          {chamberPhotoIds.length > 0 ? (
+            <div className="border-t border-line pt-3 space-y-2">
+              <p className="text-xs font-bold text-[#0F172A]">Chamber / Office Gallery ({chamberPhotoIds.length})</p>
+              <div className="flex flex-wrap gap-2">
+                {chamberPhotoIds.map((pid) => (
+                  <a key={pid} href={`/api/files/${pid}`} target="_blank" rel="noreferrer">
+                    <img src={`/api/files/${pid}`} alt="Chamber gallery" className="h-14 w-14 rounded-lg border border-line object-cover" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </article>
       </div>
 
@@ -416,7 +443,7 @@ export function LawyerProfileReviewView({
             <ShieldCheck className="h-4 w-4 text-[#F43F5E]" />
             Professional Declarations
           </h3>
-          <button type="button" onClick={() => onEditStep(6)} className="text-xs font-semibold text-[#E11D48] hover:underline">
+          <button type="button" onClick={() => onEditStep(5)} className="text-xs font-semibold text-[#E11D48] hover:underline">
             Edit Section
           </button>
         </div>

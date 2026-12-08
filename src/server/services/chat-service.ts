@@ -122,11 +122,11 @@ async function providerPeerPairKey(conversation: {
   return `${conversation.module}:${ids[0]}:${ids[1]}`;
 }
 
-async function openOrCreateProviderConversation(
+export async function openOrCreateProviderConversation(
   module: "DOCTORS" | "LAWYERS",
   userId: string,
   peerUserId: string,
-) {
+): Promise<Awaited<ReturnType<typeof prisma.conversation.upsert>>> {
   if (userId === peerUserId) {
     throw new AppError("You cannot start a conversation with yourself.", 400, "INVALID_PARTICIPANT");
   }
@@ -143,6 +143,21 @@ async function openOrCreateProviderConversation(
   });
 
   if (bookings.length === 0) {
+    if (module !== "LAWYERS") {
+      // Check if this is an authorized LAWYERS consultation
+      const lawyerBooking = await prisma.booking.findFirst({
+        where: {
+          module: "LAWYERS",
+          OR: [
+            { providerId: userId, memberId: peerUserId },
+            { providerId: peerUserId, memberId: userId },
+          ],
+        },
+      });
+      if (lawyerBooking) {
+        return openOrCreateProviderConversation("LAWYERS", userId, peerUserId);
+      }
+    }
     throw new AppError("No authorized consultation exists with this user.", 403, "FORBIDDEN");
   }
 

@@ -366,6 +366,14 @@ export default async function DashboardPage() {
                         >
                           {booking.status}
                         </span>
+                        {isLawyer && booking.status === "CONFIRMED" ? (
+                          <Link
+                            href={`/messages?with=${booking.providerId}`}
+                            className="rounded-lg bg-[#fff1f2] border border-[#fecdd3] px-2.5 py-1 text-[11px] font-bold text-[#e11d48] hover:bg-[#ffe4e6] transition"
+                          >
+                            Chat With Lawyer
+                          </Link>
+                        ) : null}
                         <Link
                           href={detailHref}
                           className="rounded-lg border border-[#e2e8f0] px-2.5 py-1 text-[11px] font-bold text-[#0f172a] hover:bg-[#f8fafc] transition"

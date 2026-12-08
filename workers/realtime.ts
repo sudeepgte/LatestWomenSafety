@@ -1,16 +1,27 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { Server } from "socket.io";
+import { checkDatabaseHealth } from "../src/server/database/prisma";
 import { prisma } from "../src/server/database/prisma";
 import { hashSecret } from "../src/lib/secrets";
-import { closeRedis } from "../src/server/redis/client";
+import { checkRedisHealth, closeRedis } from "../src/server/redis/client";
 import { subscribeDoctorAvailability, subscribeUserEvents } from "../src/server/redis/pubsub";
 
 const port = Number(process.env.REALTIME_PORT || 3001);
-const httpServer = createServer((req, res) => {
+const httpServer = createServer(async (req, res) => {
   if (req.url === "/health") {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ok: true }));
+    const [db, redis] = await Promise.all([checkDatabaseHealth(2000), checkRedisHealth(1500)]);
+    const ok = db.ok;
+    res.writeHead(ok ? 200 : 503, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({
+        ok,
+        status: !ok ? "unavailable" : !redis.configured || redis.ok ? "ok" : "degraded",
+        service: "fight-d-fear-realtime",
+        database: db,
+        redis,
+      }),
+    );
     return;
   }
   res.writeHead(404);
@@ -232,6 +243,14 @@ subscribeDoctorAvailability((snapshot) => {
   io.emit("doctor:availability", snapshot);
 });
 
-httpServer.listen(port, () => console.log(`Realtime server listening on ${port}`));
+httpServer.on("error", (error: NodeJS.ErrnoException) => {
+  if (error.code === "EADDRINUSE") {
+    console.error(`[realtime] Port ${port} is already in use. Skipping duplicate instance.`);
+    process.exit(0);
+  }
+  console.error(`[realtime] Server error: ${error.message}`);
+  process.exit(1);
+});
+httpServer.listen(port, () => console.log(`[realtime] Realtime server listening on ${port}`));
 process.once("SIGINT", () => void closeRedis().finally(() => process.exit(0)));
 process.once("SIGTERM", () => void closeRedis().finally(() => process.exit(0)));

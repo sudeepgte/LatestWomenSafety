@@ -1,99 +1,35 @@
-import Link from "next/link";
 import { requireCompletedLawyerProfile } from "@/server/auth/page-guard";
-import { LawyerDashboardShell } from "@/components/lawyers/lawyer-dashboard-shell";
+import { LawyerServerShell } from "@/components/lawyers/lawyer-server-shell";
 import { providerConsultations } from "@/server/services/lawyer-service";
-import { formatWhen } from "@/lib/time";
-import { formatPaise } from "@/lib/money";
+import { LawyerConsultationsView } from "@/components/lawyers/lawyer-consultations-view";
+import { prisma } from "@/server/database/prisma";
 
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Lawyer Consultations | Fight D Fear",
+  title: "Consultations | Lawyer Portal | Fight D Fear",
 };
-
-function modeDisplay(mode: string | null) {
-  if (mode === "ONLINE") return "Video";
-  if (mode === "IN_PERSON") return "In-Person";
-  return mode || "Video";
-}
 
 export default async function LawyerConsultationsPage() {
   const user = await requireCompletedLawyerProfile();
   const consultations = await providerConsultations(user.id);
 
   return (
-    <LawyerDashboardShell
-      user={user}
-      headerTitle="Consultation History"
-      breadcrumbs={[{ label: "Lawyer Portal", href: "/lawyer/dashboard" }, { label: "Consultations" }]}
-    >
-      <div className="space-y-6">
-        <div>
-          <p className="text-xs font-bold tracking-[0.16em] text-[var(--primary-button)] uppercase">Workspace</p>
-          <h1 className="mt-1 text-3xl font-black text-[var(--navy)]">Consultation History</h1>
-          <p className="mt-2 text-sm text-muted">
-            Verified record of all scheduled, active, and completed legal consultations.
-          </p>
-        </div>
-
-        <div className="surface rounded-2xl border border-line overflow-x-auto">
-          {consultations.length === 0 ? (
-            <div className="p-12 text-center text-xs text-muted">
-              No consultations recorded yet. Consultations appear here once booked by users.
-            </div>
-          ) : (
-            <table className="data-table min-w-[760px]">
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Amount</th>
-                  <th>Client Notes</th>
-                  <th>Status</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {consultations.map((c) => {
-                  const notesText = c.notes || c.legalMatter?.description || "No additional notes";
-                  const typeLabel = c.legalMatter?.category || "Consultation";
-                  return (
-                    <tr key={c.id}>
-                      <td className="whitespace-nowrap text-xs font-medium text-[var(--navy)]">
-                        {formatWhen(c.startsAt)}
-                      </td>
-                      <td className="whitespace-nowrap text-xs font-bold text-[var(--navy)]">
-                        {c.amountMinor > 0 ? formatPaise(c.amountMinor) : "Free (₹0)"}
-                      </td>
-                      <td className="text-xs text-[var(--text-dark)] max-w-md">
-                        <span className="font-semibold text-[var(--navy)]">
-                          [Mode: {modeDisplay(c.mode)}] [Type: {typeLabel}]
-                        </span>{" "}
-                        – {notesText}
-                        <p className="text-[11px] text-muted mt-0.5">Client: {c.member.name}</p>
-                      </td>
-                      <td>
-                        <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-bold text-slate-700 whitespace-nowrap">
-                          {c.status.replaceAll("_", " ")}
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap">
-                        <div className="flex items-center gap-2 text-xs">
-                          <Link
-                            href={c.legalMatter ? `/lawyer/dashboard/legal-matters/${c.legalMatter.id}` : `/lawyer/dashboard/appointments?q=${encodeURIComponent(c.id)}`}
-                            className="rounded-lg bg-[var(--rose-soft)] px-3 py-1.5 font-bold text-[var(--primary-button)] hover:bg-rose-100"
-                          >
-                            View Details
-                          </Link>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
-    </LawyerDashboardShell>
+    <LawyerServerShell user={user} headerTitle="Consultations">
+      <LawyerConsultationsView
+        rows={consultations.map((c) => ({
+          id: c.id,
+          startsAtIso: c.startsAt.toISOString(),
+          endsAtIso: c.endsAt.toISOString(),
+          status: c.status,
+          mode: c.mode,
+          amountMinor: c.amountMinor,
+          memberName: c.member.name,
+          typeLabel: c.legalMatter?.category || "Legal Consultation",
+          notesText: c.notes || c.legalMatter?.description || "No additional notes",
+          matterId: c.legalMatter?.id || null,
+        }))}
+      />
+    </LawyerServerShell>
   );
 }

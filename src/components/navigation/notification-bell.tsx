@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   Bell,
@@ -44,8 +44,11 @@ function NotificationIcon({ type }: { type: string }) {
   return <Star className="h-4 w-4 shrink-0 text-[#0F172A]" />;
 }
 
-export function NotificationBell() {
+export function NotificationBell({ notificationsHref }: { notificationsHref?: string } = {}) {
+  const pathname = usePathname();
   const router = useRouter();
+  const resolvedNotificationsHref =
+    notificationsHref || (pathname?.startsWith("/lawyer") ? "/lawyer/dashboard/notifications" : "/notifications");
   const queryClient = useQueryClient();
   const push = useToasts((state) => state.push);
 
@@ -299,7 +302,7 @@ export function NotificationBell() {
           )}
 
           <Link
-            href="/notifications"
+            href={resolvedNotificationsHref}
             className="mt-2 block border-t border-[#E2E8F0] px-2 pt-2 text-center text-xs font-bold text-[#F43F5E] transition hover:text-[#E11D48] hover:underline"
             onClick={() => {
               setConfirmClear(false);

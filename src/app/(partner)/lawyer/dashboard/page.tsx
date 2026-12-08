@@ -1,6 +1,6 @@
 import { requirePageUser } from "@/server/auth/page-guard";
 import { lawyerPracticeSummary, lawyerVerification, getLawyerOnlineStatus } from "@/server/services/lawyer-service";
-import { DashboardShell } from "@/components/layout/dashboard-shell";
+import { LawyerPortalShell } from "@/components/lawyers/lawyer-portal-shell";
 import { ROLE_LABELS } from "@/config/status";
 import { LAWYER_LOCKED_WHEN_NOT_APPROVED, lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
 import { VerificationBanner } from "@/components/common/status-badge";
@@ -8,8 +8,7 @@ import { LawyerStatusPopups } from "@/components/lawyers/lawyer-status-popups";
 import { LawyerAvailabilityToggle } from "@/components/lawyers/lawyer-availability-toggle";
 import { LawyerDashboardView } from "@/components/lawyers/lawyer-dashboard-view";
 import { prisma } from "@/server/database/prisma";
-import { isLawyerProfileComplete, isLawyerWorkspaceUnlocked, type LawyerProfileInput } from "@/lib/lawyer-profile";
-import { LawyerVerificationSync } from "@/components/lawyers/lawyer-verification-sync";
+import { isLawyerProfileComplete } from "@/lib/lawyer-profile";
 
 export const dynamic = "force-dynamic";
 
@@ -31,13 +30,7 @@ export default async function LawyerDashboard() {
     }),
   ]);
 
-  const check = isLawyerProfileComplete(profile as LawyerProfileInput | null);
-  const isApproved = verification?.status === "APPROVED" && user.status === "ACTIVE";
-  const unlocked = isLawyerWorkspaceUnlocked({
-    profile: profile as LawyerProfileInput | null,
-    verificationStatus: verification?.status,
-    userStatus: user.status,
-  });
+  const check = isLawyerProfileComplete(profile as Parameters<typeof isLawyerProfileComplete>[0]);
   const pd = (profile?.professionalData as Record<string, unknown> | null) || {};
   const personal = (pd.personal as Record<string, unknown> | undefined) || {};
   const avatarUrl =
@@ -56,18 +49,23 @@ export default async function LawyerDashboard() {
     timeZone: "Asia/Kolkata",
   }).format(new Date());
 
-  const completionPct = Math.max(
-    10,
-    Math.round(((9 - Math.min(8, check.missing.length)) / 9) * 100),
-  );
+  const isApproved = verification?.status === "APPROVED" && user.status === "ACTIVE";
+  const unlocked = isApproved;
+  const effectiveProfileComplete = check.complete || isApproved;
+  const completionPct = effectiveProfileComplete
+    ? 100
+    : Math.max(
+        10,
+        Math.round(((9 - Math.min(8, check.missing.length)) / 9) * 100),
+      );
 
   return (
-    <DashboardShell
+    <LawyerPortalShell
       homeHref="/lawyer/dashboard"
       name={user.name}
       roleLabel={ROLE_LABELS.LAWYER || "Lawyer Partner"}
       sidebarRoleLabel={specialization}
-      brandSubtitle="Lawyer Portal"
+      brandSubtitle="LAWYER PORTAL"
       avatarUrl={avatarUrl}
       links={lawyerNav}
       groups={lawyerNavGroups}
@@ -76,23 +74,32 @@ export default async function LawyerDashboard() {
       autoBreadcrumb
       headerTitle="Legal Practice Command Centre"
       profileHref="/lawyer/profile-completion"
+      logoutRedirect="/lawyer/login?signedOut=1"
+      statusSummary={{
+        isApproved,
+        verificationStatus: verification?.status || "DRAFT",
+        completionPct,
+        online: onlineState.manualOnline,
+      }}
       headerExtra={
         unlocked ? (
           <LawyerAvailabilityToggle initialOnline={onlineState.manualOnline} />
         ) : undefined
       }
     >
-      <LawyerVerificationSync unlocked={unlocked} />
       <LawyerStatusPopups
-        profileComplete={check.complete}
-        verificationStatus={verification?.status}
+        profileComplete={effectiveProfileComplete}
+        verificationStatus={user.status === "SUSPENDED" ? "SUSPENDED" : verification?.status}
         reviewNote={verification?.reviewNote}
         approvalPopupSeen={approvalPopupSeen}
       />
 
       {!isApproved ? (
         <div className="mb-5">
-          <VerificationBanner status={verification?.status} note={verification?.reviewNote} />
+          <VerificationBanner
+            status={user.status === "SUSPENDED" ? "SUSPENDED" : verification?.status}
+            note={verification?.reviewNote}
+          />
         </div>
       ) : null}
 
@@ -101,9 +108,9 @@ export default async function LawyerDashboard() {
           name: user.name,
           specialization,
           avatarUrl,
-          verificationStatus: verification?.status || "DRAFT",
+          verificationStatus: user.status === "SUSPENDED" ? "SUSPENDED" : verification?.status || "DRAFT",
           isApproved,
-          profileComplete: check.complete,
+          profileComplete: effectiveProfileComplete,
           completionPct,
           online: onlineState.manualOnline,
         }}
@@ -158,6 +165,6 @@ export default async function LawyerDashboard() {
           readAt: n.readAt ? n.readAt.toISOString() : null,
         }))}
       />
-    </DashboardShell>
+    </LawyerPortalShell>
   );
 }

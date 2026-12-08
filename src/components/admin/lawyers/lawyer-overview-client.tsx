@@ -30,6 +30,7 @@ import {
   LawyerVerificationBadge,
   LegalMatterStatusBadge,
 } from "@/components/admin/lawyers/lawyer-shared-ui";
+import { LawyerBannerAdminCard } from "@/components/admin/lawyers/lawyer-banner-admin-card";
 
 const RANGE_OPTIONS = [
   { key: "today", label: "Today" },
@@ -598,6 +599,9 @@ export function LawyerOverviewClient({ initialData }: { initialData: LawyerOverv
           )}
         </article>
       </section>
+
+      {/* Dynamic Hero Banner CMS */}
+      <LawyerBannerAdminCard />
 
       {/* Workspace Quick Navigation */}
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
