@@ -12,7 +12,9 @@ import {
   Scale,
   Dumbbell,
   Users,
+  AlertTriangle,
 } from "lucide-react";
+import { DatabaseRetryButton } from "@/components/marketing/database-retry-button";
 
 export function AuthRequiredDiscoveryModal({
   isOpen,
@@ -94,7 +96,13 @@ export function AuthRequiredDiscoveryModal({
   );
 }
 
-export function ProtectedDiscoverySection({ isAuthenticated }: { isAuthenticated: boolean }) {
+export function ProtectedDiscoverySection({
+  isAuthenticated,
+  authUnavailable = false,
+}: {
+  isAuthenticated: boolean;
+  authUnavailable?: boolean;
+}) {
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedService, setSelectedService] = useState("Verified Specialists");
 
@@ -127,7 +135,13 @@ export function ProtectedDiscoverySection({ isAuthenticated }: { isAuthenticated
                 Every practitioner undergoes rigorous credential and license verification before clinical onboarding.
               </p>
             </div>
-            {isAuthenticated ? (
+            {authUnavailable ? (
+              <div className="inline-flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>Session verification temporarily unavailable.</span>
+                <DatabaseRetryButton label="Retry" />
+              </div>
+            ) : isAuthenticated ? (
               <Link
                 href="/doctors"
                 className="inline-flex items-center text-sm font-bold text-[#f43f5e] hover:text-[#e11d48]"
@@ -171,7 +185,13 @@ export function ProtectedDiscoverySection({ isAuthenticated }: { isAuthenticated
               </div>
 
               <div className="mt-6 pt-4 border-t border-[#e2e8f0]">
-                {isAuthenticated ? (
+                {authUnavailable ? (
+              <div className="inline-flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>Session verification temporarily unavailable.</span>
+                <DatabaseRetryButton label="Retry" />
+              </div>
+            ) : isAuthenticated ? (
                   <Link
                     href="/doctors"
                     className="inline-flex w-full items-center justify-center rounded-xl bg-[#f43f5e] py-2.5 text-xs font-bold text-white hover:bg-[#e11d48] transition"
@@ -215,7 +235,13 @@ export function ProtectedDiscoverySection({ isAuthenticated }: { isAuthenticated
               </div>
 
               <div className="mt-6 pt-4 border-t border-[#e2e8f0]">
-                {isAuthenticated ? (
+                {authUnavailable ? (
+              <div className="inline-flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>Session verification temporarily unavailable.</span>
+                <DatabaseRetryButton label="Retry" />
+              </div>
+            ) : isAuthenticated ? (
                   <Link
                     href="/lawyers"
                     className="inline-flex w-full items-center justify-center rounded-xl bg-[#f43f5e] py-2.5 text-xs font-bold text-white hover:bg-[#e11d48] transition"
@@ -259,7 +285,13 @@ export function ProtectedDiscoverySection({ isAuthenticated }: { isAuthenticated
               </div>
 
               <div className="mt-6 pt-4 border-t border-[#e2e8f0]">
-                {isAuthenticated ? (
+                {authUnavailable ? (
+              <div className="inline-flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>Session verification temporarily unavailable.</span>
+                <DatabaseRetryButton label="Retry" />
+              </div>
+            ) : isAuthenticated ? (
                   <Link
                     href="/fitness"
                     className="inline-flex w-full items-center justify-center rounded-xl bg-[#f43f5e] py-2.5 text-xs font-bold text-white hover:bg-[#e11d48] transition"

@@ -3,10 +3,9 @@ import { redirect } from "next/navigation";
 import { CircleCheck, FileText, ShieldAlert } from "lucide-react";
 import { requirePageUser } from "@/server/auth/page-guard";
 import { prisma } from "@/server/database/prisma";
-import { ROLE_LABELS } from "@/config/status";
-import { DashboardShell } from "@/components/layout/dashboard-shell";
+import { LawyerServerShell } from "@/components/lawyers/lawyer-server-shell";
 import { VerificationBanner } from "@/components/common/status-badge";
-import { LAWYER_LOCKED_WHEN_NOT_APPROVED, lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
+import { LawyerVerificationLiveSync } from "@/components/lawyers/lawyer-verification-live-sync";
 import { isLawyerProfileComplete } from "@/lib/lawyer-profile";
 
 export const dynamic = "force-dynamic";
@@ -46,16 +45,8 @@ export default async function LawyerVerificationStatusPage() {
   ] as const;
 
   return (
-    <DashboardShell
-      homeHref="/lawyer/dashboard"
-      brandSubtitle="Lawyer Portal"
-      name={user.name}
-      roleLabel={ROLE_LABELS.LAWYER || "Lawyer Partner"}
-      avatarUrl={avatarUrl}
-      links={lawyerNav}
-      groups={lawyerNavGroups}
-      lockedHrefs={LAWYER_LOCKED_WHEN_NOT_APPROVED}
-    >
+    <LawyerServerShell user={user} headerTitle="Verification Status">
+      <LawyerVerificationLiveSync />
       <section className="space-y-6">
         <div>
           <p className="text-xs font-bold tracking-[0.16em] text-[var(--primary-button)] uppercase">Credential Review</p>
@@ -144,6 +135,6 @@ export default async function LawyerVerificationStatusPage() {
           </article>
         </div>
       </section>
-    </DashboardShell>
+    </LawyerServerShell>
   );
 }

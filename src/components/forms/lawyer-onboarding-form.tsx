@@ -11,6 +11,10 @@ import {
   ChevronRight,
   Clock3,
   Edit3,
+  Eye,
+  FileCheck2,
+  FileText,
+  ImagePlus,
   IndianRupee,
   Loader2,
   Plus,
@@ -18,6 +22,7 @@ import {
   Scale,
   Send,
   ShieldCheck,
+  Star,
   Trash2,
   Upload,
   UserCheck,
@@ -29,16 +34,23 @@ import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
 import { LANGUAGE_OPTIONS, WEEKDAYS } from "@/lib/locations";
 import { ClinicMapPicker } from "@/components/doctors/clinic-map-picker";
+import {
+  LAWYER_CONDITIONAL_DOC_SLOTS,
+  LAWYER_MANDATORY_DOC_SLOTS,
+  LAWYER_OPTIONAL_DOC_SLOTS,
+  validateCustomLanguageInput,
+  validateLawyerFeeInput,
+  type LawyerDocumentSlot,
+} from "@/lib/lawyer-profile";
 
 const WIZARD_STEPS = [
-  { id: "identity", short: "Identity & Enrollment", description: "Advocate details, headshot, State Bar Council & languages", icon: UserCheck },
+  { id: "identity", short: "Identity & Enrollment", description: "Advocate details, headshot, Bar Council ID & languages", icon: UserCheck },
   { id: "expertise", short: "Legal Expertise", description: "Practice areas, experience, courts & professional bio", icon: Scale },
   { id: "chamber", short: "Chamber & Location", description: "Office address, 6-digit PIN code & chamber facilities", icon: Building2 },
-  { id: "modes", short: "Consultation Modes", description: "Select Online Video/Chat and/or In-Person visits", icon: Video },
+  { id: "modes_fees", short: "Consultation Modes & Fees", description: "Select consultation modes and configure session fees", icon: IndianRupee },
   { id: "availability", short: "Availability & Timings", description: "Weekly working hours, breaks & blocked dates", icon: Clock3 },
-  { id: "fees", short: "Consultation Fees", description: "Configure fees for your enabled consultation modes", icon: IndianRupee },
   { id: "payout", short: "Payout & Declarations", description: "Bank/UPI payout details & statutory declarations", icon: Wallet },
-  { id: "review", short: "Review & Submit", description: "Verify all entered details before submitting for Admin approval", icon: ShieldCheck },
+  { id: "review", short: "Documents & Review", description: "Verification documents, chamber gallery & final submission", icon: ShieldCheck },
 ] as const;
 
 const STEPS = WIZARD_STEPS.map((s) => s.short);
@@ -73,17 +85,24 @@ const CHAMBER_FACILITIES = [
   "Air-Conditioned Office",
 ] as const;
 
-const STATE_BAR_COUNCILS = [
-  "Bar Council of Maharashtra & Goa",
-  "Bar Council of Delhi",
-  "Bar Council of Karnataka",
-  "Bar Council of Tamil Nadu & Puducherry",
-  "Bar Council of Uttar Pradesh",
-  "Bar Council of West Bengal",
-  "Bar Council of Gujarat",
-  "Bar Council of Kerala",
-  "Other State Bar Council",
-] as const;
+type UploadedVerificationDoc = {
+  id: string;
+  fileId: string;
+  kind: string;
+  fileName: string;
+  sizeBytes?: number;
+  mimeType?: string;
+  status?: string;
+};
+
+type GalleryImageItem = {
+  fileId: string;
+  fileName?: string;
+  caption?: string;
+  cover?: boolean;
+};
+
+const MAX_CHAMBER_GALLERY_IMAGES = 10;
 
 type DaySlot = { startTime: string; endTime: string };
 type DaySchedule = { day: string; enabled: boolean; slots: DaySlot[] };
@@ -106,6 +125,13 @@ type DraftResponse = {
   verification?: {
     status?: string;
     reviewNote?: string | null;
+    documents?: Array<{
+      id: string;
+      kind?: string;
+      category?: string;
+      fileId?: string;
+      file?: { id: string; fileName?: string; originalName?: string; mimeType?: string; sizeBytes?: number };
+    }>;
   } | null;
   user?: { name: string; email: string; phone?: string | null } | null;
 };
@@ -157,11 +183,24 @@ export function LawyerOnboardingForm({
   const [whatsapp, setWhatsapp] = useState("");
   const [sameAsPhone, setSameAsPhone] = useState(false);
   const [barCouncilId, setBarCouncilId] = useState("");
-  const [stateBarCouncil, setStateBarCouncil] = useState<string>(STATE_BAR_COUNCILS[0]);
+  const [legacyStateBarCouncil, setLegacyStateBarCouncil] = useState<string>("");
   const [experienceYears, setExperienceYears] = useState("0");
   const [languages, setLanguages] = useState<string[]>(["English", "Hindi"]);
+  const [showCustomLangInput, setShowCustomLangInput] = useState(false);
+  const [customLangInput, setCustomLangInput] = useState("");
+  const [customLangError, setCustomLangError] = useState<string | null>(null);
   const [avatarFileId, setAvatarFileId] = useState("");
   const [chamberPhotoIds, setChamberPhotoIds] = useState<string[]>([]);
+  const [galleryImages, setGalleryImages] = useState<GalleryImageItem[]>([]);
+  const [galleryDragOver, setGalleryDragOver] = useState(false);
+  const [galleryPreviewUrl, setGalleryPreviewUrl] = useState<string | null>(null);
+  const [uploadedDocs, setUploadedDocs] = useState<UploadedVerificationDoc[]>([]);
+  const [uploadingDocKind, setUploadingDocKind] = useState<string | null>(null);
+  const [dragOverDocKind, setDragOverDocKind] = useState<string | null>(null);
+  const [showAddCustomDoc, setShowAddCustomDoc] = useState(false);
+  const [customDocTitle, setCustomDocTitle] = useState("");
+  const [customDocError, setCustomDocError] = useState<string | null>(null);
+  const [customDocLabels, setCustomDocLabels] = useState<Record<string, string>>({});
 
   // Step 2: Legal Expertise & Profile
   const [practiceAreas, setPracticeAreas] = useState<string[]>(["Domestic Violence & POCSO"]);
@@ -229,6 +268,21 @@ export function LawyerOnboardingForm({
       if (data.verification) {
         setVerificationStatus(data.verification.status || "DRAFT");
         setReviewNote(data.verification.reviewNote || null);
+        if (Array.isArray(data.verification.documents)) {
+          setUploadedDocs(
+            data.verification.documents
+              .filter((d) => d.file?.id)
+              .map((d) => ({
+                id: d.id,
+                fileId: d.file!.id,
+                kind: d.kind || d.category || "other",
+                fileName: d.file!.fileName || d.file!.originalName || "Document",
+                sizeBytes: d.file!.sizeBytes,
+                mimeType: d.file!.mimeType,
+                status: data.verification?.status === "APPROVED" ? "VERIFIED" : data.verification?.status === "CHANGES_REQUESTED" ? "CHANGES_REQUIRED" : data.verification?.status === "REJECTED" ? "REJECTED" : data.verification?.status === "PENDING_REVIEW" ? "PENDING_VERIFICATION" : "UPLOADED",
+              })),
+          );
+        }
       }
       if (data.profile) {
         const prof = data.profile;
@@ -249,10 +303,24 @@ export function LawyerOnboardingForm({
         if (typeof personal.whatsapp === "string") setWhatsapp(personal.whatsapp);
         if (typeof personal.avatarFileId === "string") setAvatarFileId(personal.avatarFileId);
         if (Array.isArray(personal.languages) && personal.languages.length > 0) setLanguages(personal.languages as string[]);
-        if (Array.isArray(personal.chamberPhotoIds)) setChamberPhotoIds(personal.chamberPhotoIds as string[]);
+        if (Array.isArray(personal.galleryImages) && personal.galleryImages.length > 0) {
+          const imgs = personal.galleryImages as GalleryImageItem[];
+          setGalleryImages(imgs);
+          setChamberPhotoIds(imgs.map((g) => g.fileId));
+        } else if (Array.isArray(personal.chamberPhotoIds)) {
+          const ids = personal.chamberPhotoIds as string[];
+          setChamberPhotoIds(ids);
+          setGalleryImages(ids.map((fid, i) => ({ fileId: fid, cover: i === 0 })));
+        }
 
         const enrollment = (pd.enrollment as Record<string, unknown> | undefined) || {};
-        if (typeof enrollment.stateBarCouncil === "string" && enrollment.stateBarCouncil) setStateBarCouncil(enrollment.stateBarCouncil);
+        if (typeof enrollment.stateBarCouncil === "string" && enrollment.stateBarCouncil) {
+          setLegacyStateBarCouncil(enrollment.stateBarCouncil);
+        }
+        const docsMeta = (pd.documents as Record<string, unknown> | undefined) || {};
+        if (docsMeta.customLabels && typeof docsMeta.customLabels === "object") {
+          setCustomDocLabels(docsMeta.customLabels as Record<string, string>);
+        }
 
         const practice = (pd.practice as Record<string, unknown> | undefined) || {};
         if (Array.isArray(practice.areas) && practice.areas.length > 0) setPracticeAreas(practice.areas as string[]);
@@ -349,6 +417,110 @@ export function LawyerOnboardingForm({
     return res.id;
   }
 
+  async function handleDocumentUpload(kind: string, file: File, customTitle?: string) {
+    const allowedMimes = ["application/pdf", "image/jpeg", "image/png"];
+    if (!allowedMimes.includes(file.type)) {
+      push("Upload a PDF, JPG, JPEG, or PNG file.", "err");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      push("Document must be 5 MB or smaller.", "err");
+      return;
+    }
+    setUploadingDocKind(kind);
+    try {
+      // Remove previous document for same slot if replacing
+      const existing = uploadedDocs.find((d) => d.kind === kind);
+      if (existing) {
+        await api(`/api/lawyer/provider/documents/${existing.fileId}`, { method: "DELETE" }).catch(() => undefined);
+      }
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("purpose", "verification");
+      fd.append("kind", kind);
+      fd.append("visibility", "PRIVATE");
+      const res = await api<{ id: string; fileName: string }>("/api/uploads", { method: "POST", body: fd });
+      const newDoc: UploadedVerificationDoc = {
+        id: res.id,
+        fileId: res.id,
+        kind,
+        fileName: res.fileName || file.name,
+        sizeBytes: file.size,
+        mimeType: file.type,
+        status: "UPLOADED",
+      };
+      setUploadedDocs((prev) => [...prev.filter((d) => d.kind !== kind), newDoc]);
+      if (customTitle) {
+        setCustomDocLabels((prev) => ({ ...prev, [kind]: customTitle }));
+      }
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next[`doc_${kind}`];
+        return next;
+      });
+      push("Verification document uploaded.", "ok");
+    } catch (error) {
+      push(error instanceof Error ? error.message : "Could not upload document.", "err");
+    } finally {
+      setUploadingDocKind(null);
+    }
+  }
+
+  async function handleDeleteDocument(fileId: string) {
+    try {
+      await api(`/api/lawyer/provider/documents/${fileId}`, { method: "DELETE" });
+      setUploadedDocs((prev) => prev.filter((d) => d.fileId !== fileId));
+      push("Document removed.", "ok");
+    } catch (error) {
+      push(error instanceof Error ? error.message : "Could not remove document.", "err");
+    }
+  }
+
+  async function handleGalleryFilesUpload(fileList: FileList) {
+    const files = Array.from(fileList);
+    if (galleryImages.length + files.length > MAX_CHAMBER_GALLERY_IMAGES) {
+      push(`You can upload up to ${MAX_CHAMBER_GALLERY_IMAGES} chamber gallery images.`, "err");
+      return;
+    }
+    setUploadingChamber(true);
+    try {
+      const added: GalleryImageItem[] = [];
+      for (const f of files) {
+        const id = await uploadImage(f, "lawyer_gallery");
+        if (id) {
+          added.push({ fileId: id, fileName: f.name, cover: galleryImages.length === 0 && added.length === 0 });
+        }
+      }
+      if (added.length > 0) {
+        setGalleryImages((prev) => {
+          const next = [...prev, ...added];
+          setChamberPhotoIds(next.map((g) => g.fileId));
+          return next;
+        });
+        push(`${added.length} chamber gallery image(s) uploaded.`, "ok");
+      }
+    } finally {
+      setUploadingChamber(false);
+    }
+  }
+
+  function handleAddCustomLanguage() {
+    const check = validateCustomLanguageInput(customLangInput, languages);
+    if (!check.valid || !check.normalized) {
+      setCustomLangError(check.error || "Invalid language name.");
+      return;
+    }
+    setLanguages((prev) => [...prev, check.normalized!]);
+    setCustomLangInput("");
+    setCustomLangError(null);
+    setShowCustomLangInput(false);
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next.languages;
+      return next;
+    });
+  }
+
   function computedMode(): "ONLINE" | "IN_PERSON" | "BOTH" {
     const hasInPerson = selectedModes.includes("IN_PERSON");
     const hasOnline = selectedModes.includes("ONLINE");
@@ -374,11 +546,11 @@ export function LawyerOnboardingForm({
       officeAddress: officeAddress.trim(),
       city: city.trim(),
       bio: bio.trim(),
-      feeOnline: selectedModes.includes("ONLINE") ? feeOnline || "0" : "0",
-      feeInPerson: selectedModes.includes("IN_PERSON") ? feeInPerson || "0" : "0",
+      feeOnline: selectedModes.includes("ONLINE") ? feeOnline.trim() : "",
+      feeInPerson: selectedModes.includes("IN_PERSON") ? feeInPerson.trim() : "",
       modes: computedMode(),
       professionalData: {
-        schemaVersion: 2,
+        schemaVersion: 3,
         isDraft,
         personal: {
           firstName,
@@ -390,14 +562,15 @@ export function LawyerOnboardingForm({
           city: city.trim(),
           avatarFileId,
           languages,
-          chamberPhotoIds,
+          chamberPhotoIds: galleryImages.map((g) => g.fileId),
+          galleryImages,
         },
         enrollment: {
           enrollmentNumber: barCouncilId.trim().toUpperCase(),
-          stateBarCouncil,
+          ...(legacyStateBarCouncil ? { stateBarCouncil: legacyStateBarCouncil } : {}),
         },
         education: {
-          qualificationsList: [{ degreeName: "LLB", university: stateBarCouncil, completionYear: 2018 }],
+          qualificationsList: [{ degreeName: "LLB", university: legacyStateBarCouncil || "Bar Council Recognized University", completionYear: 2018 }],
         },
         practice: {
           primary: practiceAreas[0] || "",
@@ -418,14 +591,17 @@ export function LawyerOnboardingForm({
         consultation: {
           modes: computedMode(),
           selectedModes,
-          feeInPerson: selectedModes.includes("IN_PERSON") ? feeInPerson || "0" : "0",
-          feeOnline: selectedModes.includes("ONLINE") ? feeOnline || "0" : "0",
+          ...(selectedModes.includes("IN_PERSON") ? { feeInPerson: feeInPerson.trim() } : {}),
+          ...(selectedModes.includes("ONLINE") ? { feeOnline: feeOnline.trim() } : {}),
           durationMinutes,
           bufferMinutes,
           breakStart,
           breakEnd,
           blockedDates,
           schedule,
+        },
+        documents: {
+          customLabels: customDocLabels,
         },
         payout: {
           upiId: upiId.trim(),
@@ -472,6 +648,14 @@ export function LawyerOnboardingForm({
     }
     if (targetStep === 3) {
       if (selectedModes.length === 0) errs.selectedModes = "Select at least one consultation mode.";
+      if (selectedModes.includes("IN_PERSON")) {
+        const feeErr = validateLawyerFeeInput(feeInPerson, { required: true });
+        if (feeErr) errs.feeInPerson = feeErr;
+      }
+      if (selectedModes.includes("ONLINE")) {
+        const feeErr = validateLawyerFeeInput(feeOnline, { required: true });
+        if (feeErr) errs.feeOnline = feeErr;
+      }
     }
     if (targetStep === 4) {
       const enabled = schedule.filter((d) => d.enabled);
@@ -510,14 +694,6 @@ export function LawyerOnboardingForm({
       }
     }
     if (targetStep === 5) {
-      if (selectedModes.includes("IN_PERSON") && (feeInPerson === "" || Number(feeInPerson) < 0 || Number.isNaN(Number(feeInPerson)))) {
-        errs.feeInPerson = "Enter a valid non-negative offline fee.";
-      }
-      if (selectedModes.includes("ONLINE") && (feeOnline === "" || Number(feeOnline) < 0 || Number.isNaN(Number(feeOnline)))) {
-        errs.feeOnline = "Enter a valid non-negative video call fee.";
-      }
-    }
-    if (targetStep === 6) {
       if (upiId.trim() && !/^[\w.\-]+@[\w.\-]+$/.test(upiId.trim())) errs.upiId = "Enter a valid UPI ID.";
       if (!accountHolderName.trim()) errs.accountHolderName = "Account Holder Name is required.";
       if (!bankName.trim()) errs.bankName = "Bank Name is required.";
@@ -548,13 +724,23 @@ export function LawyerOnboardingForm({
         errs.declarations = "All 5 statutory declarations must be accepted before submission.";
       }
     }
+    if (targetStep === 6) {
+      for (const slot of LAWYER_MANDATORY_DOC_SLOTS) {
+        if (!uploadedDocs.some((d) => d.kind === slot.kind)) {
+          errs[`doc_${slot.kind}`] = `${slot.label} is required.`;
+        }
+      }
+      if (selectedModes.includes("IN_PERSON") && !uploadedDocs.some((d) => d.kind === "chamber_address_proof")) {
+        errs.doc_chamber_address_proof = "Chamber / Office Address Proof is required when Offline Chamber Visit is enabled.";
+      }
+    }
     return errs;
   }
 
   function validateStep(targetStep: number): Record<string, string> {
-    if (targetStep < 7) return validateSingleStep(targetStep);
+    if (targetStep < 6) return validateSingleStep(targetStep);
     const merged: Record<string, string> = {};
-    for (let i = 0; i < 7; i += 1) {
+    for (let i = 0; i <= 6; i += 1) {
       Object.assign(merged, validateSingleStep(i));
     }
     return merged;
@@ -607,7 +793,7 @@ export function LawyerOnboardingForm({
 
   async function handleSubmitForVerification() {
     if (submitting) return;
-    for (let idx = 0; idx < 7; idx += 1) {
+    for (let idx = 0; idx < WIZARD_STEPS.length; idx += 1) {
       const stepErrs = validateSingleStep(idx);
       if (Object.keys(stepErrs).length > 0) {
         setErrors(stepErrs);
@@ -642,8 +828,8 @@ export function LawyerOnboardingForm({
   }
 
   const sectionValidations = WIZARD_STEPS.map((_, idx) => validateSingleStep(idx));
-  const completedSectionsCount = sectionValidations.slice(0, 7).filter((e) => Object.keys(e).length === 0).length;
-  const computedPct = Math.round((completedSectionsCount / 7) * 100);
+  const completedSectionsCount = sectionValidations.filter((e) => Object.keys(e).length === 0).length;
+  const computedPct = Math.round((completedSectionsCount / WIZARD_STEPS.length) * 100);
   const ActiveIcon = WIZARD_STEPS[step].icon;
 
   return (
@@ -710,7 +896,7 @@ export function LawyerOnboardingForm({
             className="mt-1.5 w-full rounded-xl border border-line bg-white px-3 py-2 text-sm font-semibold text-[var(--navy)]"
           >
             {WIZARD_STEPS.map((item, idx) => {
-              const isComplete = idx < 7 ? Object.keys(sectionValidations[idx]).length === 0 : completedSectionsCount === 7;
+              const isComplete = Object.keys(sectionValidations[idx]).length === 0;
               return (
                 <option key={item.id} value={idx}>
                   {idx + 1}. {item.short} ({isComplete ? "Complete" : "Incomplete"})
@@ -733,8 +919,7 @@ export function LawyerOnboardingForm({
               {WIZARD_STEPS.map((item, index) => {
                 const Icon = item.icon;
                 const isCurrent = index === step;
-                const isComplete =
-                  index < 7 ? Object.keys(sectionValidations[index]).length === 0 : completedSectionsCount === 7;
+                const isComplete = Object.keys(sectionValidations[index]).length === 0;
 
                 return (
                   <button
@@ -842,18 +1027,12 @@ export function LawyerOnboardingForm({
                   {errors.barCouncilId ? <p className="mt-1 text-xs text-red-600">{errors.barCouncilId}</p> : null}
                 </div>
                 <label className="grid gap-1 text-xs font-semibold text-[var(--navy)]">
-                  State Bar Council *
-                  <select value={stateBarCouncil} onChange={(e) => setStateBarCouncil(e.target.value)}>
-                    {STATE_BAR_COUNCILS.map((bc) => <option key={bc} value={bc}>{bc}</option>)}
-                  </select>
-                </label>
-                <label className="grid gap-1 text-xs font-semibold text-[var(--navy)]">
                   Years of Experience *
                   <input type="number" min={0} max={60} value={experienceYears} onChange={(e) => setExperienceYears(e.target.value)} />
                 </label>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <span className="block text-xs font-semibold text-[var(--navy)]">Languages You Consult In *</span>
                 <div className="flex flex-wrap gap-2">
                   {LANGUAGE_OPTIONS.map((lang) => {
@@ -867,17 +1046,97 @@ export function LawyerOnboardingForm({
                             prev.includes(lang) ? prev.filter((l) => l !== lang) : [...prev, lang],
                           )
                         }
-                        className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${
+                        className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
                           active
                             ? "border-[var(--primary-button)] bg-[var(--rose-soft)] text-[var(--primary-button)]"
-                            : "border-line bg-white text-[var(--text-gray)]"
+                            : "border-line bg-white text-[var(--text-gray)] hover:border-slate-300"
                         }`}
                       >
                         {lang}
                       </button>
                     );
                   })}
+                  {languages
+                    .filter((lang) => !(LANGUAGE_OPTIONS as readonly string[]).includes(lang))
+                    .map((customLang) => (
+                      <span
+                        key={customLang}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[var(--primary-button)] bg-[var(--rose-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--primary-button)]"
+                      >
+                        <span>{customLang}</span>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${customLang}`}
+                          onClick={() => setLanguages((prev) => prev.filter((l) => l !== customLang))}
+                          className="rounded-full p-0.5 hover:bg-rose-200/60"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
                 </div>
+
+                {!showCustomLangInput ? (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowCustomLangInput(true);
+                        setCustomLangError(null);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-dashed border-[#FECDD3] bg-[#FFF1F2]/50 px-3 py-1.5 text-xs font-semibold text-[#F43F5E] hover:bg-[#FFF1F2] transition"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Add Custom Language</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-line bg-[#F8FAFC] p-3 space-y-2 max-w-md">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={customLangInput}
+                        maxLength={50}
+                        onChange={(e) => {
+                          setCustomLangInput(e.target.value);
+                          if (customLangError) setCustomLangError(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleAddCustomLanguage();
+                          } else if (e.key === "Escape") {
+                            setShowCustomLangInput(false);
+                            setCustomLangInput("");
+                            setCustomLangError(null);
+                          }
+                        }}
+                        placeholder="e.g. Sanskrit, Tulu, Kodava, German"
+                        className="flex-1 min-w-[180px] rounded-xl border border-line bg-white px-3 py-1.5 text-xs text-[#0F172A]"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddCustomLanguage}
+                        className="rounded-xl bg-[#F43F5E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#E11D48] transition"
+                      >
+                        Add Language
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowCustomLangInput(false);
+                          setCustomLangInput("");
+                          setCustomLangError(null);
+                        }}
+                        className="rounded-xl border border-line bg-white px-3 py-1.5 text-xs font-semibold text-[#64748B] hover:text-[#0F172A] transition"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    {customLangError ? <p className="text-xs text-red-600">{customLangError}</p> : null}
+                  </div>
+                )}
+
                 {errors.languages ? <p className="text-xs text-red-600">{errors.languages}</p> : null}
               </div>
 
@@ -915,47 +1174,6 @@ export function LawyerOnboardingForm({
                   </label>
                 </div>
                 {errors.avatarFileId ? <p className="text-xs text-red-600">{errors.avatarFileId}</p> : null}
-              </div>
-
-              {/* Chamber Photos */}
-              <div className="border-t border-line pt-4 space-y-2">
-                <span className="block text-xs font-semibold text-[var(--navy)]">Chamber / Office Photos (Optional)</span>
-                <p className="text-xs text-muted">Upload photos of your consultation room, law library, or office desk to showcase on your profile.</p>
-                <div className="flex flex-wrap gap-3">
-                  {chamberPhotoIds.map((pid) => (
-                    <div key={pid} className="relative">
-                      <img src={`/api/files/${pid}`} alt="Chamber" className="h-20 w-20 rounded-xl border border-line object-cover" />
-                      <button
-                        type="button"
-                        aria-label="Remove chamber photo"
-                        onClick={() => setChamberPhotoIds((prev) => prev.filter((id) => id !== pid))}
-                        className="absolute -right-1.5 -top-1.5 rounded-full bg-red-600 p-1 text-white"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ))}
-                  <label className="btn-secondary inline-flex cursor-pointer items-center gap-2 text-xs font-semibold h-fit">
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>{uploadingChamber ? "Uploading…" : "Add Chamber Photo"}</span>
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      className="sr-only"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        if (!f) return;
-                        setUploadingChamber(true);
-                        try {
-                          const id = await uploadImage(f, "chamber");
-                          if (id) setChamberPhotoIds((prev) => [...prev, id]);
-                        } finally {
-                          setUploadingChamber(false);
-                        }
-                      }}
-                    />
-                  </label>
-                </div>
               </div>
             </div>
           ) : null}
@@ -1107,42 +1325,163 @@ export function LawyerOnboardingForm({
           ) : null}
 
           {step === 3 ? (
-            <div className="space-y-4">
-              <h2 className="text-base font-bold text-[var(--navy)]">Select the ways clients can consult you</h2>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {[
-                  { key: "IN_PERSON", title: "Offline Chamber Visit", desc: "In-person legal consultation at your chamber." },
-                  { key: "ONLINE", title: "Video / Online Consultation", desc: "Secure remote legal consultation." },
-                ].map((opt) => {
-                  const active = selectedModes.includes(opt.key);
-                  return (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      onClick={() =>
-                        setSelectedModes((prev) =>
-                          prev.includes(opt.key) ? prev.filter((m) => m !== opt.key) : [...prev, opt.key],
-                        )
-                      }
-                      className={`rounded-2xl border p-4 text-left transition ${
-                        active
-                          ? "border-[var(--primary-button)] bg-[var(--rose-soft)]/70"
-                          : "border-line bg-white"
-                      }`}
-                    >
-                      <p className="text-sm font-bold text-[var(--navy)]">{opt.title}</p>
-                      <p className="mt-1 text-xs text-[var(--text-gray)]">{opt.desc}</p>
-                    </button>
-                  );
-                })}
+            <div className="space-y-6">
+              <div className="space-y-3">
+                <div>
+                  <h2 className="text-base font-bold text-[var(--navy)]">Consultation Modes &amp; Fees</h2>
+                  <p className="mt-0.5 text-xs text-muted">
+                    Select how clients can consult you and configure fees for each enabled consultation mode.
+                  </p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {[
+                    {
+                      key: "IN_PERSON",
+                      title: "Offline Chamber Visit",
+                      desc: "In-person legal consultation at your chamber or office.",
+                      icon: Building2,
+                    },
+                    {
+                      key: "ONLINE",
+                      title: "Video / Online Consultation",
+                      desc: "Remote legal consultation through video.",
+                      icon: Video,
+                    },
+                  ].map((opt) => {
+                    const active = selectedModes.includes(opt.key);
+                    const ModeIcon = opt.icon;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setSelectedModes((prev) =>
+                            prev.includes(opt.key) ? prev.filter((m) => m !== opt.key) : [...prev, opt.key],
+                          );
+                          setErrors((prev) => {
+                            const next = { ...prev };
+                            delete next.selectedModes;
+                            if (opt.key === "IN_PERSON") delete next.feeInPerson;
+                            if (opt.key === "ONLINE") delete next.feeOnline;
+                            return next;
+                          });
+                        }}
+                        className={`flex items-start justify-between gap-3 rounded-2xl border p-4 text-left transition focus:outline-none focus:ring-2 focus:ring-[#F43F5E]/30 ${
+                          active
+                            ? "border-[#F43F5E] bg-[#FFF1F2]/80 shadow-xs"
+                            : "border-[#E2E8F0] bg-white hover:border-[#FECDD3] hover:bg-[#F8FAFC]"
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <span
+                            className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl ${
+                              active ? "bg-[#F43F5E] text-white" : "bg-[#FFF1F2] text-[#F43F5E]"
+                            }`}
+                          >
+                            <ModeIcon className="h-4 w-4" />
+                          </span>
+                          <div>
+                            <p className="text-sm font-bold text-[#0F172A]">{opt.title}</p>
+                            <p className="mt-1 text-xs text-[#64748B]">{opt.desc}</p>
+                          </div>
+                        </div>
+                        <span
+                          className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border ${
+                            active
+                              ? "border-[#F43F5E] bg-[#F43F5E] text-white"
+                              : "border-[#CBD5E1] bg-white"
+                          }`}
+                        >
+                          {active ? <Check className="h-3 w-3" /> : null}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {errors.selectedModes ? <p className="text-xs font-medium text-red-600">{errors.selectedModes}</p> : null}
               </div>
-              {errors.selectedModes ? <p className="text-xs text-red-600">{errors.selectedModes}</p> : null}
+
+              {selectedModes.length > 0 ? (
+                <div className="border-t border-line pt-5 space-y-3">
+                  <h3 className="text-sm font-bold text-[#0F172A]">Session Fee Configuration</h3>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {selectedModes.includes("IN_PERSON") ? (
+                      <div className="rounded-xl border border-line bg-[#F8FAFC] p-4 space-y-1.5">
+                        <label className="grid gap-1.5 text-xs font-semibold text-[#0F172A]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Building2 className="h-3.5 w-3.5 text-[#F43F5E]" />
+                            <span>Consultation Fee / Offline Chamber (₹) *</span>
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={feeInPerson}
+                            onChange={(e) => {
+                              setFeeInPerson(e.target.value);
+                              const msg = validateLawyerFeeInput(e.target.value, { required: true });
+                              setErrors((prev) => {
+                                const next = { ...prev };
+                                if (msg) next.feeInPerson = msg;
+                                else delete next.feeInPerson;
+                                return next;
+                              });
+                            }}
+                            placeholder="e.g. 1000"
+                            className={`rounded-xl border bg-white px-3 py-2 text-sm text-[#0F172A] ${
+                              errors.feeInPerson ? "border-red-400" : "border-line"
+                            }`}
+                          />
+                        </label>
+                        <p className="text-[11px] text-[#64748B]">
+                          Enter your fee per in-person consultation session. Enter 0 for pro bono legal aid.
+                        </p>
+                        {errors.feeInPerson ? <p className="text-xs font-medium text-red-600">{errors.feeInPerson}</p> : null}
+                      </div>
+                    ) : null}
+
+                    {selectedModes.includes("ONLINE") ? (
+                      <div className="rounded-xl border border-line bg-[#F8FAFC] p-4 space-y-1.5">
+                        <label className="grid gap-1.5 text-xs font-semibold text-[#0F172A]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Video className="h-3.5 w-3.5 text-[#F43F5E]" />
+                            <span>Video / Online Consultation Fee (₹) *</span>
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={feeOnline}
+                            onChange={(e) => {
+                              setFeeOnline(e.target.value);
+                              const msg = validateLawyerFeeInput(e.target.value, { required: true });
+                              setErrors((prev) => {
+                                const next = { ...prev };
+                                if (msg) next.feeOnline = msg;
+                                else delete next.feeOnline;
+                                return next;
+                              });
+                            }}
+                            placeholder="e.g. 800"
+                            className={`rounded-xl border bg-white px-3 py-2 text-sm text-[#0F172A] ${
+                              errors.feeOnline ? "border-red-400" : "border-line"
+                            }`}
+                          />
+                        </label>
+                        <p className="text-[11px] text-[#64748B]">
+                          Enter your fee per online consultation session.
+                        </p>
+                        {errors.feeOnline ? <p className="text-xs font-medium text-red-600">{errors.feeOnline}</p> : null}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
           {step === 4 ? (
             <div className="space-y-4">
-              <h2 className="text-base font-bold text-[var(--navy)]">Step 5 – Availability &amp; Timings</h2>
+              <h2 className="text-base font-bold text-[var(--navy)]">Availability &amp; Timings</h2>
               {errors.schedule ? <p className="text-xs font-semibold text-red-600">{errors.schedule}</p> : null}
 
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -1293,35 +1632,7 @@ export function LawyerOnboardingForm({
 
           {step === 5 ? (
             <div className="space-y-4">
-              <h2 className="text-base font-bold text-[var(--navy)]">Step 6 – Consultation Fees</h2>
-              <div className="grid gap-4 sm:grid-cols-2">
-                {selectedModes.includes("IN_PERSON") ? (
-                  <div>
-                    <label className="grid gap-1 text-xs font-semibold text-[var(--navy)]">
-                      Consultation Fee / Offline Chamber (₹) *
-                      <input type="number" min={0} value={feeInPerson} onChange={(e) => setFeeInPerson(e.target.value)} className={errors.feeInPerson ? "border-red-400" : ""} />
-                    </label>
-                    <p className="mt-1 text-xs text-muted">Fee per chamber consultation session (enter 0 for Pro Bono legal aid).</p>
-                    {errors.feeInPerson ? <p className="mt-1 text-xs text-red-600">{errors.feeInPerson}</p> : null}
-                  </div>
-                ) : null}
-                {selectedModes.includes("ONLINE") ? (
-                  <div>
-                    <label className="grid gap-1 text-xs font-semibold text-[var(--navy)]">
-                      Video Call Fee (₹) *
-                      <input type="number" min={0} value={feeOnline} onChange={(e) => setFeeOnline(e.target.value)} className={errors.feeOnline ? "border-red-400" : ""} />
-                    </label>
-                    <p className="mt-1 text-xs text-muted">Fee per online video consultation session.</p>
-                    {errors.feeOnline ? <p className="mt-1 text-xs text-red-600">{errors.feeOnline}</p> : null}
-                  </div>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-
-          {step === 6 ? (
-            <div className="space-y-4">
-              <h2 className="text-base font-bold text-[var(--navy)]">Step 7 – Payout &amp; Bank Details</h2>
+              <h2 className="text-base font-bold text-[var(--navy)]">Payout &amp; Bank Details</h2>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="grid gap-1 text-xs font-semibold text-[var(--navy)]">
@@ -1501,9 +1812,386 @@ export function LawyerOnboardingForm({
             </div>
           ) : null}
 
-          {step === 7 ? (
-            <div className="space-y-4">
-              {/* Summary Hero Card */}
+          {step === 6 ? (
+            <div className="space-y-7">
+              {/* 1. Verification Documents */}
+              <div className="space-y-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <FileCheck2 className="h-4 w-4 text-[#F43F5E]" />
+                    <h3 className="text-sm font-bold text-[#0F172A]">
+                      Verification Documents <span className="text-rose-500">*</span>
+                    </h3>
+                  </div>
+                  <p className="mt-1 text-xs text-[#64748B]">
+                    Upload clear PDF, JPG, JPEG, or PNG files (max 5 MB each). Documents remain private and accessible only to authorized administrators for manual verification.
+                  </p>
+                </div>
+
+                {(
+                  [
+                    { title: "Mandatory Verification Documents", slots: LAWYER_MANDATORY_DOC_SLOTS },
+                    {
+                      title: "Conditional Verification Documents",
+                      slots: LAWYER_CONDITIONAL_DOC_SLOTS.map((s) =>
+                        s.kind === "chamber_address_proof" && selectedModes.includes("IN_PERSON")
+                          ? { ...s, requirement: "MANDATORY" as const }
+                          : s,
+                      ),
+                    },
+                    { title: "Additional Optional Documents", slots: LAWYER_OPTIONAL_DOC_SLOTS },
+                  ] as Array<{ title: string; slots: LawyerDocumentSlot[] }>
+                ).map((group) => (
+                  <div key={group.title} className="space-y-2.5">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-[#64748B]">{group.title}</h4>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {group.slots.map((slot) => {
+                        const doc = uploadedDocs.find((d) => d.kind === slot.kind);
+                        const isUploading = uploadingDocKind === slot.kind;
+                        const isDragOver = dragOverDocKind === slot.kind;
+                        const docErr = errors[`doc_${slot.kind}`];
+                        const statusLabel = isUploading
+                          ? "Uploading"
+                          : !doc
+                            ? "Not Uploaded"
+                            : verificationStatus === "APPROVED"
+                              ? "Verified"
+                              : verificationStatus === "CHANGES_REQUESTED"
+                                ? "Changes Required"
+                                : verificationStatus === "REJECTED"
+                                  ? "Rejected"
+                                  : verificationStatus === "PENDING_REVIEW"
+                                    ? "Pending Verification"
+                                    : "Uploaded";
+                        const statusCls = isUploading
+                          ? "bg-sky-50 text-sky-700 border-sky-200"
+                          : !doc
+                            ? "bg-slate-100 text-slate-600 border-slate-200"
+                            : statusLabel === "Verified"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : statusLabel === "Rejected"
+                                ? "bg-red-50 text-red-700 border-red-200"
+                                : statusLabel === "Changes Required" || statusLabel === "Pending Verification"
+                                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                                  : "bg-emerald-50 text-emerald-700 border-emerald-200";
+
+                        return (
+                          <div
+                            key={slot.kind}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              setDragOverDocKind(slot.kind);
+                            }}
+                            onDragLeave={() => setDragOverDocKind(null)}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              setDragOverDocKind(null);
+                              const f = e.dataTransfer.files?.[0];
+                              if (f) void handleDocumentUpload(slot.kind, f);
+                            }}
+                            className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 transition ${
+                              docErr
+                                ? "border-red-300 bg-rose-50/40"
+                                : isDragOver
+                                  ? "border-[#F43F5E] bg-[#FFF1F2]/60"
+                                  : "border-[#E2E8F0] bg-[#F8FAFC]"
+                            }`}
+                          >
+                            <div className="space-y-1.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-start gap-2">
+                                  <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[#F43F5E]" />
+                                  <div>
+                                    <p className="text-xs font-bold text-[#0F172A]">
+                                      {slot.label}
+                                      {slot.requirement === "MANDATORY" ? <span className="ml-1 text-rose-500">*</span> : null}
+                                    </p>
+                                    <p className="mt-0.5 text-[11px] text-[#64748B]">{slot.description}</p>
+                                  </div>
+                                </div>
+                                <span
+                                  className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                                    slot.requirement === "MANDATORY"
+                                      ? "border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48]"
+                                      : slot.requirement === "CONDITIONAL"
+                                        ? "border-amber-200 bg-amber-50 text-amber-800"
+                                        : "border-slate-200 bg-white text-[#64748B]"
+                                  }`}
+                                >
+                                  {slot.requirement === "MANDATORY"
+                                    ? "Required"
+                                    : slot.requirement === "CONDITIONAL"
+                                      ? "Conditional"
+                                      : "Optional"}
+                                </span>
+                              </div>
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusCls}`}>
+                                  {statusLabel}
+                                </span>
+                                <span className="text-[10px] text-[#64748B]">PDF, JPG, JPEG, PNG · Max 5 MB</span>
+                              </div>
+
+                              {doc ? (
+                                <div className="mt-1.5 rounded-xl border border-line bg-white px-3 py-2 text-xs">
+                                  <p className="truncate font-semibold text-[#0F172A]">{doc.fileName}</p>
+                                  {doc.sizeBytes ? (
+                                    <p className="text-[10px] text-[#64748B]">{(doc.sizeBytes / 1024).toFixed(0)} KB</p>
+                                  ) : null}
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                                    <a
+                                      href={`/api/files/${doc.fileId}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#F43F5E] hover:underline"
+                                    >
+                                      <Eye className="h-3 w-3" />
+                                      <span>Preview</span>
+                                    </a>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteDocument(doc.fileId)}
+                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 hover:underline"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                      <span>Remove</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : null}
+                            </div>
+
+                            <div>
+                              <label className="btn-secondary inline-flex w-full cursor-pointer items-center justify-center gap-1.5 text-xs font-semibold">
+                                {isUploading ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F43F5E]" />
+                                ) : (
+                                  <Upload className="h-3.5 w-3.5" />
+                                )}
+                                <span>{isUploading ? "Uploading…" : doc ? "Replace File" : "Browse Files or Drop"}</span>
+                                <input
+                                  type="file"
+                                  accept=".pdf,.jpg,.jpeg,.png"
+                                  className="sr-only"
+                                  disabled={isUploading}
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    if (f) void handleDocumentUpload(slot.kind, f);
+                                    e.currentTarget.value = "";
+                                  }}
+                                />
+                              </label>
+                              {docErr ? <p className="mt-1 text-[11px] font-medium text-red-600">{docErr}</p> : null}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+
+                {/* Custom Additional Documents */}
+                <div className="space-y-2.5">
+                  {uploadedDocs
+                    .filter((d) => d.kind.startsWith("custom_"))
+                    .map((doc) => (
+                      <div key={doc.fileId} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-[#F8FAFC] px-3.5 py-2.5 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-bold text-[#0F172A]">{customDocLabels[doc.kind] || "Additional Document"}</p>
+                          <p className="truncate text-[11px] text-[#64748B]">{doc.fileName}</p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <a href={`/api/files/${doc.fileId}`} target="_blank" rel="noopener noreferrer" className="text-[11px] font-semibold text-[#F43F5E] hover:underline">
+                            Preview
+                          </a>
+                          <button type="button" onClick={() => void handleDeleteDocument(doc.fileId)} className="text-[11px] font-semibold text-red-600 hover:underline">
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+
+                  {!showAddCustomDoc ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddCustomDoc(true);
+                        setCustomDocError(null);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-dashed border-[#FECDD3] bg-[#FFF1F2]/50 px-3.5 py-2 text-xs font-semibold text-[#F43F5E] hover:bg-[#FFF1F2] transition"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Add Additional Document</span>
+                    </button>
+                  ) : (
+                    <div className="rounded-xl border border-line bg-[#F8FAFC] p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={customDocTitle}
+                          maxLength={80}
+                          onChange={(e) => {
+                            setCustomDocTitle(e.target.value);
+                            setCustomDocError(null);
+                          }}
+                          placeholder="Custom document title (e.g. Mediation Certificate)"
+                          className="flex-1 min-w-[200px] rounded-xl border border-line bg-white px-3 py-1.5 text-xs text-[#0F172A]"
+                        />
+                        <label className="btn-secondary inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold">
+                          <Upload className="h-3.5 w-3.5" />
+                          <span>Upload File</span>
+                          <input
+                            type="file"
+                            accept=".pdf,.jpg,.jpeg,.png"
+                            className="sr-only"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.currentTarget.value = "";
+                              if (!f) return;
+                              const title = customDocTitle.trim();
+                              if (!title) {
+                                setCustomDocError("Enter a custom document title before uploading.");
+                                return;
+                              }
+                              const kindKey = `custom_${Date.now()}`;
+                              void handleDocumentUpload(kindKey, f, title).then(() => {
+                                setCustomDocTitle("");
+                                setShowAddCustomDoc(false);
+                              });
+                            }}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowAddCustomDoc(false);
+                            setCustomDocTitle("");
+                            setCustomDocError(null);
+                          }}
+                          className="rounded-xl border border-line bg-white px-3 py-1.5 text-xs font-semibold text-[#64748B]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      {customDocError ? <p className="text-xs text-red-600">{customDocError}</p> : null}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* 2. Chamber / Office Gallery */}
+              <div className="space-y-3 border-t border-line pt-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <ImagePlus className="h-4 w-4 text-[#F43F5E]" />
+                      <h3 className="text-sm font-bold text-[#0F172A]">
+                        Chamber / Office Gallery{" "}
+                        <span className="ml-1 text-[10px] font-normal text-[#64748B]">(Optional)</span>
+                      </h3>
+                    </div>
+                    <p className="mt-1 text-xs text-[#64748B]">
+                      Upload professional photos of your chamber exterior, office interior, consultation room, reception area, or workspace (JPG, PNG, WebP · max 5 MB each).
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-[#0F172A]">
+                    {galleryImages.length} / {MAX_CHAMBER_GALLERY_IMAGES} images
+                  </span>
+                </div>
+
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setGalleryDragOver(true);
+                  }}
+                  onDragLeave={() => setGalleryDragOver(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setGalleryDragOver(false);
+                    if (e.dataTransfer.files?.length) {
+                      void handleGalleryFilesUpload(e.dataTransfer.files);
+                    }
+                  }}
+                  className={`rounded-2xl border-2 border-dashed p-5 text-center transition ${
+                    galleryDragOver ? "border-[#F43F5E] bg-[#FFF1F2]/50" : "border-slate-300 bg-[#F8FAFC]"
+                  }`}
+                >
+                  <p className="text-xs text-[#64748B]">Drag and drop chamber photos here, or browse from your device.</p>
+                  <label className="btn-secondary mt-3 inline-flex cursor-pointer items-center gap-2 text-xs font-semibold">
+                    {uploadingChamber ? <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F43F5E]" /> : <Upload className="h-3.5 w-3.5" />}
+                    <span>{uploadingChamber ? "Uploading…" : "Browse Gallery Images"}</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/jpeg,image/png,image/webp"
+                      className="sr-only"
+                      disabled={uploadingChamber}
+                      onChange={(e) => {
+                        if (e.target.files?.length) void handleGalleryFilesUpload(e.target.files);
+                        e.currentTarget.value = "";
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {galleryImages.length > 0 ? (
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+                    {galleryImages.map((img, idx) => (
+                      <div key={img.fileId} className="group relative overflow-hidden rounded-xl border border-line bg-white p-2 space-y-2">
+                        <div className="relative aspect-[4/3] overflow-hidden rounded-lg bg-slate-100">
+                          <img src={`/api/files/${img.fileId}`} alt={img.caption || `Chamber photo ${idx + 1}`} className="h-full w-full object-cover" />
+                          {img.cover ? (
+                            <span className="absolute left-1.5 top-1.5 rounded-full bg-[#F43F5E] px-2 py-0.5 text-[10px] font-bold text-white">
+                              Cover
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => setGalleryPreviewUrl(`/api/files/${img.fileId}`)}
+                            className="font-semibold text-[#0F172A] hover:text-[#F43F5E]"
+                          >
+                            Preview
+                          </button>
+                          {!img.cover ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setGalleryImages((prev) =>
+                                  prev.map((item) => ({ ...item, cover: item.fileId === img.fileId })),
+                                )
+                              }
+                              className="inline-flex items-center gap-0.5 font-semibold text-[#64748B] hover:text-[#F43F5E]"
+                            >
+                              <Star className="h-3 w-3" />
+                              <span>Set Cover</span>
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setGalleryImages((prev) => {
+                                const next = prev.filter((item) => item.fileId !== img.fileId);
+                                if (next.length > 0 && !next.some((item) => item.cover)) next[0].cover = true;
+                                setChamberPhotoIds(next.map((g) => g.fileId));
+                                return next;
+                              });
+                            }}
+                            className="font-semibold text-red-600 hover:underline"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+
+              {/* 3. Summary Hero Card */}
+              <div className="border-t border-line pt-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#FECDD3] bg-[#FFF1F2]/60 p-4">
                 <div className="flex items-center gap-3.5">
                   {avatarFileId ? (
@@ -1538,7 +2226,7 @@ export function LawyerOnboardingForm({
                       <Edit3 className="h-3 w-3" /> Edit
                     </button>
                   </div>
-                  <p className="text-[#334155] [overflow-wrap:anywhere]">{stateBarCouncil} · {barCouncilId}</p>
+                  <p className="text-[#334155] [overflow-wrap:anywhere]">Bar Council ID: {barCouncilId || "Pending"}</p>
                   <p className="text-[#64748B]">Languages: {languages.join(", ") || "None"}</p>
                 </div>
 
@@ -1567,14 +2255,14 @@ export function LawyerOnboardingForm({
                 <div className="rounded-xl border border-line bg-[#F8FAFC] p-3.5 space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-[#0F172A]">Modes, Fees &amp; Availability</span>
-                    <button type="button" onClick={() => setStep(5)} className="inline-flex items-center gap-1 font-semibold text-[#E11D48] hover:underline">
+                    <button type="button" onClick={() => setStep(3)} className="inline-flex items-center gap-1 font-semibold text-[#E11D48] hover:underline">
                       <Edit3 className="h-3 w-3" /> Edit
                     </button>
                   </div>
                   <p className="text-[#334155]">
-                    {selectedModes.includes("IN_PERSON") ? `In-Person: ₹${feeInPerson || 0}` : ""}
+                    {selectedModes.includes("IN_PERSON") ? `Offline Chamber: ₹${feeInPerson || 0}` : ""}
                     {selectedModes.includes("IN_PERSON") && selectedModes.includes("ONLINE") ? " · " : ""}
-                    {selectedModes.includes("ONLINE") ? `Online: ₹${feeOnline || 0}` : ""}
+                    {selectedModes.includes("ONLINE") ? `Video / Online: ₹${feeOnline || 0}` : ""}
                   </p>
                   <p className="text-[#64748B]">{schedule.filter((d) => d.enabled).length} active days/week · {durationMinutes}m slot</p>
                 </div>
@@ -1582,7 +2270,7 @@ export function LawyerOnboardingForm({
                 <div className="rounded-xl border border-line bg-[#F8FAFC] p-3.5 space-y-1.5 sm:col-span-2">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-[#0F172A]">Payout &amp; Declarations</span>
-                    <button type="button" onClick={() => setStep(6)} className="inline-flex items-center gap-1 font-semibold text-[#E11D48] hover:underline">
+                    <button type="button" onClick={() => setStep(5)} className="inline-flex items-center gap-1 font-semibold text-[#E11D48] hover:underline">
                       <Edit3 className="h-3 w-3" /> Edit
                     </button>
                   </div>
@@ -1595,6 +2283,28 @@ export function LawyerOnboardingForm({
                       : "Pending statutory declarations"}
                   </p>
                 </div>
+              </div>
+              </div>
+            </div>
+          ) : null}
+
+          {galleryPreviewUrl ? (
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+              onClick={() => setGalleryPreviewUrl(null)}
+            >
+              <div className="relative max-h-[90vh] max-w-3xl overflow-hidden rounded-2xl bg-white p-2" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  aria-label="Close image preview"
+                  onClick={() => setGalleryPreviewUrl(null)}
+                  className="absolute right-3 top-3 rounded-full bg-black/70 p-1.5 text-white hover:bg-black"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+                <img src={galleryPreviewUrl} alt="Chamber gallery preview" className="max-h-[82vh] w-auto rounded-xl object-contain" />
               </div>
             </div>
           ) : null}

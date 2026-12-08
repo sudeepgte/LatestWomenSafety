@@ -1,9 +1,8 @@
 import { requirePageUser } from "@/server/auth/page-guard";
-import { ROLE_LABELS } from "@/config/status";
-import { DashboardShell } from "@/components/layout/dashboard-shell";
+import { LawyerServerShell } from "@/components/lawyers/lawyer-server-shell";
 import { LawyerOnboardingForm } from "@/components/forms/lawyer-onboarding-form";
 import { LawyerProfileManager } from "@/components/lawyers/lawyer-profile-manager";
-import { LAWYER_LOCKED_WHEN_NOT_APPROVED, lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
+import { LawyerVerificationLiveSync } from "@/components/lawyers/lawyer-verification-live-sync";
 import { prisma } from "@/server/database/prisma";
 import { isLawyerProfileComplete } from "@/lib/lawyer-profile";
 
@@ -20,7 +19,7 @@ export default async function LawyerProfileCompletionPage() {
     prisma.verificationRequest.findUnique({ where: { userId_module: { userId: user.id, module: "LAWYERS" } } }),
   ]);
   const check = isLawyerProfileComplete(profile as Parameters<typeof isLawyerProfileComplete>[0]);
-  const unlocked = check.complete && verification?.status === "APPROVED";
+  const unlocked = verification?.status === "APPROVED" && user.status === "ACTIVE";
   const pd = (profile?.professionalData as Record<string, unknown> | null) || {};
   const personal = (pd.personal as Record<string, unknown> | undefined) || {};
   const avatarUrl = typeof personal.avatarFileId === "string" && personal.avatarFileId ? `/api/files/${personal.avatarFileId}` : null;
@@ -55,17 +54,12 @@ export default async function LawyerProfileCompletionPage() {
   ) : undefined;
 
   return (
-    <DashboardShell
-      homeHref="/lawyer/dashboard"
-      name={user.name}
-      roleLabel={ROLE_LABELS.LAWYER || "Lawyer Partner"}
-      brandSubtitle="Lawyer Portal"
-      avatarUrl={avatarUrl}
-      links={lawyerNav}
-      groups={lawyerNavGroups}
-      lockedHrefs={unlocked ? [] : LAWYER_LOCKED_WHEN_NOT_APPROVED}
+    <LawyerServerShell
+      user={user}
+      headerTitle="My Profile"
       sidebarExtra={sidebarExtra}
     >
+      <LawyerVerificationLiveSync />
       <section className="w-full space-y-5">
         <div>
           <p className="text-xs font-bold tracking-[0.16em] text-[var(--primary-button)] uppercase">Advocate Onboarding</p>
@@ -76,6 +70,6 @@ export default async function LawyerProfileCompletionPage() {
         </div>
         {check.complete ? <LawyerProfileManager /> : <LawyerOnboardingForm />}
       </section>
-    </DashboardShell>
+    </LawyerServerShell>
   );
 }

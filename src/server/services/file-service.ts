@@ -49,7 +49,8 @@ export function assertUpload(bytes: Buffer, mimeType: string, fileName: string, 
   if (
     (purpose === "entrepreneur_logo" ||
       purpose === "entrepreneur_showcase" ||
-      purpose === "doctor_gallery") &&
+      purpose === "doctor_gallery" ||
+      purpose === "lawyer_gallery") &&
     mimeType !== "image/jpeg" &&
     mimeType !== "image/png" &&
     mimeType !== "image/webp"

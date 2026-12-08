@@ -13,6 +13,7 @@ import {
   FileDown,
   Loader2,
   Lock,
+  MessageSquare,
   ShieldCheck,
   XCircle,
 } from "lucide-react";
@@ -32,6 +33,7 @@ type Order = {
   sandboxProof: string | null;
   booking?: {
     id: string;
+    providerId?: string;
     startsAt: string;
     endsAt: string;
     status: string;
@@ -46,6 +48,14 @@ type Order = {
     avatarFileId: string | null;
     clinicName: string | null;
     autoConfirm: boolean;
+    verificationStatus: string;
+    holdExpiresAt: string | null;
+  } | null;
+  lawyerSummary?: {
+    avatarFileId: string | null;
+    practiceArea: string | null;
+    city: string | null;
+    officeAddress: string | null;
     verificationStatus: string;
     holdExpiresAt: string | null;
   } | null;
@@ -119,7 +129,12 @@ function humanPaymentStatus(status: string | undefined): string {
 }
 
 function humanBookingStatus(status: string | undefined, autoConfirm?: boolean, module?: string): string {
-  const awaiting = module === "GLOW_SPACE" ? "Awaiting professional confirmation" : "Awaiting Doctor Confirmation";
+  const awaiting =
+    module === "GLOW_SPACE"
+      ? "Awaiting professional confirmation"
+      : module === "LAWYERS"
+        ? "Awaiting Advocate Confirmation"
+        : "Awaiting Doctor Confirmation";
   if (status === "CONFIRMED") return "Appointment Confirmed";
   if (status === "PENDING") return awaiting;
   if (status === "CANCELLED") return "Reservation Cancelled";
@@ -228,7 +243,9 @@ function CheckoutForm() {
       amount: order.amountMinor,
       currency: order.currency || "INR",
       name: "Fight D Fear",
-      description: `Consultation with ${order.booking?.provider.name || "Doctor"}`,
+      description: isLawyerOrder
+        ? `Legal Consultation (${specialtyLabel || "Advocacy"}) with ${displayProviderName}`
+        : `Consultation with ${displayProviderName}`,
       order_id: order.providerOrderId,
       theme: { color: "#F43F5E" },
       handler: async (response: {
@@ -310,7 +327,7 @@ function CheckoutForm() {
         body: JSON.stringify({ reason: "Reservation cancelled by member at checkout" }),
       });
       push("Reservation cancelled.", "ok");
-      router.push("/doctors");
+      router.push(isLawyerOrder ? "/lawyers" : "/doctors");
     } catch (error) {
       push(error instanceof Error ? error.message : "Could not cancel reservation.", "err");
     } finally {
@@ -326,13 +343,29 @@ function CheckoutForm() {
   const isDoctorOrder = order?.module === "DOCTORS" && Boolean(order?.booking);
 
   const providerTitle = isMartialOrder ? "Centre" : isFitnessOrder ? "Coach" : isLawyerOrder ? "Advocate" : "Doctor";
+  const rawProviderName = order?.booking?.provider.name || "";
+  const displayProviderName =
+    isLawyerOrder && rawProviderName && !rawProviderName.startsWith("Adv.")
+      ? `Adv. ${rawProviderName}`
+      : rawProviderName || providerTitle;
   const specialtyLabel = isMartialOrder
     ? order?.martialSummary?.discipline
     : isFitnessOrder
       ? order?.fitnessSummary?.service
       : isLawyerOrder
-        ? order?.booking?.provider.lawyerProfile?.practiceAreas
+        ? order?.lawyerSummary?.practiceArea || order?.booking?.provider.lawyerProfile?.practiceAreas?.split(",")[0]?.trim()
         : order?.booking?.provider.doctorProfile?.specialization;
+  const providerAvatarFileId = isLawyerOrder
+    ? order?.lawyerSummary?.avatarFileId
+    : order?.doctorSummary?.avatarFileId;
+  const holdExpiresAt = isLawyerOrder
+    ? order?.lawyerSummary?.holdExpiresAt
+    : order?.doctorSummary?.holdExpiresAt;
+  const bookingReference = order?.booking
+    ? isLawyerOrder
+      ? `FDF-${order.booking.id.slice(-8).toUpperCase()}`
+      : order.booking.id.slice(0, 12)
+    : null;
 
   const appointmentsHref = isEventOrder
     ? "/women-events/my-registrations"
@@ -390,10 +423,10 @@ function CheckoutForm() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#F43F5E]">
-              SECURE HEALTHCARE CHECKOUT
+              {isLawyerOrder ? "SECURE LEGAL CONSULTATION CHECKOUT" : "SECURE HEALTHCARE CHECKOUT"}
             </p>
             <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl">
-              Complete Your Appointment Payment
+              {isLawyerOrder ? "Complete Your Legal Consultation Payment" : "Complete Your Appointment Payment"}
             </h1>
           </div>
           <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-[#ECFDF5] px-3.5 py-1.5 text-xs font-bold text-[#059669]">
@@ -408,35 +441,39 @@ function CheckoutForm() {
           <article className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
               <h2 className="text-base font-bold text-[#0F172A]">Appointment Summary</h2>
-              {order.booking ? (
+              {bookingReference ? (
                 <span className="rounded-full border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-600">
-                  Ref: {order.booking.id.slice(0, 12)}
+                  Ref: {bookingReference}
                 </span>
               ) : null}
             </div>
 
             {order.booking ? (
               <div className="mt-5 space-y-5">
-                {/* Doctor / Provider Identity Card */}
+                {/* Doctor / Advocate Identity Card */}
                 <div className="flex items-start gap-4 rounded-2xl border border-[#FECDD3]/70 bg-[#FFF1F2]/50 p-4">
-                  {order.doctorSummary?.avatarFileId ? (
+                  {providerAvatarFileId ? (
                     <img
-                      src={`/api/files/${order.doctorSummary.avatarFileId}`}
-                      alt={order.booking.provider.name}
+                      src={`/api/files/${providerAvatarFileId}`}
+                      alt={displayProviderName}
                       className="h-16 w-16 shrink-0 rounded-2xl border border-rose-200 object-cover shadow-xs"
                     />
                   ) : (
                     <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-[#0F172A] text-lg font-extrabold text-white">
-                      {initialsOf(order.booking.provider.name)}
+                      {initialsOf(displayProviderName)}
                     </span>
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-lg font-extrabold text-[#0F172A]">{order.booking.provider.name}</h3>
-                      {isDoctorOrder ? (
+                      <h3 className="text-lg font-extrabold text-[#0F172A]">{displayProviderName}</h3>
+                      {isDoctorOrder || isLawyerOrder ? (
                         <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-bold text-[#059669]">
                           <ShieldCheck className="h-3.5 w-3.5" />
-                          <span>{order.doctorSummary?.verificationStatus || "Verified Practitioner"}</span>
+                          <span>
+                            {isLawyerOrder
+                              ? order.lawyerSummary?.verificationStatus || "Verified Advocate"
+                              : order.doctorSummary?.verificationStatus || "Verified Practitioner"}
+                          </span>
                         </span>
                       ) : null}
                     </div>
@@ -454,6 +491,15 @@ function CheckoutForm() {
                             : ""}
                           {order.booking.provider.doctorProfile.clinicAddress},{" "}
                           {order.booking.provider.doctorProfile.city}
+                        </span>
+                      </p>
+                    ) : isLawyerOrder && (order.lawyerSummary?.officeAddress || order.lawyerSummary?.city) ? (
+                      <p className="mt-1.5 flex items-start gap-1.5 text-xs text-slate-600">
+                        <Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <span>
+                          {order.booking.mode === "IN_PERSON" && order.lawyerSummary?.officeAddress
+                            ? `${order.lawyerSummary.officeAddress}${order.lawyerSummary.city ? `, ${order.lawyerSummary.city}` : ""}`
+                            : order.lawyerSummary?.city || order.lawyerSummary?.officeAddress}
                         </span>
                       </p>
                     ) : null}
@@ -495,7 +541,7 @@ function CheckoutForm() {
                       Appointment Reference
                     </dt>
                     <dd className="mt-1 truncate font-mono text-xs font-semibold text-[#0F172A]">
-                      {order.booking.id}
+                      {bookingReference || order.booking.id}
                     </dd>
                   </div>
                 </dl>
@@ -504,9 +550,9 @@ function CheckoutForm() {
                 <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-4 text-xs leading-relaxed text-slate-600">
                   <p className="font-bold text-[#0F172A]">Cancellation &amp; Refund Policy</p>
                   <p className="mt-1">
-                    Rescheduling or cancellation is supported directly from your Appointments dashboard according to the
-                    platform cancellation window. If the doctor declines a pending request, a full refund is initiated
-                    automatically.
+                    {isLawyerOrder
+                      ? "Rescheduling or cancellation is supported directly from your My Legal Appointments dashboard according to the platform cancellation window. Eligible refunds are processed automatically per platform policy."
+                      : "Rescheduling or cancellation is supported directly from your Appointments dashboard according to the platform cancellation window. If the doctor declines a pending request, a full refund is initiated automatically."}
                   </p>
                 </div>
               </div>
@@ -581,13 +627,13 @@ function CheckoutForm() {
                 </div>
               </dl>
 
-              {/* Razorpay / Sandbox Info */}
+              {/* Razorpay / Payment Gateway Info */}
               {razorpay ? (
                 <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-4 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
                       <CreditCard className="h-4 w-4 text-[#F43F5E]" />
-                      <span>Razorpay Standard Checkout</span>
+                      <span>Secure Payments Powered by Razorpay</span>
                     </span>
                     {isTestMode ? (
                       <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
@@ -596,9 +642,13 @@ function CheckoutForm() {
                     ) : null}
                   </div>
                   <p className="text-xs leading-relaxed text-slate-600">
-                    Supports UPI, Credit &amp; Debit Cards, Net Banking, and Wallets. Payment is confirmed only after
-                    server-side signature and capture verification.
+                    Supports UPI, UPI QR Code, Credit &amp; Debit Cards, Net Banking, and Wallets. Payment is confirmed
+                    only after server-side signature and capture verification.
                   </p>
+                </div>
+              ) : isLawyerOrder ? (
+                <div className="rounded-2xl border border-rose-200 bg-[#FFF1F2] p-4 text-xs font-medium text-[#DC2626]">
+                  Razorpay payment gateway is not configured for legal consultations. Please contact support.
                 </div>
               ) : sandbox ? (
                 <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
@@ -607,18 +657,19 @@ function CheckoutForm() {
               ) : null}
 
               {/* Reservation Expiry */}
-              {order.doctorSummary?.holdExpiresAt && !isPaid && !isExpired ? (
+              {holdExpiresAt && !isPaid && !isExpired ? (
                 <p className="text-xs font-medium text-slate-600">
                   Reservation held until{" "}
-                  <strong className="text-[#0F172A]">{formatIstTime(order.doctorSummary.holdExpiresAt)} IST</strong>.
+                  <strong className="text-[#0F172A]">{formatIstTime(holdExpiresAt)} IST</strong>.
                   Please complete payment before expiry.
                 </p>
               ) : null}
 
               {isExpired ? (
                 <div className="rounded-2xl border border-rose-200 bg-[#FFF1F2] p-4 text-xs font-medium text-[#DC2626]">
-                  This appointment reservation has expired. Please return to the doctor&apos;s profile and choose an
-                  available slot.
+                  {isLawyerOrder
+                    ? "This legal consultation reservation has expired. Please return to the advocate's profile and choose an available slot."
+                    : "This appointment reservation has expired. Please return to the doctor's profile and choose an available slot."}
                 </div>
               ) : null}
             </div>
@@ -639,12 +690,12 @@ function CheckoutForm() {
                     href={appointmentsHref}
                     className="inline-flex min-h-[46px] w-full items-center justify-center rounded-xl bg-[#059669] px-5 text-sm font-bold text-white shadow-sm transition hover:bg-[#047857]"
                   >
-                    View My Appointment
+                    {isLawyerOrder ? "View My Appointments" : "View My Appointment"}
                   </Link>
                 </div>
               ) : isExpired ? (
                 <Link
-                  href="/doctors"
+                  href={isLawyerOrder ? "/lawyers" : "/doctors"}
                   className="inline-flex min-h-[46px] w-full items-center justify-center rounded-xl bg-[#F43F5E] px-5 text-sm font-bold text-white shadow-sm transition hover:bg-[#E11D48]"
                 >
                   Select Another Appointment Slot
@@ -654,15 +705,21 @@ function CheckoutForm() {
                   <button
                     className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#F43F5E] px-5 text-sm font-bold text-white shadow-sm transition hover:bg-[#E11D48] disabled:cursor-not-allowed disabled:opacity-50"
                     type="button"
-                    disabled={pending || (!sandbox && !razorpay)}
-                    onClick={() => (razorpay ? void handleRazorpayCheckout() : void handleSandboxConfirm())}
+                    disabled={pending || !razorpay && (isLawyerOrder || !sandbox)}
+                    onClick={() =>
+                      razorpay
+                        ? void handleRazorpayCheckout()
+                        : !isLawyerOrder
+                          ? void handleSandboxConfirm()
+                          : undefined
+                    }
                   >
                     {pending ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
                         <span>Processing Payment…</span>
                       </>
-                    ) : razorpay ? (
+                    ) : razorpay || isLawyerOrder ? (
                       <>
                         <Lock className="h-4 w-4" />
                         <span>Pay {amountText} Securely</span>
@@ -732,7 +789,9 @@ function CheckoutForm() {
                 ? autoConfirmed
                   ? "Your payment has been completed successfully. Your appointment is confirmed."
                   : "Your payment has been completed successfully. Your appointment is awaiting confirmation from the doctor."
-                : "Your payment has been completed and verified successfully."}
+                : isLawyerOrder
+                  ? "Your payment has been successfully verified, and your legal consultation has been confirmed."
+                  : "Your payment has been completed and verified successfully."}
             </p>
 
             <dl className="mt-4 space-y-2 rounded-2xl border border-slate-200 bg-[#F8FAFC] p-4 text-xs">
@@ -740,8 +799,14 @@ function CheckoutForm() {
                 <>
                   <div className="flex justify-between gap-2">
                     <dt className="text-slate-500">{providerTitle}</dt>
-                    <dd className="font-bold text-[#0F172A]">{order.booking.provider.name}</dd>
+                    <dd className="font-bold text-[#0F172A]">{displayProviderName}</dd>
                   </div>
+                  {isLawyerOrder && specialtyLabel ? (
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-slate-500">Legal Practice Area</dt>
+                      <dd className="font-semibold text-[#0F172A]">{specialtyLabel}</dd>
+                    </div>
+                  ) : null}
                   <div className="flex justify-between gap-2">
                     <dt className="text-slate-500">Consultation Mode</dt>
                     <dd className="font-semibold text-[#0F172A]">{humanMode(order.booking.mode, order.module)}</dd>
@@ -758,7 +823,9 @@ function CheckoutForm() {
                   </div>
                   <div className="flex justify-between gap-2">
                     <dt className="text-slate-500">Appointment Reference</dt>
-                    <dd className="font-mono font-semibold text-[#0F172A]">{order.booking.id}</dd>
+                    <dd className="font-mono font-semibold text-[#0F172A]">
+                      {bookingReference || order.booking.id}
+                    </dd>
                   </div>
                   <div className="flex justify-between gap-2">
                     <dt className="text-slate-500">Appointment Status</dt>
@@ -785,11 +852,20 @@ function CheckoutForm() {
             </dl>
 
             <div className="mt-5 grid gap-2.5">
+              {order.module === "LAWYERS" && order.booking?.providerId ? (
+                <Link
+                  href={`/messages?with=${order.booking.providerId}`}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#E11D48] px-4 text-sm font-bold text-white shadow-sm transition hover:bg-[#BE123C]"
+                >
+                  <MessageSquare className="h-4 w-4" />
+                  <span>Chat With Lawyer</span>
+                </Link>
+              ) : null}
               <Link
                 href={appointmentsHref}
                 className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#059669] px-4 text-sm font-bold text-white shadow-sm transition hover:bg-[#047857]"
               >
-                View My Appointment
+                {isLawyerOrder ? "View My Appointments" : "View My Appointment"}
               </Link>
               {canDownloadInvoice ? (
                 <a
@@ -824,18 +900,27 @@ function CheckoutForm() {
               <XCircle className="h-9 w-9 text-[#DC2626]" />
             </div>
             <h2 id="payment-failed-title" className="mt-4 text-center text-xl font-extrabold text-[#0F172A]">
-              Payment Failed
+              {isLawyerOrder ? "Payment Unsuccessful" : "Payment Failed"}
             </h2>
             <p className="mt-1.5 text-center text-sm leading-relaxed text-slate-600">
-              {outcomeMessage || "Your payment could not be completed. No charge was confirmed."}
+              {outcomeMessage || "Your payment could not be completed. Please try again."}
             </p>
             <div className="mt-5 grid gap-2.5">
               {!isExpired ? (
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
+                    const refreshed = await fetchOrder();
+                    if (refreshed?.status === "PAID") {
+                      setOutcome("SUCCESS");
+                      return;
+                    }
                     setOutcome("NONE");
-                    void (razorpay ? handleRazorpayCheckout() : handleSandboxConfirm());
+                    if (razorpay) {
+                      void handleRazorpayCheckout();
+                    } else if (!isLawyerOrder) {
+                      void handleSandboxConfirm();
+                    }
                   }}
                   className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#F43F5E] px-4 text-sm font-bold text-white transition hover:bg-[#E11D48]"
                 >
@@ -846,7 +931,7 @@ function CheckoutForm() {
                 href={appointmentsHref}
                 className="inline-flex min-h-[42px] w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0F172A] transition hover:bg-slate-50"
               >
-                Return to Appointment
+                {isLawyerOrder ? "Back to Appointments" : "Return to Appointment"}
               </Link>
             </div>
           </div>

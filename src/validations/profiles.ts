@@ -35,22 +35,55 @@ export const doctorDraftProfileSchema = z.object({
   professionalData: z.record(z.unknown()).optional(),
 });
 
-export const lawyerProfileSchema = z.object({
-  practiceAreas: text(2, 500),
-  barCouncilId: text(3, 80),
-  qualifications: text(2, 200),
-  experienceYears: z.coerce.number().int().min(0).max(60),
-  officeAddress: text(5, 300),
-  city: text(2, 80),
-  bio: text(25, 2500),
-  fee: money.optional(),
-  feeOnline: money.optional(),
-  feeInPerson: money.optional(),
-  modes: z.enum(["ONLINE", "IN_PERSON", "BOTH"]),
-  doctorName: z.string().trim().max(100).optional(),
-  phone: z.string().trim().max(20).optional(),
-  professionalData: z.record(z.unknown()).optional(),
-});
+export const lawyerProfileSchema = z
+  .object({
+    practiceAreas: text(2, 500),
+    barCouncilId: text(3, 80),
+    qualifications: text(2, 200),
+    experienceYears: z.coerce.number().int().min(0).max(60),
+    officeAddress: text(5, 300),
+    city: text(2, 80),
+    bio: text(25, 2500),
+    fee: money.optional(),
+    feeOnline: z.string().trim().optional(),
+    feeInPerson: z.string().trim().optional(),
+    modes: z.enum(["ONLINE", "IN_PERSON", "BOTH"]),
+    doctorName: z.string().trim().max(100).optional(),
+    phone: z.string().trim().max(20).optional(),
+    professionalData: z.record(z.unknown()).optional(),
+  })
+  .superRefine((val, ctx) => {
+    const checkFee = (field: "feeOnline" | "feeInPerson", raw: string | undefined, label: string) => {
+      const trimmed = (raw ?? "").trim();
+      if (!trimmed) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: `${label} is required.` });
+        return;
+      }
+      if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [field],
+          message: `${label} must be a valid non-negative amount with up to 2 decimal places.`,
+        });
+        return;
+      }
+      const num = Number(trimmed);
+      if (!Number.isFinite(num) || num > 100_000) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [field],
+          message: `${label} cannot exceed ₹1,00,000.`,
+        });
+      }
+    };
+
+    if (val.modes === "ONLINE" || val.modes === "BOTH") {
+      checkFee("feeOnline", val.feeOnline ?? val.fee, "Video / Online Consultation Fee");
+    }
+    if (val.modes === "IN_PERSON" || val.modes === "BOTH") {
+      checkFee("feeInPerson", val.feeInPerson ?? val.fee, "Offline Chamber Consultation Fee");
+    }
+  });
 
 export const lawyerDraftProfileSchema = z.object({
   isDraft: z.boolean().optional(),

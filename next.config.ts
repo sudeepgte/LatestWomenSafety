@@ -16,8 +16,8 @@ const securityHeaders = [
     value: [
       "default-src 'self'",
       isProd
-        ? "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com"
-        : "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://checkout.razorpay.com",
+        ? "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://cdn.razorpay.com"
+        : "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://checkout.razorpay.com https://cdn.razorpay.com",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
       "font-src 'self'",

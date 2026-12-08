@@ -17,12 +17,13 @@ import {
   Users,
   Compass,
 } from "lucide-react";
-import { prisma } from "@/server/database/prisma";
+import { prisma, logDbConnectivityError, logDbConnectivityRecovered } from "@/server/database/prisma";
 import { platformCounts } from "@/server/services/member-service";
 import { getCurrentUser } from "@/server/auth/session";
 import { HeroBackgroundArtwork } from "@/components/marketing/hero-background-artwork";
 import { EcosystemVisual } from "@/components/marketing/ecosystem-visual";
 import { ProtectedDiscoverySection } from "@/components/marketing/auth-discovery-card";
+import { DatabaseRetryButton } from "@/components/marketing/database-retry-button";
 import {
   BentoModulesGrid,
   SafetyAssistanceBanner,
@@ -35,38 +36,60 @@ import { formatWhen } from "@/lib/time";
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const [user, counts, memberCount] = await Promise.all([
+  const [userResult, countsResult, memberCountResult] = await Promise.allSettled([
     getCurrentUser(),
     platformCounts(),
     prisma.user.count({ where: { role: "MEMBER" } }),
   ]);
 
-  const platformStats = [
-    {
-      label: "Verified Doctors",
-      value: counts.doctors,
-      icon: Stethoscope,
-      detail: "MCI / State Verified",
-    },
-    {
-      label: "Legal Advocates",
-      value: counts.lawyers,
-      icon: Scale,
-      detail: "Bar Council Enrolled",
-    },
-    {
-      label: "Fitness Trainers",
-      value: counts.trainers,
-      icon: Dumbbell,
-      detail: "Certified Instructors",
-    },
-    {
-      label: "Active Ecosystem Members",
-      value: memberCount > 0 ? memberCount : counts.doctors + counts.lawyers + counts.trainers + 10,
-      icon: Users,
-      detail: "Protected & Empowered",
-    },
-  ];
+  const authUnavailable = userResult.status === "rejected";
+  if (userResult.status === "rejected") {
+    logDbConnectivityError("home:auth", userResult.reason);
+  }
+  const user = userResult.status === "fulfilled" ? userResult.value : null;
+
+  const statsAvailable = countsResult.status === "fulfilled" && memberCountResult.status === "fulfilled";
+  if (countsResult.status === "rejected") {
+    logDbConnectivityError("home:stats", countsResult.reason);
+  } else if (memberCountResult.status === "rejected") {
+    logDbConnectivityError("home:stats", memberCountResult.reason);
+  }
+  if (!authUnavailable && statsAvailable) {
+    logDbConnectivityRecovered("home:auth");
+    logDbConnectivityRecovered("home:stats");
+  }
+
+  const counts = countsResult.status === "fulfilled" ? countsResult.value : null;
+  const memberCount = memberCountResult.status === "fulfilled" ? memberCountResult.value : 0;
+
+  const platformStats = counts
+    ? [
+        {
+          label: "Verified Doctors",
+          value: counts.doctors,
+          icon: Stethoscope,
+          detail: "MCI / State Verified",
+        },
+        {
+          label: "Legal Advocates",
+          value: counts.lawyers,
+          icon: Scale,
+          detail: "Bar Council Enrolled",
+        },
+        {
+          label: "Fitness Trainers",
+          value: counts.trainers,
+          icon: Dumbbell,
+          detail: "Certified Instructors",
+        },
+        {
+          label: "Active Ecosystem Members",
+          value: memberCount > 0 ? memberCount : counts.doctors + counts.lawyers + counts.trainers + 10,
+          icon: Users,
+          detail: "Protected & Empowered",
+        },
+      ]
+    : [];
 
   const whyChooseUs = [
     {
@@ -213,33 +236,53 @@ export default async function HomePage() {
               </h2>
             </div>
             <div className="flex items-center gap-2 text-xs font-medium text-[#64748b]">
-              <span className="flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>Real-time database records</span>
+              <span
+                className={`flex h-2 w-2 rounded-full ${
+                  statsAvailable ? "bg-emerald-500 animate-pulse" : "bg-amber-500"
+                }`}
+              />
+              <span>{statsAvailable ? "Real-time database records" : "Database service reconnecting"}</span>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
-            {platformStats.map((stat) => {
-              const Icon = stat.icon;
-              return (
-                <div
-                  key={stat.label}
-                  className="rounded-xl border border-[#f1f5f9] bg-[#f8fafc]/80 p-5 transition-all hover:border-[#fecdd3] hover:bg-white hover:shadow-xs group"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#fff1f2] text-[#f43f5e] group-hover:scale-105 transition-transform">
-                      <Icon className="h-5 w-5" />
-                    </span>
-                    <span className="text-3xl font-black text-[#0f172a] tracking-tight">
-                      {stat.value}
-                    </span>
+          {statsAvailable ? (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
+              {platformStats.map((stat) => {
+                const Icon = stat.icon;
+                return (
+                  <div
+                    key={stat.label}
+                    className="rounded-xl border border-[#f1f5f9] bg-[#f8fafc]/80 p-5 transition-all hover:border-[#fecdd3] hover:bg-white hover:shadow-xs group"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#fff1f2] text-[#f43f5e] group-hover:scale-105 transition-transform">
+                        <Icon className="h-5 w-5" />
+                      </span>
+                      <span className="text-3xl font-black text-[#0f172a] tracking-tight">
+                        {stat.value}
+                      </span>
+                    </div>
+                    <h3 className="mt-4 text-sm font-bold text-[#0f172a]">{stat.label}</h3>
+                    <p className="text-xs text-[#64748b] mt-0.5">{stat.detail}</p>
                   </div>
-                  <h3 className="mt-4 text-sm font-bold text-[#0f172a]">{stat.label}</h3>
-                  <p className="text-xs text-[#64748b] mt-0.5">{stat.detail}</p>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50/70 p-6">
+              <div>
+                <h3 className="text-sm font-bold text-[#0f172a]">
+                  Live Platform Statistics Temporarily Unavailable
+                </h3>
+                <p className="mt-1 text-xs text-[#475569]">
+                  We are unable to reach the database right now. Public platform information remains available while service connectivity is restored.
+                </p>
+              </div>
+              <div className="shrink-0">
+                <DatabaseRetryButton label="Retry Loading Stats" />
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
@@ -304,7 +347,7 @@ export default async function HomePage() {
       </section>
 
       {/* 7. AUTH-PROTECTED PROFESSIONAL DISCOVERY */}
-      <ProtectedDiscoverySection isAuthenticated={Boolean(user)} />
+      <ProtectedDiscoverySection isAuthenticated={Boolean(user)} authUnavailable={authUnavailable} />
 
       {/* 8. MANIFESTO TYPOGRAPHY STATEMENT */}
       <EmpowermentTypographyStatement />

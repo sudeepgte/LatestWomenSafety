@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { AppError, isAppError } from "@/lib/errors";
+import { isDatabaseConnectionError, logDbConnectivityError } from "@/server/database/prisma";
 
 export type ApiSuccess<T> = {
   success: true;
@@ -122,6 +123,10 @@ export function withApi(handler: Handler) {
       }
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
         return jsonError("That record already exists.", "CONFLICT", 409, correlationId);
+      }
+      if (isDatabaseConnectionError(error)) {
+        logDbConnectivityError("api", error);
+        return jsonError("Database service temporarily unavailable. Please try again shortly.", "SERVICE_UNAVAILABLE", 503, correlationId);
       }
       logFailure(correlationId, error);
       return jsonError("Something went wrong. Please try again.", "INTERNAL_ERROR", 500, correlationId);

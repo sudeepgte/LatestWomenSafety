@@ -48,10 +48,14 @@ export function NotificationCenter({ initialItems }: { initialItems: Notificatio
   const queryClient = useQueryClient();
   const push = useToasts((state) => state.push);
   const [items, setItems] = useState(initialItems);
+  const [filter, setFilter] = useState<"ALL" | "UNREAD" | "READ">("ALL");
   const [busy, setBusy] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
 
   const unreadCount = items.filter((i) => !i.readAt).length;
+  const visibleItems = items.filter((i) =>
+    filter === "UNREAD" ? !i.readAt : filter === "READ" ? Boolean(i.readAt) : true,
+  );
 
   async function markOneRead(id: string) {
     setItems((prev) => prev.map((n) => (n.id === id ? { ...n, readAt: n.readAt || new Date().toISOString() } : n)));
@@ -131,15 +135,40 @@ export function NotificationCenter({ initialItems }: { initialItems: Notificatio
         </div>
       </div>
 
-      {items.length === 0 ? (
+      <div className="flex flex-wrap items-center gap-2">
+        {(
+          [
+            { key: "ALL", label: `All (${items.length})` },
+            { key: "UNREAD", label: `Unread (${unreadCount})` },
+            { key: "READ", label: `Read (${items.length - unreadCount})` },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            onClick={() => setFilter(tab.key)}
+            className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+              filter === tab.key
+                ? "border-[#F43F5E] bg-[#FFF1F2] text-[#E11D48]"
+                : "border-line bg-white text-[#64748B] hover:text-[#0F172A]"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {visibleItems.length === 0 ? (
         <div className="surface rounded-2xl border border-line p-12 text-center text-xs text-muted space-y-2">
           <Bell className="mx-auto h-8 w-8 text-slate-300" />
-          <p className="font-semibold text-[var(--navy)]">No notifications</p>
+          <p className="font-semibold text-[var(--navy)]">
+            {items.length === 0 ? "No notifications" : `No ${filter.toLowerCase()} notifications`}
+          </p>
           <p>Booking, payment, review, and consultation updates appear here in real time.</p>
         </div>
       ) : (
         <div className="surface rounded-2xl border border-line divide-y divide-line overflow-hidden">
-          {items.map((item) => (
+          {visibleItems.map((item) => (
             <Link
               key={item.id}
               href={item.href || "/dashboard"}

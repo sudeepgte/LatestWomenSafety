@@ -74,6 +74,7 @@ const ICONS: Record<string, LucideIcon> = {
 function isActive(pathname: string, href: string) {
   if (
     href === "/doctors/dashboard" ||
+    href === "/lawyer/dashboard" ||
     href === "/admin/dashboard" ||
     href === "/dashboard" ||
     href === "/partner" ||
@@ -153,7 +154,14 @@ export function DashboardShell({
             variant={collapsed ? "icon" : "sidebar"}
             iconSize={24}
             href={homeHref}
-            subtitle={brandSubtitle || (homeHref === "/doctors/dashboard" ? "Doctor Portal" : undefined)}
+            subtitle={
+              brandSubtitle ||
+              (homeHref === "/doctors/dashboard"
+                ? "Doctor Portal"
+                : homeHref.startsWith("/lawyer")
+                  ? "Lawyer Portal"
+                  : undefined)
+            }
           />
           <button
             className="hidden h-8 w-8 place-items-center rounded-lg border border-transparent text-[var(--text-gray)] transition hover:border-[#E8EAF0] hover:bg-[#F8FAFC] lg:grid"
@@ -293,7 +301,9 @@ export function DashboardShell({
           </div>
           {headerExtra}
           <div className="ml-auto flex items-center gap-2.5">
-            <NotificationBell />
+            <NotificationBell
+              notificationsHref={homeHref.startsWith("/lawyer") ? "/lawyer/dashboard/notifications" : undefined}
+            />
             {profileHref ? (
               <div className="relative">
                 <button

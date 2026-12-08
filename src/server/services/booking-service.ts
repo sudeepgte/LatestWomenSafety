@@ -439,6 +439,12 @@ export async function rescheduleBooking(input: {
     if (original.paymentOrder) {
       await tx.paymentOrder.update({ where: { id: original.paymentOrder.id }, data: { bookingId: next.id } });
     }
+    if (original.module === "LAWYERS") {
+      await tx.legalMatter.updateMany({
+        where: { bookingId: original.id },
+        data: { bookingId: next.id },
+      });
+    }
     return next;
   });
   await invalidateModuleRecord(original.module, original.providerId);

@@ -7,6 +7,7 @@ const globalRedis = globalThis as unknown as {
 };
 
 const lastErrorLogAt = new Map<string, number>();
+const hadErrorLabels = new Set<string>();
 const ERROR_LOG_COOLDOWN_MS = 30_000;
 
 function attachErrorHandler(client: Redis, label: string) {
@@ -14,12 +15,21 @@ function attachErrorHandler(client: Redis, label: string) {
     const now = Date.now();
     const key = `${label}:${error.message}`;
     const last = lastErrorLogAt.get(key) ?? 0;
+    hadErrorLabels.add(label);
     if (now - last >= ERROR_LOG_COOLDOWN_MS) {
       lastErrorLogAt.set(key, now);
       console.error(`Redis ${label}: ${error.message}`);
     }
   });
   client.on("ready", () => {
+    if (label === "commands") {
+      unavailableUntil = 0;
+      consecutiveFailures = 0;
+    }
+    if (hadErrorLabels.has(label)) {
+      hadErrorLabels.delete(label);
+      console.log(`Redis ${label}: connection recovered (ready).`);
+    }
     for (const key of lastErrorLogAt.keys()) {
       if (key.startsWith(`${label}:`)) lastErrorLogAt.delete(key);
     }
@@ -35,7 +45,8 @@ function createClient(label: string, bullmq: boolean) {
     connectTimeout: 2000,
     lazyConnect: false,
     retryStrategy(times) {
-      return Math.min(times * 200, 2000);
+      // Bounded exponential backoff: 200ms -> 400ms -> ... -> 15000ms
+      return Math.min(200 * Math.pow(2, Math.min(times, 6)), 15_000);
     },
     reconnectOnError() {
       return true;
@@ -73,6 +84,13 @@ function waitUntilReady(client: Redis, timeoutMs: number) {
 }
 
 let unavailableUntil = 0;
+let consecutiveFailures = 0;
+
+function scheduleUnavailableBackoff() {
+  consecutiveFailures = Math.min(consecutiveFailures + 1, 4);
+  const backoffMs = Math.min(5000 * Math.pow(2, consecutiveFailures - 1), 30_000);
+  unavailableUntil = Date.now() + backoffMs;
+}
 
 export function noteCommandFailure(error: unknown) {
   const message = error instanceof Error ? error.message : "";
@@ -80,7 +98,7 @@ export function noteCommandFailure(error: unknown) {
   const client = globalRedis.fdfRedis;
   if (!client) return;
   globalRedis.fdfRedis = undefined;
-  unavailableUntil = Date.now() + 5000;
+  scheduleUnavailableBackoff();
   client.disconnect();
 }
 
@@ -88,19 +106,19 @@ export function noteCommandFailure(error: unknown) {
 export function getRedis(): Redis | null {
   if (!process.env.REDIS_URL) return null;
   if (!live(globalRedis.fdfRedis)) {
-    unavailableUntil = 0;
     globalRedis.fdfRedis = createClient("commands", false) ?? undefined;
   }
   return globalRedis.fdfRedis ?? null;
 }
 
 export async function commandRedis(): Promise<Redis | null> {
+  if (!process.env.REDIS_URL) return null;
+  if (Date.now() < unavailableUntil) return null;
   const client = getRedis();
   if (!client) return null;
   if (client.status === "ready") return client;
-  if (Date.now() < unavailableUntil) return null;
   const ready = await waitUntilReady(client, 1500);
-  if (!ready) unavailableUntil = Date.now() + 2000;
+  if (!ready) scheduleUnavailableBackoff();
   return ready ? client : null;
 }
 
@@ -130,6 +148,44 @@ export async function redisPing(): Promise<boolean> {
   } catch (error) {
     noteCommandFailure(error);
     return false;
+  }
+}
+
+export async function checkRedisHealth(
+  timeoutMs = 2000,
+): Promise<{ configured: boolean; ok: boolean; latencyMs?: number; error?: string }> {
+  if (!process.env.REDIS_URL) {
+    return { configured: false, ok: false };
+  }
+  const startedAt = Date.now();
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const client = getRedis();
+    if (!client) {
+      return { configured: true, ok: false, latencyMs: Date.now() - startedAt, error: "Redis client unavailable" };
+    }
+    if (client.status !== "ready") {
+      const ready = await waitUntilReady(client, Math.min(timeoutMs, 1500));
+      if (!ready) {
+        return { configured: true, ok: false, latencyMs: Date.now() - startedAt, error: "Redis connection not ready" };
+      }
+    }
+    const pong = await Promise.race([
+      client.ping(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Redis ping timed out")), timeoutMs);
+      }),
+    ]);
+    return {
+      configured: true,
+      ok: pong === "PONG",
+      latencyMs: Date.now() - startedAt,
+      ...(pong === "PONG" ? {} : { error: "Unexpected Redis PING response" }),
+    };
+  } catch {
+    return { configured: true, ok: false, latencyMs: Date.now() - startedAt, error: "Redis unreachable" };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

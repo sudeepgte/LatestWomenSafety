@@ -9,6 +9,7 @@ import {
   Compass,
   CalendarDays,
   Scale,
+  Briefcase,
   Dumbbell,
   Sparkles,
   Shield,
@@ -66,6 +67,7 @@ export const MEMBER_NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/doctors/myAppointments", label: "Doctor Appointments", icon: CalendarDays },
       { href: "/lawyers/consultations", label: "Legal Consultations", icon: Scale },
+      { href: "/lawyers/matters", label: "My Legal Matters", icon: Briefcase },
       { href: "/fitness/my-bookings", label: "Fitness & Memberships", icon: Dumbbell },
       { href: "/user/bookings", label: "Glow Space Bookings", icon: Sparkles },
       { href: "/centres/my-enrollments", label: "Martial Arts Enrollments", icon: Shield },

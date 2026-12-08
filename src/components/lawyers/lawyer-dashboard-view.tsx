@@ -267,7 +267,7 @@ export function LawyerDashboardView({
     { label: "View Appointments", href: "/lawyer/dashboard/appointments", icon: FileText, locked: !unlocked },
     { label: "View Legal Matters", href: "/lawyer/dashboard/legal-matters", icon: Scale, locked: !unlocked },
     { label: "My Clients", href: "/lawyer/dashboard/clients", icon: Users, locked: !unlocked },
-    { label: "Open Messages", href: "/messages", icon: MessageSquare, locked: !unlocked },
+    { label: "Open Messages", href: "/lawyer/dashboard/messages", icon: MessageSquare, locked: !unlocked },
     { label: "View Earnings", href: "/lawyer/dashboard/earnings", icon: Wallet, locked: !unlocked },
     { label: "Edit Professional Profile", href: "/lawyer/profile-completion", icon: ShieldCheck, locked: false },
   ];
@@ -275,29 +275,29 @@ export function LawyerDashboardView({
   return (
     <div className="space-y-6 pb-10">
       {/* 1. Welcome Hero Section */}
-      <section className="rounded-3xl border border-[#FECDD3] bg-gradient-to-br from-[#FFF1F2] via-white to-[#FFF1F2]/50 p-6 shadow-xs sm:p-7">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-start gap-4 min-w-0">
+      <section className="rounded-2xl border border-[#E2E8F0] bg-gradient-to-r from-[#FFF1F2] via-white to-white p-5 shadow-xs sm:p-6">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-4 min-w-0">
             {lawyer.avatarUrl ? (
               <img
                 src={lawyer.avatarUrl}
                 alt={lawyer.name}
-                className="h-16 w-16 shrink-0 rounded-2xl border border-[#FECDD3] object-cover shadow-xs"
+                className="h-14 w-14 shrink-0 rounded-full border-2 border-[#FECDD3] object-cover shadow-xs"
               />
             ) : (
-              <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-[#0F172A] text-base font-bold text-white">
+              <span className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-[#0F172A] text-sm font-bold text-white">
                 {lawyer.name.slice(0, 2).toUpperCase()}
               </span>
             )}
-            <div className="min-w-0 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
                 <span className="font-bold uppercase tracking-[0.14em] text-[#F43F5E]">
                   Legal Practice Command Centre
                 </span>
-                <span className="text-[#64748B]">·</span>
-                <span className="text-[#64748B]">{todayLabel}</span>
+                <span className="text-[#CBD5E1]">·</span>
+                <span className="font-medium text-[#64748B]">{todayLabel}</span>
               </div>
-              <h1 className="text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl [overflow-wrap:anywhere]">
+              <h1 className="text-xl font-extrabold tracking-tight text-[#0F172A] sm:text-2xl [overflow-wrap:anywhere]">
                 {getGreeting()}, {lawyer.name}
               </h1>
               <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -329,24 +329,24 @@ export function LawyerDashboardView({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <Link
               href={unlocked ? "/lawyer/dashboard/appointments" : "/lawyer/profile-completion"}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#F43F5E] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#E11D48]"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#F43F5E] px-3.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#E11D48]"
             >
               <Calendar className="h-3.5 w-3.5" />
               <span>{unlocked ? "View Appointments" : "Complete Profile"}</span>
             </Link>
             <Link
               href={unlocked ? "/lawyer/dashboard/availability" : "/lawyer/verification-status"}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-bold text-[#0F172A] transition hover:bg-[#F8FAFC]"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-xs font-bold text-[#0F172A] transition hover:border-[#FECDD3] hover:bg-[#FFF1F2]"
             >
               <Clock className="h-3.5 w-3.5 text-[#F43F5E]" />
               <span>{unlocked ? "Manage Availability" : "Verification Status"}</span>
             </Link>
             <Link
               href="/lawyer/profile-completion"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#FECDD3] bg-white px-4 py-2.5 text-xs font-bold text-[#E11D48] transition hover:bg-[#FFF1F2]"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#FECDD3] bg-white px-3.5 text-xs font-bold text-[#E11D48] transition hover:bg-[#FFF1F2]"
             >
               <span>My Profile</span>
             </Link>
@@ -355,23 +355,23 @@ export function LawyerDashboardView({
       </section>
 
       {/* 2. 8 KPI Cards */}
-      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
         {kpiCards.map((card) => {
           const Icon = card.icon;
           return (
             <Link
               key={card.label}
               href={unlocked || card.href === "/lawyer/profile-completion" ? card.href : "/lawyer/verification-status"}
-              className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs transition hover:border-[#FECDD3]"
+              className="group rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-xs transition hover:border-[#FECDD3] hover:shadow-sm"
             >
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">{card.label}</p>
-                <span className={`grid h-9 w-9 place-items-center rounded-xl ${card.tone}`}>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#64748B]">{card.label}</p>
+                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${card.tone}`}>
                   <Icon className="h-4 w-4" />
                 </span>
               </div>
-              <p className="mt-3 text-2xl font-extrabold tracking-tight text-[#0F172A]">{card.value}</p>
-              <p className="mt-1 text-xs text-[#64748B]">{card.hint}</p>
+              <p className="mt-2.5 text-xl font-extrabold tracking-tight text-[#0F172A] sm:text-2xl">{card.value}</p>
+              <p className="mt-1 text-[11px] text-[#64748B]">{card.hint}</p>
             </Link>
           );
         })}
@@ -674,7 +674,7 @@ export function LawyerDashboardView({
         <article className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs space-y-3 lg:col-span-6">
           <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
             <h2 className="text-base font-bold text-[#0F172A]">Recent Activity</h2>
-            <Link href="/notifications" className="text-xs font-semibold text-[#F43F5E] hover:underline">
+            <Link href="/lawyer/dashboard/notifications" className="text-xs font-semibold text-[#F43F5E] hover:underline">
               All Notifications →
             </Link>
           </div>

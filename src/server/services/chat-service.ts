@@ -80,6 +80,53 @@ async function doctorPeerPairKey(conversation: {
   return `DOCTORS:${ids[0]}:${ids[1]}`;
 }
 
+export async function openOrCreateLawyerConversation(userId: string, peerUserId: string) {
+  if (userId === peerUserId) {
+    throw new AppError("You cannot start a conversation with yourself.", 400, "INVALID_PARTICIPANT");
+  }
+  const bookings = await prisma.booking.findMany({
+    where: {
+      module: "LAWYERS",
+      OR: [
+        { providerId: userId, memberId: peerUserId },
+        { providerId: peerUserId, memberId: userId },
+      ],
+    },
+    orderBy: { startsAt: "desc" },
+    take: 20,
+  });
+
+  if (bookings.length === 0) {
+    throw new AppError("Book and confirm a legal consultation before messaging this lawyer.", 403, "FORBIDDEN");
+  }
+
+  const eligible = bookings.some((b) => ["CONFIRMED", "IN_PROGRESS", "COMPLETED"].includes(b.status));
+  if (!eligible) {
+    throw new AppError("Complete payment or confirmation for your legal appointment before messaging.", 403, "FORBIDDEN");
+  }
+
+  const lawyerId = bookings[0].providerId;
+  const memberId = bookings[0].memberId;
+  const canonicalId = `${lawyerId}:${memberId}`;
+
+  return prisma.conversation.upsert({
+    where: {
+      module_subjectType_subjectId: {
+        module: "LAWYERS",
+        subjectType: "LAWYER_MEMBER",
+        subjectId: canonicalId,
+      },
+    },
+    create: {
+      module: "LAWYERS",
+      subjectType: "LAWYER_MEMBER",
+      subjectId: canonicalId,
+      participants: { create: [{ userId: memberId }, { userId: lawyerId }] },
+    },
+    update: {},
+  });
+}
+
 export async function openOrCreateDoctorConversation(userId: string, peerUserId: string) {
   if (userId === peerUserId) {
     throw new AppError("You cannot start a conversation with yourself.", 400, "INVALID_PARTICIPANT");
@@ -97,6 +144,19 @@ export async function openOrCreateDoctorConversation(userId: string, peerUserId:
   });
 
   if (bookings.length === 0) {
+    // Check if this is an authorized LAWYERS consultation
+    const lawyerBooking = await prisma.booking.findFirst({
+      where: {
+        module: "LAWYERS",
+        OR: [
+          { providerId: userId, memberId: peerUserId },
+          { providerId: peerUserId, memberId: userId },
+        ],
+      },
+    });
+    if (lawyerBooking) {
+      return openOrCreateLawyerConversation(userId, peerUserId);
+    }
     throw new AppError("No authorized consultation exists with this user.", 403, "FORBIDDEN");
   }
 

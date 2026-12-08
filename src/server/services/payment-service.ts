@@ -62,13 +62,29 @@ export async function createPaymentOrder(
     referenceType: input.referenceType,
     amountMinor: input.amountMinor,
   });
+  const provider: "RAZORPAY" | "SANDBOX" =
+    input.module === "LAWYERS"
+      ? (() => {
+          const active = activePaymentProvider();
+          if (active !== "RAZORPAY") {
+            throw new AppError(
+              "Razorpay payment gateway is not configured for legal consultations.",
+              503,
+              "PAYMENTS_UNAVAILABLE",
+            );
+          }
+          return "RAZORPAY" as const;
+        })()
+      : input.module === "DOCTORS"
+        ? activePaymentProvider()
+        : "SANDBOX";
   return tx.paymentOrder.create({
     data: {
       userId: input.userId,
       module: input.module,
       referenceType: input.referenceType,
       amountMinor: input.amountMinor,
-      provider: input.module === "DOCTORS" ? activePaymentProvider() : "SANDBOX",
+      provider,
       status: input.amountMinor === 0 ? "PAID" : "CREATED",
       paidAt: input.amountMinor === 0 ? new Date() : null,
       bookingId: input.bookingId,
@@ -96,7 +112,7 @@ async function razorpayClient() {
 
 export async function attachProviderOrder(order: PaymentOrder) {
   if (order.provider !== "RAZORPAY" || order.providerOrderId || order.amountMinor === 0) return order;
-  if (order.module === "DOCTORS" && order.bookingId) {
+  if ((order.module === "DOCTORS" || order.module === "LAWYERS") && order.bookingId) {
     const booking = await prisma.booking.findUnique({ where: { id: order.bookingId } });
     if (!booking || booking.status !== "PENDING_PAYMENT") {
       throw new AppError("This appointment reservation has expired or is no longer payable.", 409, "RESERVATION_EXPIRED");
@@ -105,11 +121,17 @@ export async function attachProviderOrder(order: PaymentOrder) {
       throw new AppError("Appointment fee mismatch.", 409, "AMOUNT_MISMATCH");
     }
     const approved = await prisma.verificationRequest.findUnique({
-      where: { userId_module: { userId: booking.providerId, module: "DOCTORS" } },
+      where: { userId_module: { userId: booking.providerId, module: order.module } },
       select: { status: true },
     });
     if (approved?.status !== "APPROVED") {
-      throw new AppError("This doctor is currently not accepting appointments.", 409, "PROVIDER_UNAVAILABLE");
+      throw new AppError(
+        order.module === "LAWYERS"
+          ? "This advocate is currently not accepting appointments."
+          : "This doctor is currently not accepting appointments.",
+        409,
+        "PROVIDER_UNAVAILABLE",
+      );
     }
   }
   const client = await razorpayClient();
@@ -386,14 +408,17 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
     const isFitnessPackage = order.module === "FITNESS" && Boolean(order.packagePurchaseId);
     const isMartialEnrollment = order.module === "MARTIAL_ARTS" && Boolean(order.enrollmentId);
     const isDoctorBooking = order.module === "DOCTORS" && Boolean(order.bookingId);
+    const isLawyerBooking = order.module === "LAWYERS" && Boolean(order.bookingId);
     const isGlowBooking = order.module === "GLOW_SPACE" && Boolean(order.bookingId);
     await notify({
       userId: order.userId,
       type: "PAYMENT_SUCCESS",
-      title: "Payment confirmed",
+      title: isLawyerBooking ? "Legal Consultation Confirmed" : "Payment confirmed",
       body: isDoctorBooking
         ? "Your appointment payment has been received successfully."
-        : isFitnessPackage
+        : isLawyerBooking
+          ? "Your payment has been verified and your legal consultation is confirmed. You can now chat with your lawyer."
+          : isFitnessPackage
           ? "Your fitness package payment was confirmed. Your booking is awaiting trainer acceptance."
           : isMartialEnrollment
             ? "Your martial arts enrollment payment was verified. The enrollment is now active."
@@ -553,13 +578,37 @@ export async function markOrderPaid(orderId: string, providerEventId: string, pa
         await notify({
           userId: booking.providerId,
           type: "BOOKING_CONFIRMED",
-          title: booking.module === "DOCTORS" ? "New paid appointment" : `New appointment (${booking.status})`,
+          title:
+            booking.module === "DOCTORS"
+              ? "New paid appointment"
+              : booking.module === "LAWYERS"
+                ? "New Paid Legal Consultation"
+                : `New appointment (${booking.status})`,
           body:
             booking.module === "DOCTORS"
               ? `You have received a new paid appointment from ${booking.member.name} for ${whenStr} · Ref ${booking.id.slice(0, 10)}.`
-              : `${booking.member.name} booked ${booking.mode || "IN_PERSON"} for ${whenStr} · Ref ${booking.id.slice(0, 10)} · Payment PAID`,
+              : booking.module === "LAWYERS"
+                ? `You have received a confirmed legal consultation from ${booking.member.name} for ${whenStr} · Ref FDF-${booking.id.slice(-8).toUpperCase()}.`
+                : `${booking.member.name} booked ${booking.mode || "IN_PERSON"} for ${whenStr} · Ref ${booking.id.slice(0, 10)} · Payment PAID`,
           href: providerHref,
         });
+        if (booking.module === "LAWYERS") {
+          const admins = await prisma.user.findMany({
+            where: { role: { in: ["ADMIN", "SUPER_ADMIN"] }, status: "ACTIVE" },
+            select: { id: true },
+          });
+          await Promise.all(
+            admins.map((admin) =>
+              notify({
+                userId: admin.id,
+                type: "PAYMENT_SUCCESS",
+                title: "Legal Consultation Payment Verified",
+                body: `Legal consultation payment (${(order.amountMinor / 100).toFixed(2)} INR) verified for ${booking.member.name} · Ref FDF-${booking.id.slice(-8).toUpperCase()}.`,
+                href: "/admin/payments",
+              }),
+            ),
+          );
+        }
         await publishUserEvent(booking.memberId, { kind: "booking", module: booking.module, id: booking.id, status: booking.status });
         await publishUserEvent(booking.providerId, { kind: "booking", module: booking.module, id: booking.id, status: booking.status });
         await invalidateModuleRecord(booking.module, booking.providerId);
@@ -596,6 +645,13 @@ export async function confirmSandboxPayment(userId: string, orderId: string, pro
   }
   const order = await prisma.paymentOrder.findUnique({ where: { id: orderId } });
   if (!order || order.userId !== userId) throw new AppError("Payment order not found.", 404, "NOT_FOUND");
+  if (order.module === "LAWYERS") {
+    throw new AppError(
+      "Sandbox payment is disabled for legal consultations. Please complete payment via Razorpay.",
+      403,
+      "SANDBOX_DISABLED",
+    );
+  }
   if (order.provider !== "SANDBOX") throw new AppError("This order uses a different payment provider.", 409, "PROVIDER_MISMATCH");
   return markOrderPaid(order.id, `sandbox:${order.id}`, { source: "sandbox" });
 }
@@ -716,7 +772,7 @@ export async function handleRazorpayWebhookEvent(rawBody: string, signature: str
 
   const event = payload.event || "";
 
-  if (event === "refund.processed" || event === "refund.created") {
+  if (event === "refund.processed" || event === "refund.created" || event === "refund.failed") {
     const refundEntity = payload.payload?.refund?.entity;
     if (!refundEntity?.payment_id || !refundEntity.id) {
       throw new AppError("Webhook refund payload was incomplete.", 400, "INVALID_WEBHOOK");
@@ -734,6 +790,11 @@ export async function handleRazorpayWebhookEvent(rawBody: string, signature: str
       if (refundEntity.amount === order.amountMinor) {
         await prisma.paymentOrder.update({ where: { id: order.id }, data: { status: "REFUNDED" } });
       }
+    } else if (event === "refund.failed") {
+      await prisma.refund.updateMany({
+        where: { orderId: order.id, status: "PENDING" },
+        data: { status: "FAILED" },
+      });
     }
     return { received: true };
   }
@@ -749,6 +810,16 @@ export async function handleRazorpayWebhookEvent(rawBody: string, signature: str
   });
   if (!order || order.amountMinor !== entity.amount) {
     throw new AppError("Webhook amount did not match the order.", 409, "AMOUNT_MISMATCH");
+  }
+
+  if (event === "payment.authorized") {
+    if (order.status !== "PAID" && order.status !== "REFUNDED") {
+      await prisma.paymentOrder.update({
+        where: { id: order.id },
+        data: { status: "PENDING", providerPaymentId: entity.id },
+      });
+    }
+    return { received: true, awaitingCapture: true };
   }
 
   if (event === "payment.failed") {

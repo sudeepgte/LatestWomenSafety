@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="640" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF1F2"/>
+      <stop offset="55%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F8FAFC"/>
+    </linearGradient>
+    <linearGradient id="navyGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="roseGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F43F5E"/>
+      <stop offset="100%" stop-color="#E11D48"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="640" height="480" rx="32" fill="url(#bgGrad)"/>
+  <circle cx="520" cy="110" r="110" fill="#FFE4E6" opacity="0.55"/>
+  <circle cx="130" cy="390" r="85" fill="#FECDD3" opacity="0.35"/>
+
+  <!-- Architectural law library backdrop -->
+  <rect x="64" y="68" width="210" height="290" rx="16" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2"/>
+  <line x1="88" y1="138" x2="250" y2="138" stroke="#E2E8F0" stroke-width="2"/>
+  <line x1="88" y1="210" x2="250" y2="210" stroke="#E2E8F0" stroke-width="2"/>
+  <line x1="88" y1="282" x2="250" y2="282" stroke="#E2E8F0" stroke-width="2"/>
+  <rect x="96" y="92" width="18" height="44" rx="3" fill="#0F172A"/>
+  <rect x="118" y="98" width="16" height="38" rx="3" fill="#F43F5E"/>
+  <rect x="138" y="90" width="20" height="46" rx="3" fill="#334155"/>
+  <rect x="162" y="100" width="16" height="36" rx="3" fill="#FECDD3"/>
+  <rect x="96" y="164" width="22" height="44" rx="3" fill="#334155"/>
+  <rect x="122" y="170" width="16" height="38" rx="3" fill="#E2E8F0"/>
+  <rect x="142" y="162" width="18" height="46" rx="3" fill="#0F172A"/>
+
+  <!-- Golden/Rose Scales of Justice emblem -->
+  <g transform="translate(455, 88)">
+    <circle cx="48" cy="48" r="46" fill="#FFFFFF" stroke="#FECDD3" stroke-width="2"/>
+    <path d="M48 20V74M32 74H64M24 34H72" stroke="#0F172A" stroke-width="3" stroke-linecap="round"/>
+    <path d="M26 34L18 52H34L26 34Z" fill="#FFF1F2" stroke="#F43F5E" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M70 34L62 52H78L70 34Z" fill="#FFF1F2" stroke="#F43F5E" stroke-width="2.2" stroke-linejoin="round"/>
+    <circle cx="48" cy="20" r="4" fill="#F43F5E"/>
+  </g>
+
+  <!-- Confident Woman Advocate Figure -->
+  <g transform="translate(210, 95)">
+    <!-- Hair & Head -->
+    <ellipse cx="115" cy="72" rx="42" ry="48" fill="#1E293B"/>
+    <circle cx="115" cy="74" r="32" fill="#F3C6AE"/>
+    <path d="M84 68C88 46 142 46 146 68C134 56 96 56 84 68Z" fill="#0F172A"/>
+    <!-- Blazer & Advocate Collar -->
+    <path d="M46 270C46 184 74 134 115 134C156 134 184 184 184 270H46Z" fill="url(#navyGrad)"/>
+    <path d="M98 134L115 186L132 134H98Z" fill="#FFFFFF"/>
+    <path d="M107 142L115 178L123 142" stroke="#F43F5E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Legal Dossier Folder -->
+    <rect x="132" y="188" width="76" height="58" rx="10" fill="url(#roseGrad)"/>
+    <rect x="142" y="200" width="44" height="6" rx="3" fill="#FFF1F2"/>
+    <rect x="142" y="212" width="54" height="5" rx="2.5" fill="#FECDD3"/>
+  </g>
+
+  <!-- Desk Surface & Trust Badge -->
+  <rect x="56" y="356" width="528" height="22" rx="11" fill="#0F172A"/>
+  <rect x="88" y="394" width="212" height="52" rx="16" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+  <circle cx="118" cy="420" r="14" fill="#ECFDF5"/>
+  <path d="M112 420L116 424L125 415" stroke="#059669" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="142" y="410" width="128" height="8" rx="4" fill="#0F172A"/>
+  <rect x="142" y="424" width="94" height="6" rx="3" fill="#94A3B8"/>
+
+  <rect x="330" y="394" width="222" height="52" rx="16" fill="#FFFFFF" stroke="#FECDD3" stroke-width="1.5"/>
+  <circle cx="360" cy="420" r="14" fill="#FFF1F2"/>
+  <path d="M360 412L367 415V421C367 425 364 428 360 429C356 428 353 425 353 421V415L360 412Z" stroke="#F43F5E" stroke-width="2" fill="none"/>
+  <rect x="384" y="410" width="136" height="8" rx="4" fill="#0F172A"/>
+  <rect x="384" y="424" width="102" height="6" rx="3" fill="#F43F5E" opacity="0.6"/>
+</svg>
