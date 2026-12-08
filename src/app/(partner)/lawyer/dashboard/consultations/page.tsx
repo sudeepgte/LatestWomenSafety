@@ -1,8 +1,6 @@
 import Link from "next/link";
 import { requireCompletedLawyerProfile } from "@/server/auth/page-guard";
-import { DashboardShell } from "@/components/layout/dashboard-shell";
-import { ROLE_LABELS } from "@/config/status";
-import { LAWYER_LOCKED_WHEN_NOT_APPROVED, lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
+import { LawyerDashboardShell } from "@/components/lawyers/lawyer-dashboard-shell";
 import { providerConsultations } from "@/server/services/lawyer-service";
 import { formatWhen } from "@/lib/time";
 import { formatPaise } from "@/lib/money";
@@ -24,14 +22,10 @@ export default async function LawyerConsultationsPage() {
   const consultations = await providerConsultations(user.id);
 
   return (
-    <DashboardShell
-      homeHref="/lawyer/dashboard"
-      brandSubtitle="Lawyer Portal"
-      name={user.name}
-      roleLabel={ROLE_LABELS.LAWYER || "Lawyer Partner"}
-      links={lawyerNav}
-      groups={lawyerNavGroups}
-      lockedHrefs={LAWYER_LOCKED_WHEN_NOT_APPROVED}
+    <LawyerDashboardShell
+      user={user}
+      headerTitle="Consultation History"
+      breadcrumbs={[{ label: "Lawyer Portal", href: "/lawyer/dashboard" }, { label: "Consultations" }]}
     >
       <div className="space-y-6">
         <div>
@@ -100,6 +94,6 @@ export default async function LawyerConsultationsPage() {
           )}
         </div>
       </div>
-    </DashboardShell>
+    </LawyerDashboardShell>
   );
 }

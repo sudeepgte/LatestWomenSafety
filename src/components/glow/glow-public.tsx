@@ -1,182 +1,708 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Calendar, Clock, Loader2, Sparkles } from "lucide-react";
+import {
+  Calendar,
+  CalendarX2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Loader2,
+  MapPin,
+  Moon,
+  RefreshCw,
+  Sparkles,
+  Sun,
+  Sunset,
+  User as UserIcon,
+} from "lucide-react";
 import { api } from "@/lib/api-client";
 import { formatPaise } from "@/lib/money";
-import { formatWhen } from "@/lib/time";
+import { localDateParts } from "@/lib/time";
 import { generateUniqueId } from "@/lib/id";
 import { SuccessDialog } from "@/components/glow/glow-ui";
 
-type Service = { id: string; name: string; priceMinor: number; durationMin: number; mode: string; description: string; stylistId: string | null };
-type Stylist = { id: string; name: string; specialization: string };
+type Service = {
+  id: string;
+  name: string;
+  priceMinor: number;
+  durationMin: number;
+  mode: string;
+  description: string;
+  stylistId: string | null;
+};
 
-export function GlowBooker({ salonId, services, stylists }: { salonId: string; services: Service[]; stylists: Stylist[] }) {
+type Stylist = {
+  id: string;
+  name: string;
+  specialization: string;
+};
+
+type SlotItem = {
+  start: string;
+  end: string;
+  stylistId: string | null;
+  stylistName: string;
+};
+
+const PERIOD_META = [
+  { key: "Morning", label: "Morning", icon: Sun },
+  { key: "Afternoon", label: "Afternoon", icon: Sunset },
+  { key: "Evening", label: "Evening", icon: Moon },
+] as const;
+
+const WINDOW_SIZE = 5;
+
+function istDateKey(date: Date): string {
+  const parts = localDateParts(date);
+  return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
+}
+
+function periodOf(date: Date): "Morning" | "Afternoon" | "Evening" {
+  const minute = localDateParts(date).minute;
+  if (minute < 12 * 60) return "Morning";
+  if (minute < 17 * 60) return "Afternoon";
+  return "Evening";
+}
+
+function formatTimeShort(date: Date): string {
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).format(date);
+}
+
+function formatDateFull(isoKey: string): string {
+  const [y, m, d] = isoKey.split("-").map(Number);
+  if (!y || !m || !d) return isoKey;
+  const dt = new Date(Date.UTC(y, m - 1, d, 6, 0, 0));
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    weekday: "short",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(dt);
+}
+
+function buildUpcomingDays(count = 21) {
+  const now = new Date();
+  const todayKey = istDateKey(now);
+  const [y, m, d] = todayKey.split("-").map(Number);
+  const baseUtc = Date.UTC(y, m - 1, d, 6, 0, 0);
+  const days: { key: string; dayName: string; dateNum: string; monthName: string }[] = [];
+  for (let i = 0; i < count; i++) {
+    const dt = new Date(baseUtc + i * 86_400_000);
+    const key = istDateKey(dt);
+    const dayName = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "short" }).format(dt);
+    const dateNum = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit" }).format(dt);
+    const monthName = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", month: "short" }).format(dt);
+    days.push({ key, dayName, dateNum, monthName });
+  }
+  return days;
+}
+
+function modeLabel(mode: string): string {
+  return mode === "AT_HOME" ? "At-Home Service" : "In-Salon Service";
+}
+
+export function GlowBooker({
+  salonId,
+  salonName,
+  initialServiceId,
+  services,
+  stylists,
+}: {
+  salonId: string;
+  salonName?: string;
+  initialServiceId?: string;
+  services: Service[];
+  stylists: Stylist[];
+}) {
   const router = useRouter();
-  const [serviceId, setServiceId] = useState(services[0]?.id || "");
+
+  const resolvedInitialService =
+    (initialServiceId && services.find((s) => s.id === initialServiceId)) || services[0];
+
+  const availableModes = useMemo(
+    () => Array.from(new Set(services.map((s) => s.mode || "IN_SALON"))),
+    [services],
+  );
+  const [modeFilter, setModeFilter] = useState<string>(
+    resolvedInitialService?.mode || availableModes[0] || "IN_SALON",
+  );
+
+  const filteredServices = useMemo(() => {
+    if (availableModes.length <= 1) return services;
+    const matched = services.filter((s) => (s.mode || "IN_SALON") === modeFilter);
+    return matched.length ? matched : services;
+  }, [services, availableModes.length, modeFilter]);
+
+  const [serviceId, setServiceId] = useState(resolvedInitialService?.id || "");
   const [stylistId, setStylistId] = useState("ANY");
-  const [slots, setSlots] = useState<{ start: string; end: string; stylistId: string | null; stylistName: string }[]>([]);
-  const [loadingSlots, setLoadingSlots] = useState(false);
-  const [selected, setSelected] = useState<string>("");
+
+  const upcomingDays = useMemo(() => buildUpcomingDays(21), []);
+  const todayKey = upcomingDays[0]?.key || "";
+  const maxDateKey = upcomingDays[upcomingDays.length - 1]?.key || "";
+
+  const [selectedDate, setSelectedDate] = useState<string>(todayKey);
+  const [windowStart, setWindowStart] = useState(0);
+  const [overviewSlots, setOverviewSlots] = useState<SlotItem[]>([]);
+  const [daySlots, setDaySlots] = useState<SlotItem[]>([]);
+  const [loadingOverview, setLoadingOverview] = useState(false);
+  const [loadingDay, setLoadingDay] = useState(false);
+  const [selectedStart, setSelectedStart] = useState<string>("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [reserved, setReserved] = useState<{ orderId?: string } | null>(null);
-  const service = services.find((item) => item.id === serviceId);
 
-  async function loadSlots() {
-    setError("");
-    setLoadingSlots(true);
-    try {
-      const rows = await api<{ start: string; end: string; stylistId: string | null; stylistName: string }[]>(
-        `/api/glow/salons/${salonId}/slots?serviceId=${serviceId}&stylistId=${stylistId}`,
-      );
-      setSlots(rows);
-      setSelected("");
-    } finally {
-      setLoadingSlots(false);
+  const service = useMemo(
+    () => services.find((item) => item.id === serviceId) || filteredServices[0] || services[0],
+    [services, filteredServices, serviceId],
+  );
+
+  useEffect(() => {
+    if (!filteredServices.some((s) => s.id === serviceId)) {
+      setServiceId(filteredServices[0]?.id || "");
     }
+  }, [filteredServices, serviceId]);
+
+  const effectiveStylistParam = useMemo(() => {
+    if (stylistId !== "ANY") return stylistId;
+    if (service?.stylistId) return service.stylistId;
+    return "ANY";
+  }, [stylistId, service?.stylistId]);
+
+  const availableDateSet = useMemo(() => {
+    const set = new Set<string>();
+    const nowMs = Date.now();
+    for (const s of overviewSlots) {
+      if (new Date(s.start).getTime() > nowMs) {
+        set.add(istDateKey(new Date(s.start)));
+      }
+    }
+    return set;
+  }, [overviewSlots]);
+
+  const ensureDateInWindow = useCallback(
+    (dateKey: string) => {
+      const idx = upcomingDays.findIndex((d) => d.key === dateKey);
+      if (idx === -1) return;
+      setWindowStart((prev) => {
+        if (idx >= prev && idx < prev + 4) return prev;
+        return Math.max(0, Math.min(idx, upcomingDays.length - WINDOW_SIZE));
+      });
+    },
+    [upcomingDays],
+  );
+
+  const fetchDaySlots = useCallback(
+    async (targetDate: string, targetServiceId: string, targetStylistId: string) => {
+      if (!targetServiceId || !targetDate) {
+        setDaySlots([]);
+        return;
+      }
+      setLoadingDay(true);
+      setError("");
+      try {
+        const rows = await api<SlotItem[]>(
+          `/api/glow/salons/${salonId}/slots?serviceId=${encodeURIComponent(targetServiceId)}&stylistId=${encodeURIComponent(targetStylistId)}&date=${encodeURIComponent(targetDate)}`,
+        );
+        const nowMs = Date.now();
+        setDaySlots(rows.filter((r) => new Date(r.start).getTime() > nowMs));
+      } catch (err) {
+        setDaySlots([]);
+        setError(err instanceof Error ? err.message : "Could not load time slots.");
+      } finally {
+        setLoadingDay(false);
+      }
+    },
+    [salonId],
+  );
+
+  const fetchOverview = useCallback(async () => {
+    if (!service?.id) return;
+    setLoadingOverview(true);
+    setError("");
+    setSelectedStart("");
+    try {
+      const rows = await api<SlotItem[]>(
+        `/api/glow/salons/${salonId}/slots?serviceId=${encodeURIComponent(service.id)}&stylistId=${encodeURIComponent(effectiveStylistParam)}`,
+      );
+      const nowMs = Date.now();
+      const valid = rows.filter((r) => new Date(r.start).getTime() > nowMs);
+      setOverviewSlots(valid);
+
+      const firstOpenDate = valid[0] ? istDateKey(new Date(valid[0].start)) : todayKey;
+      const nextDate =
+        selectedDate && valid.some((r) => istDateKey(new Date(r.start)) === selectedDate)
+          ? selectedDate
+          : firstOpenDate;
+
+      setSelectedDate(nextDate);
+      ensureDateInWindow(nextDate);
+      await fetchDaySlots(nextDate, service.id, effectiveStylistParam);
+    } catch (err) {
+      setOverviewSlots([]);
+      setDaySlots([]);
+      setError(err instanceof Error ? err.message : "Could not load availability.");
+    } finally {
+      setLoadingOverview(false);
+    }
+  }, [salonId, service?.id, effectiveStylistParam, todayKey, selectedDate, ensureDateInWindow, fetchDaySlots]);
+
+  useEffect(() => {
+    void fetchOverview();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [service?.id, effectiveStylistParam]);
+
+  function handleSelectDate(dateKey: string) {
+    if (!dateKey || dateKey < todayKey) return;
+    setSelectedDate(dateKey);
+    ensureDateInWindow(dateKey);
+    setSelectedStart("");
+    void fetchDaySlots(dateKey, service?.id || "", effectiveStylistParam);
   }
 
-  const chosen = slots.find((slot) => slot.start === selected);
+  function shiftWindow(direction: -1 | 1) {
+    setWindowStart((prev) => Math.max(0, Math.min(prev + direction * 3, upcomingDays.length - WINDOW_SIZE)));
+  }
+
+  const visibleDays = useMemo(
+    () => upcomingDays.slice(windowStart, windowStart + WINDOW_SIZE),
+    [upcomingDays, windowStart],
+  );
+
+  const uniqueDaySlots = useMemo(() => {
+    const seen = new Set<string>();
+    const out: SlotItem[] = [];
+    for (const s of daySlots) {
+      const k = stylistId === "ANY" ? s.start : `${s.start}:${s.stylistId || ""}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(s);
+    }
+    return out;
+  }, [daySlots, stylistId]);
+
+  const groupedByPeriod = useMemo(() => {
+    const map: Record<"Morning" | "Afternoon" | "Evening", SlotItem[]> = {
+      Morning: [],
+      Afternoon: [],
+      Evening: [],
+    };
+    for (const slot of uniqueDaySlots) {
+      map[periodOf(new Date(slot.start))].push(slot);
+    }
+    return map;
+  }, [uniqueDaySlots]);
+
+  const chosen = useMemo(
+    () => uniqueDaySlots.find((slot) => slot.start === selectedStart) || null,
+    [uniqueDaySlots, selectedStart],
+  );
+
+  const selectedStylistObj = useMemo(
+    () => stylists.find((s) => s.id === stylistId) || null,
+    [stylists, stylistId],
+  );
+
+  const isLoading = loadingOverview || loadingDay;
 
   return (
-    <div className="rounded-3xl border border-[#fecdd3] bg-white p-5 shadow-sm">
-      <div className="flex items-center gap-2">
-        <div className="grid h-8 w-8 place-items-center rounded-xl bg-[#fff1f2] text-[#e11d48]">
-          <Sparkles className="h-4 w-4" />
+    <div className="box-border w-full min-w-0 max-w-full rounded-3xl border border-[#FECDD3] bg-white p-4 shadow-sm sm:p-5">
+      {/* 1. Heading */}
+      <div className="flex min-w-0 items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#FFF1F2] text-[#E11D48]">
+            <Sparkles className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-base font-black text-[#0F172A]">Book an Appointment</h2>
+            <p className="text-[11px] text-[#64748B]">Select service, date &amp; time slot</p>
+          </div>
         </div>
-        <div>
-          <h2 className="text-base font-black text-[#0f172a]">Book an Appointment</h2>
-          <p className="text-[11px] text-[#64748b]">Select service, stylist, and an open time slot</p>
-        </div>
+        {service ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-bold text-[#0F172A]">
+            <Clock className="h-3 w-3 text-[#F43F5E]" />
+            {service.durationMin} min
+          </span>
+        ) : null}
       </div>
 
-      <div className="mt-4 space-y-3">
-        <label className="block text-xs font-bold text-[#0f172a]">
+      <div className="mt-4 min-w-0 space-y-3.5">
+        {/* 2. Service Selection */}
+        <label className="block min-w-0 text-xs font-bold text-[#0F172A]">
           Beauty Service
           <select
-            className="mt-1.5 w-full rounded-xl border border-[#e2e8f0] bg-white px-3 py-2.5 text-sm font-medium"
-            value={serviceId}
+            className="mt-1.5 w-full min-w-0 max-w-full truncate rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-sm font-medium text-[#0F172A] focus:border-[#F43F5E] focus:outline-none"
+            value={service?.id || ""}
             onChange={(event) => {
               setServiceId(event.target.value);
-              setSlots([]);
-              setSelected("");
+              setSelectedStart("");
             }}
           >
-            {services.map((item) => (
+            {filteredServices.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.name} · {formatPaise(item.priceMinor)}
+                {item.name} · {item.durationMin}m · {formatPaise(item.priceMinor)}
               </option>
             ))}
           </select>
         </label>
 
-        <label className="block text-xs font-bold text-[#0f172a]">
-          Preferred Stylist
-          <select
-            className="mt-1.5 w-full rounded-xl border border-[#e2e8f0] bg-white px-3 py-2.5 text-sm font-medium"
-            value={stylistId}
-            onChange={(event) => {
-              setStylistId(event.target.value);
-              setSlots([]);
-              setSelected("");
-            }}
-          >
-            <option value="ANY">Any available stylist</option>
-            {stylists.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name} · {item.specialization}
-              </option>
-            ))}
-          </select>
-        </label>
+        {/* 3. Stylist Selection */}
+        {stylists.length > 0 ? (
+          <label className="block min-w-0 text-xs font-bold text-[#0F172A]">
+            Preferred Stylist
+            <select
+              className="mt-1.5 w-full min-w-0 max-w-full truncate rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-sm font-medium text-[#0F172A] focus:border-[#F43F5E] focus:outline-none"
+              value={stylistId}
+              onChange={(event) => {
+                setStylistId(event.target.value);
+                setSelectedStart("");
+              }}
+            >
+              <option value="ANY">Any available stylist</option>
+              {stylists.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name} · {item.specialization}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
 
-        {service ? (
-          <div className="rounded-2xl border border-[#f1f5f9] bg-[#f8fafc] p-3 text-xs text-[#475569]">
-            <div className="flex items-center justify-between font-bold text-[#0f172a]">
-              <span className="inline-flex items-center gap-1">
-                <Clock className="h-3.5 w-3.5 text-[#f43f5e]" />
-                {service.durationMin} min · {service.mode === "AT_HOME" ? "At-Home Service" : "In-Salon Service"}
-              </span>
-              <span className="text-[#e11d48]">{formatPaise(service.priceMinor)}</span>
+        {/* 4. Service Mode */}
+        {availableModes.length > 1 ? (
+          <div className="min-w-0">
+            <p className="mb-1.5 text-xs font-bold text-[#0F172A]">Service Mode</p>
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Service mode">
+              {availableModes.map((m) => {
+                const active = modeFilter === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setModeFilter(m);
+                      setSelectedStart("");
+                    }}
+                    className={`min-h-10 rounded-xl border px-2.5 py-2 text-xs font-bold transition ${
+                      active
+                        ? "border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48]"
+                        : "border-[#E2E8F0] bg-white text-[#0F172A] hover:border-[#FECDD3] hover:bg-[#FFF1F2]/50"
+                    }`}
+                  >
+                    {modeLabel(m)}
+                  </button>
+                );
+              })}
             </div>
-            {service.description ? <p className="mt-1 text-[#64748b]">{service.description}</p> : null}
           </div>
         ) : null}
 
-        <button
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0f172a] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-slate-800 disabled:opacity-60"
-          type="button"
-          disabled={!serviceId || loadingSlots}
-          onClick={() => void loadSlots().catch((err) => setError(err instanceof Error ? err.message : "Slots could not be loaded."))}
-        >
-          {loadingSlots ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Calendar className="h-3.5 w-3.5" />}
-          {loadingSlots ? "Loading Available Times…" : "Show Available Times"}
-        </button>
-
-        <div className="grid gap-2 pt-1">
-          {slots.slice(0, 12).map((slot) => {
-            const active = selected === slot.start;
-            return (
-              <button
-                key={`${slot.start}-${slot.stylistId}`}
-                type="button"
-                className={`rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold transition ${
-                  active
-                    ? "border-[#f43f5e] bg-[#fff1f2] text-[#e11d48] ring-1 ring-[#fecdd3]"
-                    : "border-[#e2e8f0] bg-white text-[#334155] hover:border-[#fecdd3]"
-                }`}
-                onClick={() => setSelected(slot.start)}
+        {/* 5. Compact Date Selection (4–5 dates per view) */}
+        <div className="min-w-0 border-t border-[#F1F5F9] pt-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#0F172A]">Select Date</p>
+            <div className="flex items-center gap-1.5">
+              <label
+                title="Pick date from calendar"
+                className="relative inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-1 text-[11px] font-semibold text-[#0F172A] transition hover:border-[#FECDD3] hover:bg-[#FFF1F2]"
               >
-                <p className="font-bold">
-                  {formatWhen(new Date(slot.start))} · <span className="font-semibold opacity-80">{slot.stylistName}</span>
-                </p>
+                <Calendar className="h-3.5 w-3.5 text-[#F43F5E]" />
+                <span>Calendar</span>
+                <input
+                  type="date"
+                  aria-label="Choose appointment date from calendar"
+                  min={todayKey}
+                  max={maxDateKey}
+                  value={selectedDate}
+                  onChange={(e) => {
+                    if (e.target.value) handleSelectDate(e.target.value);
+                  }}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                />
+              </label>
+
+              <button
+                type="button"
+                onClick={() => void fetchOverview()}
+                disabled={isLoading}
+                aria-label="Refresh availability"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-semibold text-[#E11D48] transition hover:bg-[#FFF1F2] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${isLoading ? "animate-spin" : ""}`} />
+                <span>Refresh</span>
               </button>
-            );
-          })}
-          {slots.length === 0 ? (
-            <p className="rounded-2xl border border-dashed border-[#e2e8f0] bg-[#f8fafc] p-3 text-center text-xs text-[#64748b]">
-              Choose a service and click &ldquo;Show Available Times&rdquo;. Blocked dates and past slots are omitted.
-            </p>
-          ) : null}
+            </div>
+          </div>
+
+          <div className="mt-2.5 flex w-full min-w-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => shiftWindow(-1)}
+              disabled={isLoading || windowStart <= 0}
+              aria-label="Previous dates"
+              className="grid h-14 w-7 shrink-0 place-items-center rounded-xl border border-[#E2E8F0] bg-white text-[#0F172A] transition hover:border-[#FECDD3] hover:bg-[#FFF1F2] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+
+            <div className="grid min-w-0 flex-1 grid-cols-4 gap-1.5 sm:grid-cols-5">
+              {loadingOverview
+                ? Array.from({ length: WINDOW_SIZE }).map((_, i) => (
+                    <div
+                      key={i}
+                      className={`h-14 animate-pulse rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] ${
+                        i === 4 ? "hidden sm:block" : ""
+                      }`}
+                    />
+                  ))
+                : visibleDays.map((day, idx) => {
+                    const isSelected = selectedDate === day.key;
+                    const isAvailable = availableDateSet.has(day.key);
+                    return (
+                      <button
+                        key={day.key}
+                        type="button"
+                        disabled={!isAvailable}
+                        aria-pressed={isSelected}
+                        aria-label={`${day.dayName} ${day.dateNum} ${day.monthName}${isAvailable ? "" : " (unavailable)"}`}
+                        onClick={() => handleSelectDate(day.key)}
+                        className={`${
+                          idx === 4 ? "hidden sm:flex" : "flex"
+                        } min-w-0 h-14 flex-col items-center justify-center rounded-xl border px-1 text-center transition ${
+                          isSelected
+                            ? "border-[#F43F5E] bg-[#F43F5E] text-white shadow-xs"
+                            : isAvailable
+                              ? "border-[#E2E8F0] bg-white text-[#0F172A] hover:border-[#FECDD3] hover:bg-[#FFF1F2]"
+                              : "cursor-not-allowed border-[#E2E8F0] bg-[#F1F5F9] text-[#94A3B8] opacity-60"
+                        }`}
+                      >
+                        <span
+                          className={`text-[10px] font-bold uppercase leading-none ${
+                            isSelected ? "text-white/90" : "text-[#64748B]"
+                          }`}
+                        >
+                          {day.dayName}
+                        </span>
+                        <span className="mt-0.5 text-sm font-black leading-none">{day.dateNum}</span>
+                        <span
+                          className={`mt-0.5 text-[10px] font-semibold leading-none ${
+                            isSelected ? "text-white/90" : "text-[#64748B]"
+                          }`}
+                        >
+                          {day.monthName}
+                        </span>
+                      </button>
+                    );
+                  })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => shiftWindow(1)}
+              disabled={isLoading || windowStart + WINDOW_SIZE >= upcomingDays.length}
+              aria-label="Next dates"
+              className="grid h-14 w-7 shrink-0 place-items-center rounded-xl border border-[#E2E8F0] bg-white text-[#0F172A] transition hover:border-[#FECDD3] hover:bg-[#FFF1F2] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        {chosen && service ? (
-          <div className="rounded-2xl border border-[#fecdd3] bg-[#fff1f2]/70 p-3.5 text-xs">
-            <p className="font-bold text-[#9f1239] uppercase tracking-wider text-[10px]">Booking Summary</p>
-            <p className="mt-1 font-extrabold text-[#0f172a]">{service.name}</p>
-            <p className="text-[#475569]">Stylist: {chosen.stylistName}</p>
-            <p className="text-[#475569]">{formatWhen(new Date(chosen.start))} – {formatWhen(new Date(chosen.end))}</p>
-            <p className="mt-1 text-[11px] text-[#64748b]">Final payable amount is verified by the server on reservation.</p>
+        {/* 6. Available Time Slots */}
+        <div className="min-w-0 border-t border-[#F1F5F9] pt-3.5">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#0F172A]">
+              Available Times · <span className="font-semibold text-[#E11D48]">{formatDateFull(selectedDate)}</span>
+            </p>
+            {!isLoading && uniqueDaySlots.length > 0 ? (
+              <span className="text-[11px] font-semibold text-[#64748B]">{uniqueDaySlots.length} open</span>
+            ) : null}
           </div>
+
+          {isLoading ? (
+            <div className="space-y-2.5" aria-busy="true" aria-label="Loading available time slots">
+              <div className="h-3 w-20 animate-pulse rounded bg-slate-200" />
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
+                {Array.from({ length: 4 }).map((_, idx) => (
+                  <div key={idx} className="h-10 animate-pulse rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]" />
+                ))}
+              </div>
+            </div>
+          ) : uniqueDaySlots.length === 0 ? (
+            <div className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 text-center">
+              <CalendarX2 className="mx-auto h-5 w-5 text-[#64748B]" />
+              <p className="mt-1.5 text-xs font-semibold text-[#0F172A]">
+                No appointments available on this date. Please select another date.
+              </p>
+            </div>
+          ) : (
+            <div className="max-h-[16.5rem] space-y-3 overflow-y-auto pr-1 [scrollbar-width:thin]">
+              {PERIOD_META.map(({ key, label, icon: Icon }) => {
+                const items = groupedByPeriod[key];
+                if (!items.length) return null;
+                return (
+                  <div key={key} className="min-w-0">
+                    <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-[#64748B]">
+                      <Icon className="h-3.5 w-3.5 text-[#F43F5E]" />
+                      <span>{label}</span>
+                      <span className="text-[11px] font-medium">({items.length})</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
+                      {items.map((slot, idx) => {
+                        const startDate = new Date(slot.start);
+                        const endDate = new Date(slot.end);
+                        const active = selectedStart === slot.start;
+                        const expired = startDate.getTime() <= Date.now();
+                        return (
+                          <button
+                            key={`${slot.start}-${slot.stylistId || idx}`}
+                            type="button"
+                            disabled={expired}
+                            aria-pressed={active}
+                            onClick={() => setSelectedStart(slot.start)}
+                            className={`flex min-h-10 min-w-0 items-center justify-center rounded-xl border px-2 py-1.5 text-center text-[11px] font-bold leading-tight tabular-nums transition ${
+                              expired
+                                ? "cursor-not-allowed border-[#E2E8F0] bg-[#F1F5F9] text-[#94A3B8] opacity-60"
+                                : active
+                                  ? "border-[#F43F5E] bg-[#F43F5E] text-white shadow-xs"
+                                  : "border-[#E2E8F0] bg-white text-[#0F172A] hover:border-[#FECDD3] hover:bg-[#FFF1F2]"
+                            }`}
+                          >
+                            <span className="truncate">
+                              {formatTimeShort(startDate)} – {formatTimeShort(endDate)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* 7 & 8. Dynamic Booking Summary & Final Payable Amount */}
+        <div className="min-w-0 rounded-2xl border border-[#FECDD3] bg-[#FFF1F2]/55 p-3.5 text-xs">
+          <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#E11D48]">Booking Summary</p>
+
+          <dl className="mt-2 space-y-1.5 text-[#0F172A]">
+            <div className="flex items-start justify-between gap-2">
+              <dt className="shrink-0 text-[#64748B]">Salon</dt>
+              <dd className="min-w-0 text-right font-bold [overflow-wrap:anywhere] break-words">
+                {salonName || "Glow Space Studio"}
+              </dd>
+            </div>
+
+            <div className="flex items-start justify-between gap-2">
+              <dt className="shrink-0 text-[#64748B]">Service</dt>
+              <dd className="min-w-0 text-right font-bold [overflow-wrap:anywhere] break-words">
+                {service?.name || "Select a service"}
+              </dd>
+            </div>
+
+            {stylists.length > 0 ? (
+              <div className="flex items-start justify-between gap-2">
+                <dt className="inline-flex shrink-0 items-center gap-1 text-[#64748B]">
+                  <UserIcon className="h-3 w-3 text-[#F43F5E]" />
+                  Stylist
+                </dt>
+                <dd className="min-w-0 text-right font-semibold [overflow-wrap:anywhere] break-words">
+                  {chosen?.stylistName || selectedStylistObj?.name || "Any available stylist"}
+                </dd>
+              </div>
+            ) : null}
+
+            <div className="flex items-start justify-between gap-2">
+              <dt className="inline-flex shrink-0 items-center gap-1 text-[#64748B]">
+                <MapPin className="h-3 w-3 text-[#F43F5E]" />
+                Mode
+              </dt>
+              <dd className="text-right font-semibold">{service ? modeLabel(service.mode) : "—"}</dd>
+            </div>
+
+            <div className="flex items-start justify-between gap-2">
+              <dt className="shrink-0 text-[#64748B]">Date</dt>
+              <dd className="text-right font-semibold">
+                {chosen
+                  ? formatDateFull(istDateKey(new Date(chosen.start)))
+                  : selectedDate
+                    ? formatDateFull(selectedDate)
+                    : "Select a date"}
+              </dd>
+            </div>
+
+            <div className="flex items-start justify-between gap-2">
+              <dt className="shrink-0 text-[#64748B]">Time</dt>
+              <dd className="text-right font-semibold tabular-nums">
+                {chosen
+                  ? `${formatTimeShort(new Date(chosen.start))} – ${formatTimeShort(new Date(chosen.end))}`
+                  : "Select a time slot"}
+              </dd>
+            </div>
+
+            <div className="flex items-start justify-between gap-2">
+              <dt className="shrink-0 text-[#64748B]">Duration</dt>
+              <dd className="text-right font-semibold">{service ? `${service.durationMin} min` : "—"}</dd>
+            </div>
+          </dl>
+
+          <div className="mt-2.5 flex items-center justify-between border-t border-[#FECDD3] pt-2.5 text-sm font-black text-[#0F172A]">
+            <span>Total Payable</span>
+            <span className="text-[#E11D48]">{service ? formatPaise(service.priceMinor) : "—"}</span>
+          </div>
+        </div>
+
+        {error ? (
+          <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-[#E11D48]">
+            {error}
+          </p>
         ) : null}
 
-        {error ? <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-[#dc2626]">{error}</p> : null}
-
+        {/* 9. Book Appointment Button */}
         <button
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#f43f5e] px-4 py-3 text-sm font-bold text-white shadow-xs transition hover:bg-[#e11d48] disabled:opacity-55"
+          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#F43F5E] px-4 py-3 text-sm font-bold text-white shadow-xs transition hover:bg-[#E11D48] disabled:cursor-not-allowed disabled:opacity-50"
           type="button"
-          disabled={!chosen || pending}
+          disabled={!chosen || !service || pending || isLoading}
           onClick={async () => {
-            if (!chosen) return;
+            if (!chosen || !service || pending) return;
             setPending(true);
             setError("");
             try {
               const result = await api<{ paymentOrder?: { id: string } | null }>("/api/glow/bookings", {
                 method: "POST",
                 headers: { "idempotency-key": generateUniqueId() },
-                body: JSON.stringify({ salonId, serviceId, stylistId: chosen.stylistId || undefined, startsAt: chosen.start }),
+                body: JSON.stringify({
+                  salonId,
+                  serviceId: service.id,
+                  stylistId: chosen.stylistId || undefined,
+                  startsAt: chosen.start,
+                }),
               });
               setReserved({ orderId: result.paymentOrder?.id });
             } catch (err) {
-              setError(err instanceof Error ? err.message : "The appointment could not be reserved.");
+              const msg = err instanceof Error ? err.message : "The appointment could not be reserved.";
+              if (msg.includes("Sign in to continue") || msg.includes("UNAUTHENTICATED")) {
+                const currentPath = typeof window !== "undefined" ? window.location.pathname : "/user/salons";
+                router.push(`/login?next=${encodeURIComponent(currentPath)}`);
+                return;
+              }
+              setError(msg);
               setPending(false);
+              void fetchOverview();
             }
           }}
         >
           {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-          {pending ? "Reserving…" : "Reserve Appointment"}
+          {pending ? "Reserving…" : "Book Appointment"}
         </button>
       </div>
 

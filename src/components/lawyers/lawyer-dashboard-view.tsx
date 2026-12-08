@@ -267,7 +267,7 @@ export function LawyerDashboardView({
     { label: "View Appointments", href: "/lawyer/dashboard/appointments", icon: FileText, locked: !unlocked },
     { label: "View Legal Matters", href: "/lawyer/dashboard/legal-matters", icon: Scale, locked: !unlocked },
     { label: "My Clients", href: "/lawyer/dashboard/clients", icon: Users, locked: !unlocked },
-    { label: "Open Messages", href: "/messages", icon: MessageSquare, locked: !unlocked },
+    { label: "Open Messages", href: "/lawyer/dashboard/messages", icon: MessageSquare, locked: !unlocked },
     { label: "View Earnings", href: "/lawyer/dashboard/earnings", icon: Wallet, locked: !unlocked },
     { label: "Edit Professional Profile", href: "/lawyer/profile-completion", icon: ShieldCheck, locked: false },
   ];

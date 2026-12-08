@@ -355,18 +355,51 @@ export const resetSchema = z.object({
   password: z.string().min(6).max(72),
 });
 
+function isValidPastDob(dobStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dobStr)) return false;
+  const [y, m, d] = dobStr.split("-").map(Number);
+  const dob = new Date(Date.UTC(y, m - 1, d));
+  if (
+    Number.isNaN(dob.getTime()) ||
+    dob.getUTCFullYear() !== y ||
+    dob.getUTCMonth() !== m - 1 ||
+    dob.getUTCDate() !== d
+  ) {
+    return false;
+  }
+  const now = new Date();
+  const todayUtc = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  return dob <= todayUtc;
+}
+
 export const profileSettingsSchema = z.object({
-  name: z.string().trim().min(2).max(80),
+  name: z
+    .string()
+    .trim()
+    .min(2, "Full Name must be at least 2 characters.")
+    .max(80, "Full Name must be 80 characters or fewer.")
+    .regex(NAME_REGEX, "Please enter a valid name using letters, spaces, hyphens, or apostrophes."),
   phone: z.string().trim().transform((v) => v.replace(/[\s()-]/g, "")).refine((v) => v === "" || /^\d{10}$/.test(v), "Enter a valid 10-digit phone number.").optional().or(z.literal("")),
   city: z.string().trim().max(160).optional(),
   latitude: z.number().nullable().optional(),
   longitude: z.number().nullable().optional(),
   mapAddress: z.string().trim().max(300).optional(),
   gender: z.enum(["Female", "Other"]).optional(),
-  dateOfBirth: z.string().trim().optional().or(z.literal("")),
+  dateOfBirth: z
+    .string()
+    .trim()
+    .refine((v) => v === "" || isValidPastDob(v), "Date of birth must be a valid past date.")
+    .refine((v) => v === "" || isAtLeast12YearsOld(v), "User must be at least 12 years old.")
+    .optional()
+    .or(z.literal("")),
   bio: z.string().trim().max(1000).optional(),
   avatarKey: z.string().trim().max(120).optional().nullable(),
-  emergencyName: z.string().trim().max(80).optional(),
+  emergencyName: z
+    .string()
+    .trim()
+    .max(80, "Emergency contact name must be 80 characters or fewer.")
+    .refine((v) => v === "" || (v.length >= 2 && NAME_REGEX.test(v)), "Please enter a valid emergency contact name.")
+    .optional(),
   emergencyPhone: z.string().trim().transform((v) => v.replace(/[\s()-]/g, "")).refine((v) => v === "" || /^\d{10}$/.test(v), "Enter a valid 10-digit emergency contact number.").optional().or(z.literal("")),
   emergencyLocation: z.string().trim().max(300).optional(),
   emergencyLatitude: z.number().nullable().optional(),

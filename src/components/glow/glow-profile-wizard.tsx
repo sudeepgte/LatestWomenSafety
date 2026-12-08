@@ -296,7 +296,7 @@ export function GlowProfileWizard({
         : "bg-emerald-50 text-[#059669] border-emerald-200";
 
   return (
-    <div className="min-w-0 space-y-5 overflow-x-hidden">
+    <div className="min-w-0 space-y-5 overflow-x-clip">
       {/* Compact Onboarding Header */}
       <header className="rounded-3xl border border-[#fecdd3] bg-gradient-to-r from-[#fff1f2] via-white to-[#fff1f2]/70 p-4 sm:p-5 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -360,12 +360,13 @@ export function GlowProfileWizard({
         </div>
       ) : null}
 
-      {/* Mobile / Tablet Compact Step Navigator */}
-      <div className="rounded-2xl border border-[#fecdd3] bg-white p-3.5 shadow-xs lg:hidden">
+      {/* Mobile Compact Collapsible Step Navigator */}
+      <div className="rounded-2xl border border-[#fecdd3] bg-white p-3.5 shadow-xs md:hidden">
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setMobileNavOpen((prev) => !prev)}
+            aria-expanded={mobileNavOpen}
             className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 text-left"
           >
             <div className="flex min-w-0 items-center gap-2">
@@ -374,12 +375,17 @@ export function GlowProfileWizard({
               </span>
               <span className="truncate text-sm font-bold text-[#0f172a]">{currentMeta.label}</span>
             </div>
-            <ChevronDown className={`h-4 w-4 shrink-0 text-[#64748b] transition-transform ${mobileNavOpen ? "rotate-180" : ""}`} />
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="rounded-full bg-[#fff1f2] px-2 py-0.5 text-[11px] font-black text-[#e11d48]">
+                {assessment.percent}%
+              </span>
+              <ChevronDown className={`h-4 w-4 shrink-0 text-[#64748b] transition-transform ${mobileNavOpen ? "rotate-180" : ""}`} />
+            </div>
           </button>
         </div>
 
         {mobileNavOpen ? (
-          <nav aria-label="Mobile profile sections" className="mt-3 grid gap-1.5 border-t border-[#f1f5f9] pt-3 sm:grid-cols-2">
+          <nav aria-label="Mobile profile sections" className="mt-3 grid max-h-[55vh] gap-1.5 overflow-y-auto border-t border-[#f1f5f9] pt-3 sm:grid-cols-2">
             {GLOW_SECTIONS.map((item, itemIndex) => {
               const active = item.id === section;
               const done = assessment.sections.find((row) => row.id === item.id)?.complete;
@@ -394,9 +400,9 @@ export function GlowProfileWizard({
                       : "border-[#e2e8f0] bg-white text-[#334155] hover:bg-[#f8fafc]"
                   }`}
                 >
-                  <span className="flex min-w-0 items-center gap-2">
+                  <span className="flex min-w-0 items-start gap-2">
                     <span className="text-[11px] font-black">{itemIndex + 1}.</span>
-                    <span className="truncate">{item.label}</span>
+                    <span className="break-words leading-snug">{item.label}</span>
                   </span>
                   {done ? (
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-[#059669]" />
@@ -411,16 +417,16 @@ export function GlowProfileWizard({
       </div>
 
       {/* Main Split Stepper + Active Section Canvas */}
-      <div className="grid gap-6 lg:grid-cols-[270px_minmax(0,1fr)]">
-        {/* Desktop Interactive Vertical Progress Stepper */}
-        <aside className="hidden lg:block">
-          <div className="sticky top-6 rounded-3xl border border-[#e2e8f0] bg-white p-4 shadow-xs">
-            <div className="mb-3 flex items-center justify-between border-b border-[#f1f5f9] pb-3">
-              <div>
+      <div className="grid items-start gap-5 md:grid-cols-[232px_minmax(0,1fr)] lg:gap-6 lg:grid-cols-[270px_minmax(0,1fr)]">
+        {/* Tablet & Desktop Sticky Interactive Vertical Progress Stepper */}
+        <aside className="hidden md:sticky md:top-20 md:z-10 md:block md:self-start">
+          <div className="max-h-[calc(100vh-6rem)] overflow-y-auto overscroll-contain rounded-3xl border border-[#e2e8f0] bg-white p-3.5 lg:p-4 shadow-xs">
+            <div className="mb-3 flex items-center justify-between gap-2 border-b border-[#f1f5f9] pb-3">
+              <div className="min-w-0">
                 <p className="text-[11px] font-extrabold tracking-wider text-[#e11d48] uppercase">10-Step Checklist</p>
                 <p className="text-xs text-[#64748b]">Click any section to navigate</p>
               </div>
-              <span className="rounded-full bg-[#fff1f2] px-2.5 py-0.5 text-xs font-black text-[#e11d48]">
+              <span className="shrink-0 rounded-full bg-[#fff1f2] px-2.5 py-0.5 text-xs font-black text-[#e11d48]">
                 {assessment.percent}%
               </span>
             </div>
@@ -436,7 +442,7 @@ export function GlowProfileWizard({
                     key={item.id}
                     type="button"
                     onClick={() => goToSection(item.id)}
-                    className={`relative flex w-full items-center gap-2.5 rounded-2xl px-2.5 py-2 text-left transition ${
+                    className={`relative flex w-full items-start gap-2.5 rounded-2xl px-2.5 py-2 text-left transition ${
                       active
                         ? "bg-[#fff1f2] text-[#e11d48] ring-1 ring-[#fecdd3]"
                         : "text-[#334155] hover:bg-[#f8fafc]"
@@ -454,7 +460,7 @@ export function GlowProfileWizard({
                       {done && !active ? <Check className="h-3.5 w-3.5" /> : meta.icon}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-bold leading-tight">
+                      <p className="break-words text-xs font-bold leading-snug">
                         {itemIndex + 1}. {item.label}
                       </p>
                       <p className="mt-0.5 text-[10px] font-medium text-[#64748b]">
@@ -472,7 +478,7 @@ export function GlowProfileWizard({
         <section className="min-w-0">
           <div className="mx-auto max-w-4xl rounded-3xl border border-[#e2e8f0] bg-white p-4 sm:p-6 lg:p-7 shadow-xs">
             {/* Section Title Header */}
-            <div id="glow-wizard-heading" className="mb-6 flex flex-wrap items-start justify-between gap-3 border-b border-[#f1f5f9] pb-4">
+            <div id="glow-wizard-heading" className="scroll-mt-24 mb-6 flex flex-wrap items-start justify-between gap-3 border-b border-[#f1f5f9] pb-4">
               <div className="flex items-start gap-3">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#fff1f2] text-[#e11d48] ring-1 ring-[#fecdd3]">
                   {SECTION_META[section].icon}

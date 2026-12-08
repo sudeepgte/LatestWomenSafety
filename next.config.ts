@@ -30,10 +30,22 @@ const securityHeaders = [
   },
 ];
 
+const appOriginHost = (() => {
+  try {
+    return process.env.APP_ORIGIN ? new URL(process.env.APP_ORIGIN).hostname : null;
+  } catch {
+    return null;
+  }
+})();
+
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
   reactStrictMode: true,
+  devIndicators: false,
+  allowedDevOrigins: Array.from(
+    new Set(["localhost", "127.0.0.1", "192.168.0.9", ...(appOriginHost ? [appOriginHost] : [])]),
+  ),
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

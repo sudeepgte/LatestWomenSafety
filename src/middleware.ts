@@ -30,6 +30,8 @@ const PUBLIC_EXACT_ROUTES = new Set([
   "/doctors/reset-password",
   "/lawyer/login",
   "/lawyer/register",
+  "/lawyer/forgot-password",
+  "/lawyer/reset-password",
   "/fitness/trainer/login",
   "/fitness/trainer/register",
   "/fitness/trainer/forgot-password",

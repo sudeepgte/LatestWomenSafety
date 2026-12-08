@@ -5,10 +5,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
+  Briefcase,
   Calendar,
   Check,
   CheckCheck,
   Clock,
+  Dumbbell,
   FileDown,
   Info,
   Loader2,
@@ -19,15 +21,21 @@ import {
   PhoneCall,
   RefreshCw,
   RotateCcw,
+  Scale,
+  Scissors,
   Search,
   Send,
+  Shield,
   Smile,
   Square,
+  Stethoscope,
   Trash2,
+  TrendingUp,
   Video,
   Wifi,
   WifiOff,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { api } from "@/lib/api-client";
 import {
@@ -35,6 +43,12 @@ import {
   parseChatMessage,
   type ChatAttachmentPayload,
 } from "@/lib/chat-message";
+import {
+  MESSAGING_MODULE_ORDER,
+  moduleBookingHref,
+  moduleDisplayName,
+} from "@/lib/messaging-meta";
+import { formatPaise } from "@/lib/money";
 import { generateUniqueId } from "@/lib/id";
 import { EmojiPicker } from "@/components/chat/emoji-picker";
 import { useRealtimeCall } from "@/components/chat/realtime-call-provider";
@@ -51,6 +65,9 @@ export type ConversationListItem = {
     name: string;
     role: string;
     avatarFileId: string | null;
+    designation?: string;
+    moduleLabel?: string;
+    businessName?: string | null;
     subtitle: string;
   } | null;
   unreadCount: number;
@@ -145,6 +162,22 @@ function humanStatus(status: string) {
   return status;
 }
 
+const MODULE_ICONS: Record<string, LucideIcon> = {
+  DOCTORS: Stethoscope,
+  LAWYERS: Scale,
+  FITNESS: Dumbbell,
+  GLOW_SPACE: Scissors,
+  MARTIAL_ARTS: Shield,
+  EVENTS: Calendar,
+  ENTREPRENEURS: Briefcase,
+  INVESTORS: TrendingUp,
+};
+
+function ModuleBadgeIcon({ module }: { module: string }) {
+  const Icon = MODULE_ICONS[module] || MessageSquare;
+  return <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />;
+}
+
 export function ClinicalConnect({
   currentUser,
   initialConversations,
@@ -172,6 +205,7 @@ export function ClinicalConnect({
   );
   const [mobileShowChat, setMobileShowChat] = useState<boolean>(Boolean(initialActiveId));
   const [filterMode, setFilterMode] = useState<"ALL" | "UNREAD">("ALL");
+  const [moduleFilter, setModuleFilter] = useState<string>("ALL");
   const [search, setSearch] = useState("");
   const [infoOpen, setInfoOpen] = useState(false);
 
@@ -589,30 +623,46 @@ export function ClinicalConnect({
     });
   }
 
+  const availableModules = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const c of conversations) {
+      counts.set(c.module, (counts.get(c.module) || 0) + 1);
+    }
+    return MESSAGING_MODULE_ORDER.filter((m) => (counts.get(m) || 0) > 0).map((m) => ({
+      key: m,
+      label: moduleDisplayName(m),
+      count: counts.get(m) || 0,
+    }));
+  }, [conversations]);
+
   const filteredConversations = useMemo(() => {
     const q = search.trim().toLowerCase();
     return conversations.filter((c) => {
+      if (moduleFilter !== "ALL" && c.module !== moduleFilter) return false;
       if (filterMode === "UNREAD" && c.unreadCount === 0) return false;
       if (!q) return true;
       return (
         (c.peer?.name || "").toLowerCase().includes(q) ||
+        (c.peer?.subtitle || "").toLowerCase().includes(q) ||
         (c.latestMessage?.preview || "").toLowerCase().includes(q)
       );
     });
-  }, [conversations, filterMode, search]);
+  }, [conversations, filterMode, moduleFilter, search]);
 
   const activePeerPresence = activeConv?.peer ? presence[activeConv.peer.id] : undefined;
   const activeAppt =
     activeConv?.appointments.find((a) => a.id === selectedApptId) || activeConv?.appointments[0] || null;
   const isPeerTyping = activeId ? Boolean(typingByConv[activeId]) : false;
+  const activeModuleLabel = activeConv ? activeConv.peer?.moduleLabel || moduleDisplayName(activeConv.module) : "";
+  const activeDesignation = activeConv ? activeConv.peer?.designation || activeConv.peer?.subtitle || "" : "";
 
   return (
     <div className="w-full min-w-0 space-y-4">
       {/* Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FECDD3] bg-gradient-to-r from-[#FFF1F2] via-white to-white px-5 py-4 shadow-xs">
+      <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FECDD3] bg-gradient-to-r from-[#FFF1F2] via-white to-white px-5 py-3.5 shadow-xs">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-extrabold text-[#0F172A] sm:text-2xl">Clinical Connect</h1>
+            <h1 className="text-xl font-extrabold text-[#0F172A] sm:text-2xl">Messages</h1>
             {totalUnread > 0 ? (
               <span className="rounded-full bg-[#F43F5E] px-2.5 py-0.5 text-xs font-bold text-white">
                 {totalUnread} unread
@@ -620,7 +670,7 @@ export function ClinicalConnect({
             ) : null}
           </div>
           <p className="mt-0.5 text-xs text-[#64748B]">
-            Real-time consultations, secure document sharing, and voice/video calling for authorized appointments.
+            Connect with your professionals and service providers, manage conversations and communicate seamlessly in one place.
           </p>
         </div>
 
@@ -638,15 +688,15 @@ export function ClinicalConnect({
         </div>
       </header>
 
-      {/* Main 3-Area Workspace */}
-      <div className="grid min-h-[38rem] overflow-hidden rounded-3xl border border-[#E2E8F0] bg-white shadow-xs lg:grid-cols-[300px_minmax(0,1fr)]">
+      {/* Main Split Messaging Workspace */}
+      <div className="grid h-[calc(100dvh-13.5rem)] min-h-[30rem] max-h-[46rem] min-w-0 overflow-hidden rounded-3xl border border-[#E2E8F0] bg-white shadow-xs lg:grid-cols-[310px_minmax(0,1fr)]">
         {/* Left: Conversation List */}
         <aside
-          className={`flex flex-col border-r border-[#E2E8F0] bg-[#F8FAFC]/60 ${
+          className={`min-h-0 min-w-0 flex-col border-r border-[#E2E8F0] bg-[#F8FAFC]/60 ${
             mobileShowChat ? "hidden lg:flex" : "flex"
           }`}
         >
-          <div className="space-y-2.5 border-b border-[#E2E8F0] p-3.5">
+          <div className="shrink-0 space-y-2 border-b border-[#E2E8F0] p-3">
             <label className="relative flex items-center">
               <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[#64748B]" />
               <input
@@ -655,7 +705,7 @@ export function ClinicalConnect({
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search conversations…"
                 aria-label="Search conversations"
-                className="w-full rounded-xl border border-[#E2E8F0] bg-white py-2 pl-8 pr-3 text-xs text-[#0F172A] focus:border-[#F43F5E] focus:outline-none"
+                className="w-full min-w-0 rounded-xl border border-[#E2E8F0] bg-white py-2 pl-8 pr-3 text-xs text-[#0F172A] focus:border-[#F43F5E] focus:outline-none"
               />
             </label>
             <div className="grid grid-cols-2 gap-1.5 text-xs">
@@ -665,10 +715,10 @@ export function ClinicalConnect({
                 className={`rounded-xl py-1.5 font-bold transition ${
                   filterMode === "ALL"
                     ? "bg-[#F43F5E] text-white"
-                    : "border border-[#E2E8F0] bg-white text-[#334155]"
+                    : "border border-[#E2E8F0] bg-white text-[#334155] hover:border-[#FECDD3]"
                 }`}
               >
-                All ({conversations.length})
+                All Messages ({conversations.length})
               </button>
               <button
                 type="button"
@@ -676,18 +726,42 @@ export function ClinicalConnect({
                 className={`rounded-xl py-1.5 font-bold transition ${
                   filterMode === "UNREAD"
                     ? "bg-[#F43F5E] text-white"
-                    : "border border-[#E2E8F0] bg-white text-[#334155]"
+                    : "border border-[#E2E8F0] bg-white text-[#334155] hover:border-[#FECDD3]"
                 }`}
               >
                 Unread ({conversations.filter((c) => c.unreadCount > 0).length})
               </button>
             </div>
+            {availableModules.length > 1 ? (
+              <select
+                aria-label="Filter by business module"
+                value={moduleFilter}
+                onChange={(e) => setModuleFilter(e.target.value)}
+                className="w-full min-w-0 rounded-xl border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0F172A] focus:border-[#F43F5E] focus:outline-none"
+              >
+                <option value="ALL">All Modules ({conversations.length})</option>
+                {availableModules.map((m) => (
+                  <option key={m.key} value={m.key}>
+                    {m.label} ({m.count})
+                  </option>
+                ))}
+              </select>
+            ) : null}
           </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-[#E2E8F0] max-h-[34rem]">
+          <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-[#E2E8F0]">
             {filteredConversations.length === 0 ? (
-              <div className="p-8 text-center text-xs text-[#64748B]">
-                {conversations.length === 0 ? "No conversations yet." : "No matching conversations."}
+              <div className="flex h-full flex-col items-center justify-center p-6 text-center text-xs text-[#64748B]">
+                <MessageSquare className="mb-2 h-7 w-7 text-[#F43F5E]/70" />
+                <p className="font-semibold text-[#334155]">
+                  {conversations.length === 0
+                    ? "No conversations yet. Your conversations with professionals and service providers will appear here."
+                    : filterMode === "UNREAD" && !search.trim()
+                      ? "You're all caught up!"
+                      : moduleFilter !== "ALL"
+                        ? "No conversations available for this service."
+                        : "No matching conversations."}
+                </p>
               </div>
             ) : (
               filteredConversations.map((conv) => {
@@ -700,6 +774,8 @@ export function ClinicalConnect({
                     ? presence[conv.peer.id]?.online
                     : false;
                 const peerBusy = docAvail?.effectiveStatus === "BUSY";
+                const moduleLbl = conv.peer?.moduleLabel || moduleDisplayName(conv.module);
+                const designationLbl = conv.peer?.designation || conv.peer?.subtitle || "";
                 return (
                   <button
                     key={conv.id}
@@ -726,12 +802,12 @@ export function ClinicalConnect({
                       )}
                       {peerOnline ? (
                         <span
-                          title="Online — Accepting Consultations"
+                          title="Online"
                           className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-[#059669]"
                         />
                       ) : peerBusy ? (
                         <span
-                          title="Busy — In Consultation"
+                          title="Busy"
                           className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-amber-500"
                         />
                       ) : null}
@@ -739,7 +815,7 @@ export function ClinicalConnect({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1">
                         <span className="truncate text-xs font-extrabold text-[#0F172A]">
-                          {conv.peer?.name || "Consultation"}
+                          {conv.peer?.name || "Conversation"}
                         </span>
                         {conv.latestMessage ? (
                           <span className="shrink-0 text-[10px] text-[#64748B]">
@@ -747,7 +823,12 @@ export function ClinicalConnect({
                           </span>
                         ) : null}
                       </div>
-                      <p className="text-[10px] font-semibold text-[#F43F5E]">{conv.peer?.subtitle}</p>
+                      <p className="mt-0.5 flex items-center gap-1 truncate text-[10px] font-semibold text-[#E11D48]">
+                        <ModuleBadgeIcon module={conv.module} />
+                        <span className="truncate">
+                          {designationLbl.includes("·") ? designationLbl : `${designationLbl} · ${moduleLbl}`}
+                        </span>
+                      </p>
                       <div className="mt-0.5 flex items-center justify-between gap-2">
                         <span className="truncate text-[11px] text-[#64748B]">
                           {conv.latestMessage?.preview || "No messages yet"}
@@ -766,25 +847,24 @@ export function ClinicalConnect({
           </div>
         </aside>
 
-        {/* Center + Optional Right Panel */}
+        {/* Right: Active Conversation */}
         <div
-          className={`flex min-w-0 flex-col lg:flex-row ${
+          className={`min-h-0 min-w-0 flex-col ${
             mobileShowChat ? "flex" : "hidden lg:flex"
           }`}
         >
-          {/* Active Conversation Column */}
           {!activeConv ? (
             <div className="flex flex-1 flex-col items-center justify-center p-10 text-center">
               <MessageSquare className="h-10 w-10 text-[#F43F5E]" />
               <p className="mt-3 text-base font-bold text-[#0F172A]">Select a conversation</p>
               <p className="mt-1 max-w-sm text-xs text-[#64748B]">
-                Choose a patient or doctor from the left panel to view messages, share documents, or start a call.
+                Choose a conversation from the left panel to view messages, share files, or connect directly.
               </p>
             </div>
           ) : (
-            <div className="flex min-w-0 flex-1 flex-col h-[74vh] min-h-[34rem]">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {/* Sticky Chat Header */}
-              <div className="flex items-center justify-between gap-3 border-b border-[#E2E8F0] bg-white px-4 py-3">
+              <div className="shrink-0 flex items-center justify-between gap-3 border-b border-[#E2E8F0] bg-white px-4 py-3">
                 <div className="flex min-w-0 items-center gap-3">
                   <button
                     type="button"
@@ -794,22 +874,33 @@ export function ClinicalConnect({
                   >
                     <ArrowLeft className="h-4 w-4" />
                   </button>
-                  {activeConv.peer?.avatarFileId ? (
-                    <img
-                      src={`/api/files/${activeConv.peer.avatarFileId}`}
-                      alt={activeConv.peer.name}
-                      className="h-10 w-10 shrink-0 rounded-full border border-[#E2E8F0] object-cover"
-                    />
-                  ) : (
-                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#0F172A] text-xs font-bold text-white">
-                      {initialsOf(activeConv.peer?.name || "U")}
-                    </span>
-                  )}
+                  <div className="relative shrink-0">
+                    {activeConv.peer?.avatarFileId ? (
+                      <img
+                        src={`/api/files/${activeConv.peer.avatarFileId}`}
+                        alt={activeConv.peer.name}
+                        className="h-10 w-10 rounded-full border border-[#E2E8F0] object-cover"
+                      />
+                    ) : (
+                      <span className="grid h-10 w-10 place-items-center rounded-full bg-[#0F172A] text-xs font-bold text-white">
+                        {initialsOf(activeConv.peer?.name || "U")}
+                      </span>
+                    )}
+                    {activePeerPresence?.online ? (
+                      <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#059669]" />
+                    ) : null}
+                  </div>
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-extrabold text-[#0F172A]">
-                      {activeConv.peer?.name || "Consultation"}
-                    </p>
-                    <p className="text-[11px] text-[#64748B]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="truncate text-sm font-extrabold text-[#0F172A]">
+                        {activeConv.peer?.name || "Conversation"}
+                      </p>
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#FECDD3] bg-[#FFF1F2] px-2 py-0.5 text-[10px] font-bold text-[#E11D48]">
+                        <ModuleBadgeIcon module={activeConv.module} />
+                        <span>{activeModuleLabel}</span>
+                      </span>
+                    </div>
+                    <p className="truncate text-[11px] text-[#64748B]">
                       {isPeerTyping ? (
                         <span className="font-bold text-[#F43F5E]">
                           {activeConv.peer?.name} is typing…
@@ -818,19 +909,32 @@ export function ClinicalConnect({
                         (() => {
                           const docAvail = doctorAvailabilityMap[activeConv.peer!.id];
                           if (docAvail.effectiveStatus === "ONLINE") {
-                            return <span className="font-semibold text-[#059669]">Online — Accepting Consultations</span>;
+                            return (
+                              <>
+                                <span>{activeDesignation} · </span>
+                                <span className="font-semibold text-[#059669]">Online</span>
+                              </>
+                            );
                           }
                           if (docAvail.effectiveStatus === "BUSY") {
-                            return <span className="font-semibold text-amber-600">Busy — In Consultation</span>;
+                            return (
+                              <>
+                                <span>{activeDesignation} · </span>
+                                <span className="font-semibold text-amber-600">Busy</span>
+                              </>
+                            );
                           }
-                          return <span>{docAvail.reason || "Offline"}</span>;
+                          return <span>{activeDesignation} · {docAvail.reason || "Offline"}</span>;
                         })()
                       ) : activePeerPresence?.online ? (
-                        <span className="font-semibold text-[#059669]">Online</span>
+                        <>
+                          <span>{activeDesignation} · </span>
+                          <span className="font-semibold text-[#059669]">Online</span>
+                        </>
                       ) : activePeerPresence?.lastSeenAt ? (
-                        `Last seen ${formatTime(activePeerPresence.lastSeenAt)}`
+                        `${activeDesignation} · Last seen ${formatTime(activePeerPresence.lastSeenAt)}`
                       ) : (
-                        activeConv.peer?.subtitle || "Offline"
+                        `${activeDesignation} · Offline`
                       )}
                     </p>
                   </div>
@@ -848,6 +952,7 @@ export function ClinicalConnect({
                     const doctorUnavailableForCall = Boolean(
                       docAvail && docAvail.effectiveStatus !== "ONLINE" && !hasInProgressAppt,
                     );
+                    const supportsCalls = activeConv.communicationAccess.canVoiceCall || activeConv.communicationAccess.canVideoCall;
                     const voiceDisabled =
                       !activeConv.communicationAccess.canVoiceCall ||
                       doctorUnavailableForCall ||
@@ -857,10 +962,10 @@ export function ClinicalConnect({
                       doctorUnavailableForCall ||
                       inCall;
                     const unavailableReason = doctorUnavailableForCall
-                      ? `${docAvail?.reason || "Doctor is unavailable for immediate calls"}. You can still send asynchronous messages.`
+                      ? `${docAvail?.reason || "Unavailable for immediate calls"}. You can still send asynchronous messages.`
                       : activeConv.communicationAccess.reason;
 
-                    return (
+                    return supportsCalls ? (
                       <>
                         <button
                           type="button"
@@ -876,9 +981,11 @@ export function ClinicalConnect({
                               conversationId: activeConv.id,
                               peerUserId: activeConv.peer.id,
                               peerName: activeConv.peer.name,
+                              peerDesignation: activeConv.peer.subtitle,
                               peerAvatarFileId: activeConv.peer.avatarFileId,
                               callType: "VOICE",
                               callerName: currentUser.name,
+                              callerDesignation: activeModuleLabel,
                               callerAvatarFileId: currentUser.avatarFileId,
                             });
                           }}
@@ -900,9 +1007,11 @@ export function ClinicalConnect({
                               conversationId: activeConv.id,
                               peerUserId: activeConv.peer.id,
                               peerName: activeConv.peer.name,
+                              peerDesignation: activeConv.peer.subtitle,
                               peerAvatarFileId: activeConv.peer.avatarFileId,
                               callType: "VIDEO",
                               callerName: currentUser.name,
+                              callerDesignation: activeModuleLabel,
                               callerAvatarFileId: currentUser.avatarFileId,
                             });
                           }}
@@ -911,16 +1020,16 @@ export function ClinicalConnect({
                           <Video className="h-4 w-4 text-[#F43F5E]" />
                         </button>
                       </>
-                    );
+                    ) : null;
                   })()}
                   <button
                     type="button"
-                    aria-label="Toggle appointment info panel"
-                    onClick={() => setInfoOpen((v) => !v)}
+                    aria-label="Conversation information"
+                    onClick={() => setInfoOpen(true)}
                     className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border transition ${
                       infoOpen
                         ? "border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48]"
-                        : "border-[#E2E8F0] bg-white text-[#334155]"
+                        : "border-[#E2E8F0] bg-white text-[#334155] hover:border-[#FECDD3] hover:bg-[#FFF1F2]/60"
                     }`}
                   >
                     <Info className="h-4 w-4" />
@@ -928,15 +1037,15 @@ export function ClinicalConnect({
                 </div>
               </div>
 
-              {/* Compact Appointment Context Strip */}
+              {/* Compact Booking Context Strip */}
               {activeAppt ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] bg-[#FFF1F2]/40 px-4 py-2 text-[11px]">
+                <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] bg-[#FFF1F2]/40 px-4 py-2 text-[11px]">
                   <div className="flex flex-wrap items-center gap-2 text-[#334155]">
                     <Calendar className="h-3.5 w-3.5 text-[#F43F5E]" />
                     <span className="font-bold text-[#0F172A]">
                       {formatDateLabel(activeAppt.startsAt)} · {formatTime(activeAppt.startsAt)}
                     </span>
-                    <span>· {humanMode(activeAppt.mode)}</span>
+                    {activeAppt.mode ? <span>· {humanMode(activeAppt.mode)}</span> : null}
                     <span className="rounded-full border border-[#FECDD3] bg-white px-2 py-0.5 font-bold text-[#E11D48]">
                       {humanStatus(activeAppt.status)}
                     </span>
@@ -944,7 +1053,7 @@ export function ClinicalConnect({
                   <div className="flex items-center gap-2">
                     {activeConv.appointments.length > 1 ? (
                       <select
-                        aria-label="Select appointment context"
+                        aria-label="Select booking context"
                         value={activeAppt.id}
                         onChange={(e) => setSelectedApptId(e.target.value)}
                         className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-semibold"
@@ -957,21 +1066,17 @@ export function ClinicalConnect({
                       </select>
                     ) : null}
                     <Link
-                      href={
-                        currentUser.role === "DOCTOR"
-                          ? "/doctors/dashboard/appointments"
-                          : "/doctors/myAppointments"
-                      }
+                      href={moduleBookingHref(activeConv.module, currentUser.role)}
                       className="font-bold text-[#E11D48] hover:underline"
                     >
-                      View Appointment
+                      View Booking
                     </Link>
                   </div>
                 </div>
               ) : null}
 
               {/* Message Timeline */}
-              <div ref={listRef} className="relative flex-1 overflow-y-auto bg-[#F8FAFC] p-4 space-y-3">
+              <div ref={listRef} className="relative min-h-0 flex-1 overflow-y-auto bg-[#F8FAFC] p-4 space-y-3">
                 {hasMore ? (
                   <div className="text-center">
                     <button
@@ -991,8 +1096,9 @@ export function ClinicalConnect({
                     <span>Loading messages…</span>
                   </div>
                 ) : messages.length === 0 ? (
-                  <div className="py-12 text-center text-xs text-[#64748B]">
-                    No messages yet. Start the conversation below.
+                  <div className="flex h-full flex-col items-center justify-center py-12 text-center text-xs text-[#64748B]">
+                    <MessageSquare className="mb-2 h-7 w-7 text-[#F43F5E]/60" />
+                    <p className="font-medium">Start your conversation by sending a message.</p>
                   </div>
                 ) : (
                   messages.map((m, idx) => {
@@ -1121,7 +1227,7 @@ export function ClinicalConnect({
               </div>
 
               {/* Sticky Composer */}
-              <div className="relative border-t border-[#E2E8F0] bg-white p-3">
+              <div className="relative shrink-0 border-t border-[#E2E8F0] bg-white p-2.5 sm:p-3">
                 {!activeConv.communicationAccess.canMessage ? (
                   <p className="rounded-xl bg-[#FFF1F2] px-3 py-2 text-center text-xs font-semibold text-[#E11D48]">
                     {activeConv.communicationAccess.reason || "Messaging is currently restricted."}
@@ -1281,48 +1387,119 @@ export function ClinicalConnect({
             </div>
           )}
 
-          {/* Optional Collapsible Info Panel */}
-          {infoOpen && activeConv ? (
-            <aside className="w-full border-t border-[#E2E8F0] bg-[#F8FAFC] p-4 text-xs lg:w-72 lg:border-t-0 lg:border-l space-y-4 overflow-y-auto max-h-[34rem]">
-              <div className="flex items-center justify-between">
-                <h2 className="font-extrabold text-[#0F172A]">Consultation Context</h2>
-                <button
-                  type="button"
-                  onClick={() => setInfoOpen(false)}
-                  aria-label="Close info panel"
-                  className="rounded-lg p-1 text-[#64748B] hover:bg-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="rounded-2xl border border-[#E2E8F0] bg-white p-3 space-y-1">
-                <p className="font-bold text-[#0F172A]">{activeConv.peer?.name}</p>
-                <p className="text-[11px] font-semibold text-[#F43F5E]">{activeConv.peer?.subtitle}</p>
-                {activeConv.communicationAccess.reason ? (
-                  <p className="pt-1 text-[11px] text-[#64748B]">
-                    {activeConv.communicationAccess.reason}
-                  </p>
-                ) : null}
-              </div>
-
-              <div className="space-y-2">
-                <p className="font-bold text-[#0F172A]">
-                  Appointments ({activeConv.appointments.length})
-                </p>
-                {activeConv.appointments.map((a) => (
-                  <div key={a.id} className="rounded-xl border border-[#E2E8F0] bg-white p-2.5 space-y-0.5">
-                    <p className="font-bold text-[#0F172A]">{formatDateLabel(a.startsAt)}</p>
-                    <p className="text-[11px] text-[#334155]">
-                      {formatTime(a.startsAt)} – {formatTime(a.endsAt)} · {humanMode(a.mode)}
-                    </p>
-                    <p className="text-[10px] font-bold text-[#E11D48]">{humanStatus(a.status)}</p>
-                  </div>
-                ))}
-              </div>
-            </aside>
-          ) : null}
         </div>
       </div>
+
+      {/* Centered Conversation Information Popup */}
+      {infoOpen && activeConv ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="conv-info-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
+        >
+          <div className="relative max-h-[88vh] w-full max-w-md overflow-y-auto rounded-3xl border border-[#E2E8F0] bg-white p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-[#E2E8F0] pb-3.5">
+              <div className="flex min-w-0 items-center gap-3">
+                {activeConv.peer?.avatarFileId ? (
+                  <img
+                    src={`/api/files/${activeConv.peer.avatarFileId}`}
+                    alt={activeConv.peer.name}
+                    className="h-12 w-12 shrink-0 rounded-2xl border border-[#E2E8F0] object-cover"
+                  />
+                ) : (
+                  <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#FFF1F2] text-sm font-black text-[#E11D48]">
+                    {initialsOf(activeConv.peer?.name || "U")}
+                  </span>
+                )}
+                <div className="min-w-0">
+                  <h2 id="conv-info-title" className="truncate text-base font-extrabold text-[#0F172A]">
+                    {activeConv.peer?.name || "Conversation Details"}
+                  </h2>
+                  <p className="mt-0.5 flex items-center gap-1 truncate text-xs font-semibold text-[#E11D48]">
+                    <ModuleBadgeIcon module={activeConv.module} />
+                    <span>{activeDesignation} · {activeModuleLabel}</span>
+                  </p>
+                  {activeConv.peer?.businessName ? (
+                    <p className="truncate text-[11px] text-[#64748B]">{activeConv.peer.businessName}</p>
+                  ) : null}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInfoOpen(false)}
+                aria-label="Close conversation information"
+                className="rounded-lg p-1.5 text-[#64748B] hover:bg-[#F8FAFC]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3 text-xs">
+              {activeConv.communicationAccess.reason ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
+                  {activeConv.communicationAccess.reason}
+                </div>
+              ) : null}
+
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <p className="font-bold text-[#0F172A]">
+                    Associated Bookings ({activeConv.appointments.length})
+                  </p>
+                  <Link
+                    href={moduleBookingHref(activeConv.module, currentUser.role)}
+                    onClick={() => setInfoOpen(false)}
+                    className="text-[11px] font-bold text-[#E11D48] hover:underline"
+                  >
+                    Open {activeModuleLabel}
+                  </Link>
+                </div>
+
+                {activeConv.appointments.length === 0 ? (
+                  <p className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-[#64748B]">
+                    No booking records attached to this conversation.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {activeConv.appointments.map((a) => (
+                      <div key={a.id} className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#0F172A]">{formatDateLabel(a.startsAt)}</span>
+                          <span className="rounded-full border border-[#FECDD3] bg-white px-2 py-0.5 text-[10px] font-bold text-[#E11D48]">
+                            {humanStatus(a.status)}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#334155]">
+                          {formatTime(a.startsAt)} – {formatTime(a.endsAt)}
+                          {a.mode ? ` · ${humanMode(a.mode)}` : ""}
+                        </p>
+                        <div className="flex items-center justify-between text-[11px] text-[#64748B]">
+                          <span>Ref: {a.id.slice(-8).toUpperCase()}</span>
+                          <span className="font-bold text-[#0F172A]">
+                            {formatPaise(a.amountMinor)}
+                            {a.paymentStatus ? ` · ${a.paymentStatus}` : ""}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-5">
+              <button
+                type="button"
+                onClick={() => setInfoOpen(false)}
+                className="w-full rounded-xl bg-[#0F172A] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-slate-800"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

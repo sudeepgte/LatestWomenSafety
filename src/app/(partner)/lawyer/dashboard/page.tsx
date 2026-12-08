@@ -8,7 +8,8 @@ import { LawyerStatusPopups } from "@/components/lawyers/lawyer-status-popups";
 import { LawyerAvailabilityToggle } from "@/components/lawyers/lawyer-availability-toggle";
 import { LawyerDashboardView } from "@/components/lawyers/lawyer-dashboard-view";
 import { prisma } from "@/server/database/prisma";
-import { isLawyerProfileComplete } from "@/lib/lawyer-profile";
+import { isLawyerProfileComplete, isLawyerWorkspaceUnlocked, type LawyerProfileInput } from "@/lib/lawyer-profile";
+import { LawyerVerificationSync } from "@/components/lawyers/lawyer-verification-sync";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +31,13 @@ export default async function LawyerDashboard() {
     }),
   ]);
 
-  const check = isLawyerProfileComplete(profile as Parameters<typeof isLawyerProfileComplete>[0]);
+  const check = isLawyerProfileComplete(profile as LawyerProfileInput | null);
+  const isApproved = verification?.status === "APPROVED" && user.status === "ACTIVE";
+  const unlocked = isLawyerWorkspaceUnlocked({
+    profile: profile as LawyerProfileInput | null,
+    verificationStatus: verification?.status,
+    userStatus: user.status,
+  });
   const pd = (profile?.professionalData as Record<string, unknown> | null) || {};
   const personal = (pd.personal as Record<string, unknown> | undefined) || {};
   const avatarUrl =
@@ -49,8 +56,6 @@ export default async function LawyerDashboard() {
     timeZone: "Asia/Kolkata",
   }).format(new Date());
 
-  const isApproved = verification?.status === "APPROVED";
-  const unlocked = check.complete && isApproved;
   const completionPct = Math.max(
     10,
     Math.round(((9 - Math.min(8, check.missing.length)) / 9) * 100),
@@ -77,6 +82,7 @@ export default async function LawyerDashboard() {
         ) : undefined
       }
     >
+      <LawyerVerificationSync unlocked={unlocked} />
       <LawyerStatusPopups
         profileComplete={check.complete}
         verificationStatus={verification?.status}

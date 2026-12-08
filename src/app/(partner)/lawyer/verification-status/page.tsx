@@ -7,7 +7,8 @@ import { ROLE_LABELS } from "@/config/status";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import { VerificationBanner } from "@/components/common/status-badge";
 import { LAWYER_LOCKED_WHEN_NOT_APPROVED, lawyerNav, lawyerNavGroups } from "@/features/lawyers/nav";
-import { isLawyerProfileComplete } from "@/lib/lawyer-profile";
+import { isLawyerProfileComplete, isLawyerWorkspaceUnlocked, type LawyerProfileInput } from "@/lib/lawyer-profile";
+import { LawyerVerificationSync } from "@/components/lawyers/lawyer-verification-sync";
 
 export const dynamic = "force-dynamic";
 
@@ -31,11 +32,16 @@ export default async function LawyerVerificationStatusPage() {
 
   const pData = (profile?.professionalData && typeof profile.professionalData === "object"
     ? profile.professionalData
-    : {}) as Parameters<typeof isLawyerProfileComplete>[0] & { personal?: { avatarFileId?: string } };
+    : {}) as { personal?: { avatarFileId?: string } };
 
   const avatarUrl = pData?.personal?.avatarFileId ? `/api/files/${pData.personal.avatarFileId}` : undefined;
 
-  const { complete, missing } = isLawyerProfileComplete(pData);
+  const { complete, missing } = isLawyerProfileComplete(profile as LawyerProfileInput | null);
+  const unlocked = isLawyerWorkspaceUnlocked({
+    profile: profile as LawyerProfileInput | null,
+    verificationStatus: verification?.status,
+    userStatus: user.status,
+  });
 
   const steps = [
     ["Advocate account registered", true],
@@ -54,8 +60,9 @@ export default async function LawyerVerificationStatusPage() {
       avatarUrl={avatarUrl}
       links={lawyerNav}
       groups={lawyerNavGroups}
-      lockedHrefs={LAWYER_LOCKED_WHEN_NOT_APPROVED}
+      lockedHrefs={unlocked ? [] : LAWYER_LOCKED_WHEN_NOT_APPROVED}
     >
+      <LawyerVerificationSync unlocked={unlocked} />
       <section className="space-y-6">
         <div>
           <p className="text-xs font-bold tracking-[0.16em] text-[var(--primary-button)] uppercase">Credential Review</p>

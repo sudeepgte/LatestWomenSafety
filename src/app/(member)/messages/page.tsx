@@ -6,7 +6,7 @@ import { prisma } from "@/server/database/prisma";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Clinical Connect | Fight D Fear",
+  title: "Messages | Fight D Fear",
 };
 
 export default async function MemberMessagesPage({

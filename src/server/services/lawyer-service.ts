@@ -11,7 +11,7 @@ import { invalidateMarketplace } from "@/server/redis/invalidate";
 import { changeBookingStatus } from "@/server/services/booking-service";
 import { bookFixedSlot, feeFromMode, openSlots, parseFee, replaceAvailability } from "@/server/services/schedule-service";
 import { ensureDraft } from "@/server/services/verification-service";
-import { notifyAdmins } from "@/server/services/notification-service";
+import { notify, notifyAdmins } from "@/server/services/notification-service";
 import type { lawyerProfileSchema } from "@/validations/profiles";
 import type { z } from "zod";
 
@@ -64,7 +64,7 @@ function slotDateKey(date: Date) {
   return `${parts.year}-${String(parts.month).padStart(2, "0")}-${String(parts.day).padStart(2, "0")}`;
 }
 
-function extractLawyerSlotConfig(professionalData: unknown) {
+export function extractLawyerSlotConfig(professionalData: unknown) {
   const pd = (professionalData && typeof professionalData === "object" ? professionalData : {}) as {
     consultation?: {
       durationMinutes?: number;
@@ -976,10 +976,22 @@ export async function updateLegalMatter(matterId: string, lawyerUserId: string, 
     throw new AppError("Legal matter not found or unauthorized.", 404, "NOT_FOUND");
   }
 
-  return prisma.legalMatter.update({
+  const updated = await prisma.legalMatter.update({
     where: { id: matterId },
     data,
   });
+
+  if (data.sharedUpdates && data.sharedUpdates.trim()) {
+    await notify({
+      userId: matter.clientUserId,
+      type: "GENERAL",
+      title: "Legal consultation summary updated",
+      body: `Your advocate updated the shared summary for matter "${matter.title}".`,
+      href: `/lawyers/matters/${matterId}`,
+    });
+  }
+
+  return updated;
 }
 
 export async function attachMatterDocument(matterId: string, actorUserId: string, fileId: string, category: string, description?: string) {
@@ -988,7 +1000,7 @@ export async function attachMatterDocument(matterId: string, actorUserId: string
     throw new AppError("Unauthorized to attach documents to this legal matter.", 403, "FORBIDDEN");
   }
 
-  return prisma.legalMatterDocument.create({
+  const doc = await prisma.legalMatterDocument.create({
     data: {
       matterId,
       fileId,
@@ -998,6 +1010,18 @@ export async function attachMatterDocument(matterId: string, actorUserId: string
     },
     include: { file: true },
   });
+
+  const isLawyerActor = actorUserId === matter.lawyerUserId;
+  const recipientId = isLawyerActor ? matter.clientUserId : matter.lawyerUserId;
+  await notify({
+    userId: recipientId,
+    type: "GENERAL",
+    title: isLawyerActor ? "New legal document available" : "Client shared a legal document",
+    body: `${isLawyerActor ? "Your advocate" : "Your client"} uploaded "${doc.file.fileName}" (${category}) in "${matter.title}".`,
+    href: isLawyerActor ? `/lawyers/matters/${matterId}` : `/lawyer/dashboard/legal-matters/${matterId}`,
+  });
+
+  return doc;
 }
 
 export async function getLawyerOnlineStatus(userId: string): Promise<{ manualOnline: boolean; updatedAt: string | null }> {

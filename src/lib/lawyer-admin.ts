@@ -762,3 +762,98 @@ export function assertLawyerApplicationPayload(data: unknown): LawyerApplication
   }
   return data as unknown as LawyerApplicationDetail;
 }
+
+export type LawyerCommissionRow = {
+  orderId: string;
+  referenceCode: string;
+  bookingId: string | null;
+  bookingRef: string | null;
+  lawyerId: string;
+  lawyerName: string;
+  practiceArea: string;
+  memberName: string;
+  createdAt: string;
+  paidAt: string | null;
+  grossMinor: number;
+  appliedRateBps: number;
+  appliedPercentLabel: string;
+  commissionMinor: number;
+  lawyerShareMinor: number;
+  refundedMinor: number;
+  paymentStatus: string;
+  provider: string;
+  snapshotVersion: number | null;
+  commissionSnapshotAt: string | null;
+};
+
+export type LawyerCommissionsPayload = {
+  generatedAt: string;
+  isFiltered: boolean;
+  summary: {
+    grossRecordedMinor: number;
+    platformCommissionMinor: number;
+    lawyerShareMinor: number;
+    refundedMinor: number;
+    paidCount: number;
+    settledPayoutsMinor: number;
+    sandboxGrossMinor: number;
+    sandboxCommissionMinor: number;
+    liveGrossMinor: number;
+    liveCommissionMinor: number;
+  };
+  currentRule: {
+    rateBps: number;
+    percentLabel: string;
+    version: number | null;
+  };
+  items: LawyerCommissionRow[];
+  pagination: { page: number; pageSize: number; total: number; pageCount: number };
+};
+
+export type LawyerReviewRow = {
+  id: string;
+  lawyerId: string;
+  lawyerName: string;
+  practiceArea: string;
+  authorId: string;
+  authorName: string;
+  bookingId: string;
+  bookingStartsAt: string | null;
+  consultationMode: string | null;
+  rating: number;
+  title: string | null;
+  comment: string;
+  providerReply: string | null;
+  providerRepliedAt: string | null;
+  isDemo: boolean;
+  createdAt: string;
+};
+
+export type LawyerReviewsPayload = {
+  generatedAt: string;
+  summary: {
+    totalReviews: number;
+    averageRating: number | null;
+    fiveStarCount: number;
+    lowRatedCount: number;
+    demoCount: number;
+    realCount: number;
+  };
+  distribution: Array<{ stars: number; count: number; percent: number }>;
+  items: LawyerReviewRow[];
+  pagination: { page: number; pageSize: number; total: number; pageCount: number };
+};
+
+export function assertLawyerCommissionsPayload(data: unknown): LawyerCommissionsPayload {
+  if (!isRecord(data) || !Array.isArray(data.items) || !isRecord(data.summary) || !isRecord(data.pagination)) {
+    throw new Error("Invalid lawyer commissions response received from server.");
+  }
+  return data as unknown as LawyerCommissionsPayload;
+}
+
+export function assertLawyerReviewsPayload(data: unknown): LawyerReviewsPayload {
+  if (!isRecord(data) || !Array.isArray(data.items) || !isRecord(data.summary) || !isRecord(data.pagination)) {
+    throw new Error("Invalid lawyer reviews response received from server.");
+  }
+  return data as unknown as LawyerReviewsPayload;
+}

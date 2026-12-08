@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { MODULES } from "@/config/modules";
 import { BrandLogo } from "@/components/common/brand-logo";
+import { dashboardHrefForRole } from "@/lib/portal-auth";
 import type { PublicUser } from "@/server/auth/session";
 
 const MODULE_NAV_ICONS: Record<string, LucideIcon> = {
@@ -34,7 +35,13 @@ const MODULE_NAV_ICONS: Record<string, LucideIcon> = {
   INVESTORS: ChartNoAxesCombined,
 };
 
-export function PublicNavbar({ user }: { user: PublicUser | null }) {
+export function PublicNavbar({
+  user,
+  dashboardHref,
+}: {
+  user: PublicUser | null;
+  dashboardHref?: string;
+}) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [servicesOpen, setServicesOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -55,15 +62,7 @@ export function PublicNavbar({ user }: { user: PublicUser | null }) {
     setServicesOpen(false);
   }, [pathname]);
 
-  const dashboard = user
-    ? user.role === "MEMBER"
-      ? "/dashboard"
-      : user.role === "ADMIN" || user.role === "SUPER_ADMIN"
-      ? "/admin/dashboard"
-      : user.role === "DOCTOR"
-      ? "/doctors/dashboard"
-      : "/partner"
-    : "";
+  const dashboard = dashboardHref || (user ? dashboardHrefForRole(user.role) : "");
 
   return (
     <header
