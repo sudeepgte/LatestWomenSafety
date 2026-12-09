@@ -1,10 +1,43 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, Download, FileCheck2, QrCode, Search } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import QRCode from "qrcode";
+import {
+  AlertCircle,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  CreditCard,
+  Download,
+  Eye,
+  FileCheck2,
+  FileText,
+  MapPin,
+  MessageSquare,
+  QrCode,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldCheck,
+  Star,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
 import { api, ApiClientError } from "@/lib/api-client";
 import { AGE_GROUPS, GRADING_CRITERIA, MARTIAL_DISCIPLINES, SKILL_LEVELS, WEEKDAYS, ranksFor } from "@/lib/martial-arts";
 import { formatPaise } from "@/lib/money";
+
+function makeAutoSessionCode() {
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    const bytes = new Uint8Array(4);
+    crypto.getRandomValues(bytes);
+    return `MA-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+  }
+  return `MA-${Math.random().toString(16).slice(2, 10).toUpperCase()}`;
+}
 
 type Batch = {
   id: string;
@@ -28,6 +61,7 @@ type Batch = {
   status: string;
   startDate?: string | null;
   meetingLink?: string | null;
+  sessionCode?: string | null;
 };
 
 type Instructor = {
@@ -67,7 +101,11 @@ export function BatchBoard({ disciplines }: { disciplines: string[] }) {
   const [modalError, setModalError] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
   const [pending, setPending] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [todayStr, setTodayStr] = useState("");
+  const [modalQrDataUrl, setModalQrDataUrl] = useState("");
+  const [cardQrBatch, setCardQrBatch] = useState<{ batch: Batch; dataUrl: string } | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const blank = {
     id: "",
     discipline: disciplines[0] || "Karate",
@@ -88,8 +126,46 @@ export function BatchBoard({ disciplines }: { disciplines: string[] }) {
     status: "ACTIVE",
     startDate: "",
     meetingLink: "",
+    sessionCode: "",
   };
   const [form, setForm] = useState({ ...blank });
+
+  useEffect(() => {
+    let active = true;
+    const code = form.sessionCode.trim();
+    if (!open || code.length < 6) {
+      setModalQrDataUrl("");
+      return;
+    }
+    QRCode.toDataURL(`fdf-ma:${code}`, { margin: 1, width: 180 })
+      .then((url) => {
+        if (active) setModalQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setModalQrDataUrl("");
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, form.sessionCode]);
+
+  function copySessionCode(code: string) {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      navigator.clipboard.writeText(code).catch(() => undefined);
+    }
+    setCopiedCode(code);
+    setTimeout(() => setCopiedCode((prev) => (prev === code ? null : prev)), 1800);
+  }
+
+  async function openBatchQrModal(batch: Batch) {
+    const code = batch.sessionCode || makeAutoSessionCode();
+    try {
+      const dataUrl = await QRCode.toDataURL(`fdf-ma:${code}`, { margin: 1, width: 280 });
+      setCardQrBatch({ batch: { ...batch, sessionCode: code }, dataUrl });
+    } catch {
+      setError("Could not generate QR preview for this batch.");
+    }
+  }
 
   async function load() {
     const [nextBatches, nextInstructors] = await Promise.all([
@@ -150,6 +226,23 @@ export function BatchBoard({ disciplines }: { disciplines: string[] }) {
     }
   }
 
+  async function removeBatch(batch: Batch) {
+    if (deletingId) return;
+    if (!confirm(`Delete batch "${batch.name}" permanently? This cannot be undone.`)) return;
+    setDeletingId(batch.id);
+    setError("");
+    setStatusMsg("");
+    try {
+      await api(`/api/martial-arts/centre/batches/${batch.id}`, { method: "DELETE" });
+      setStatusMsg(`Batch "${batch.name}" deleted.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete batch.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   const counts = {
     total: batches.length,
     active: batches.filter((batch) => batch.status === "ACTIVE").length,
@@ -170,7 +263,11 @@ export function BatchBoard({ disciplines }: { disciplines: string[] }) {
           type="button"
           onClick={() => {
             setModalError("");
-            setForm({ ...blank, discipline: disciplines[0] || "Karate" });
+            setForm({
+              ...blank,
+              discipline: disciplines[0] || "Karate",
+              sessionCode: makeAutoSessionCode(),
+            });
             setOpen(true);
           }}
         >
@@ -179,10 +276,10 @@ export function BatchBoard({ disciplines }: { disciplines: string[] }) {
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         {Object.entries(counts).map(([key, value]) => (
-          <article key={key} className="rounded-2xl border border-[#e2e8f0] bg-white p-3">
+          <div key={key} className="rounded-2xl border border-[#e2e8f0] bg-white p-3">
             <p className="text-xs uppercase text-[#64748b]">{key}</p>
             <p className="text-xl font-black text-[#0f172a]">{value}</p>
-          </article>
+          </div>
         ))}
       </div>
       {error ? (
@@ -195,34 +292,129 @@ export function BatchBoard({ disciplines }: { disciplines: string[] }) {
           <CheckCircle2 className="h-4 w-4 shrink-0" /> <span>{statusMsg}</span>
         </div>
       ) : null}
-      <div className="grid gap-3">
-        {batches.map((batch) => (
-          <article key={batch.id} className="rounded-2xl border border-[#e2e8f0] bg-white p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {batches.map((batch) => {
+          const fillPct = Math.min(100, Math.round((batch.held / Math.max(1, batch.capacity)) * 100));
+          return (
+            <article
+              key={batch.id}
+              className="flex h-full flex-col justify-between rounded-2xl border border-[#e2e8f0] bg-white p-5 shadow-sm transition hover:border-[#fda4af] hover:shadow-md"
+            >
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-bold text-[#e11d48]">{batch.discipline}</span>
-                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                    batch.status === "ACTIVE"
-                      ? "bg-emerald-50 text-emerald-700"
-                      : batch.status === "UPCOMING"
-                        ? "bg-amber-50 text-amber-800"
-                        : "bg-slate-100 text-slate-700"
-                  }`}>
-                    {batch.status === "ACTIVE" ? "Published / Active" : batch.status === "UPCOMING" ? "Upcoming" : batch.status === "FULL" ? "Full" : "Closed"}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="rounded-full bg-[#fff1f2] px-2.5 py-0.5 text-xs font-bold text-[#e11d48]">
+                    {batch.discipline}
                   </span>
-                  <span className="text-xs text-[#64748b]">{batch.trainingMode === "ONLINE" ? "Live Virtual" : "Offline Studio"}</span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      batch.status === "ACTIVE"
+                        ? "bg-emerald-50 text-emerald-700"
+                        : batch.status === "UPCOMING"
+                          ? "bg-amber-50 text-amber-800"
+                          : batch.status === "FULL"
+                            ? "bg-rose-50 text-rose-700"
+                            : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {batch.status === "ACTIVE"
+                      ? "Published / Active"
+                      : batch.status === "UPCOMING"
+                        ? "Upcoming"
+                        : batch.status === "FULL"
+                          ? "Full"
+                          : "Closed"}
+                  </span>
                 </div>
-                <h2 className="mt-1 text-lg font-bold text-[#0f172a]">{batch.name}</h2>
-                <p className="text-sm text-[#64748b]">
-                  {batch.instructorName} · {batch.days.join(", ")} · {batch.startTime}–{batch.endTime}
-                  {batch.startDate ? ` · Starts ${batch.startDate}` : ""}
-                </p>
-                <p className="text-sm text-[#334155]">
-                  {batch.held}/{batch.capacity} seats held · {formatPaise(batch.monthlyFeeMinor)} monthly · {formatPaise(batch.admissionFeeMinor)} admission
-                </p>
+
+                <div className="mt-3">
+                  <h2 className="text-lg font-extrabold text-[#0f172a]">{batch.name}</h2>
+                  <p className="mt-0.5 text-xs font-semibold text-[#64748b]">
+                    {batch.instructorName} · {batch.trainingMode === "ONLINE" ? "Live Virtual" : "Offline Studio"}
+                  </p>
+                </div>
+
+                <div className="mt-3 space-y-2 rounded-xl border border-[#f1f5f9] bg-[#f8fafc] p-3 text-xs text-[#334155]">
+                  <div className="flex items-start gap-2">
+                    <Calendar className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#e11d48]" />
+                    <span className="font-medium leading-relaxed">{batch.days.join(", ")}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-[#e11d48]" />
+                    <span className="font-semibold text-[#0f172a]">
+                      {batch.startTime}–{batch.endTime}
+                    </span>
+                    {batch.startDate ? (
+                      <span className="text-[#64748b]">· Starts {batch.startDate}</span>
+                    ) : null}
+                  </div>
+                  {batch.location ? (
+                    <div className="flex items-center gap-2">
+                      <MapPin className="h-3.5 w-3.5 shrink-0 text-[#64748b]" />
+                      <span className="truncate">{batch.location}</span>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <div className="rounded-xl border border-[#e2e8f0] bg-white px-3 py-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Monthly Fee</p>
+                    <p className="text-sm font-black text-[#0f172a]">{formatPaise(batch.monthlyFeeMinor)} monthly</p>
+                  </div>
+                  <div className="rounded-xl border border-[#e2e8f0] bg-white px-3 py-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Admission</p>
+                    <p className="text-sm font-black text-[#0f172a]">{formatPaise(batch.admissionFeeMinor)} admission</p>
+                  </div>
+                </div>
+
+                <div className="mt-3">
+                  <div className="flex items-center justify-between text-xs text-[#334155]">
+                    <span className="inline-flex items-center gap-1 font-semibold">
+                      <Users className="h-3.5 w-3.5 text-[#64748b]" />
+                      {batch.held}/{batch.capacity} seats held
+                    </span>
+                    {batch.freeTrial ? (
+                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                        Free trial available
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[#ffe4e6]">
+                    <div className="h-full rounded-full bg-[#f43f5e] transition-all" style={{ width: `${fillPct}%` }} />
+                  </div>
+                </div>
+
+                {batch.sessionCode ? (
+                  <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-[#fecdd3] bg-[#fff1f2]/60 px-3 py-2 text-xs">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#9f1239]">Auto Session Code</p>
+                      <p className="truncate font-mono font-bold text-[#0f172a]">{batch.sessionCode}</p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => copySessionCode(batch.sessionCode || "")}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#e2e8f0] bg-white px-2 py-1 text-[11px] font-bold text-[#0f172a] hover:bg-[#f8fafc]"
+                      >
+                        {copiedCode === batch.sessionCode ? (
+                          <Check className="h-3 w-3 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        {copiedCode === batch.sessionCode ? "Copied" : "Copy"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void openBatchQrModal(batch)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#0f172a] px-2 py-1 text-[11px] font-bold text-white hover:bg-[#1e293b]"
+                      >
+                        <QrCode className="h-3 w-3" /> QR
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
               </div>
-              <div className="flex flex-wrap gap-2">
+
+              <div className="mt-4 flex flex-wrap gap-2 border-t border-[#f1f5f9] pt-3">
                 <button
                   className="rounded-lg border border-[#e2e8f0] px-3 py-1.5 text-xs font-semibold hover:bg-[#f8fafc]"
                   type="button"
@@ -249,6 +441,7 @@ export function BatchBoard({ disciplines }: { disciplines: string[] }) {
                       status: batch.status === "CLOSED" ? "ACTIVE" : batch.status,
                       startDate: batch.startDate || "",
                       meetingLink: batch.meetingLink || "",
+                      sessionCode: batch.sessionCode || makeAutoSessionCode(),
                     });
                     setOpen(true);
                   }}
@@ -256,11 +449,19 @@ export function BatchBoard({ disciplines }: { disciplines: string[] }) {
                   Edit
                 </button>
                 {batch.status === "ACTIVE" ? (
-                  <button className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800" type="button" onClick={() => changeStatus(batch.id, "UPCOMING")}>
+                  <button
+                    className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800"
+                    type="button"
+                    onClick={() => changeStatus(batch.id, "UPCOMING")}
+                  >
                     Set Upcoming
                   </button>
                 ) : batch.status === "UPCOMING" ? (
-                  <button className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700" type="button" onClick={() => changeStatus(batch.id, "ACTIVE")}>
+                  <button
+                    className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700"
+                    type="button"
+                    onClick={() => changeStatus(batch.id, "ACTIVE")}
+                  >
                     Publish Active
                   </button>
                 ) : null}
@@ -271,13 +472,19 @@ export function BatchBoard({ disciplines }: { disciplines: string[] }) {
                 >
                   {batch.status === "CLOSED" ? "Reopen" : "Close"}
                 </button>
+                <button
+                  className="ml-auto inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+                  type="button"
+                  disabled={deletingId === batch.id}
+                  onClick={() => void removeBatch(batch)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {deletingId === batch.id ? "Deleting…" : "Delete"}
+                </button>
               </div>
-            </div>
-            <div className="mt-3 h-2 rounded-full bg-[#ffe4e6]">
-              <div className="h-full rounded-full bg-[#f43f5e]" style={{ width: `${Math.min(100, (batch.held / Math.max(1, batch.capacity)) * 100)}%` }} />
-            </div>
-          </article>
-        ))}
+            </article>
+          );
+        })}
       </div>
       {open ? (
         <form className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-[#0f172a]/50 p-4" onSubmit={save}>
@@ -320,7 +527,64 @@ export function BatchBoard({ disciplines }: { disciplines: string[] }) {
             <label className="mt-3 flex items-center gap-2 text-sm">
               <input type="checkbox" checked={form.freeTrial} onChange={(event) => setForm({ ...form, freeTrial: event.target.checked })} /> One free demo session
             </label>
-            <p className="mt-2 text-sm font-semibold text-[#0f172a]">Initial payable: {formatPaise((Number(form.monthlyFee || 0) + Number(form.admissionFee || 0)) * 100)}</p>
+
+            {/* Auto-Generated Attendance QR Scanner & Session Code */}
+            <div className="mt-4 rounded-2xl border border-[#fecdd3] bg-[#fff1f2]/50 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <QrCode className="h-4 w-4 text-[#e11d48]" />
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#9f1239]">
+                    Auto-Generated Attendance Scanner &amp; Session Code
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, sessionCode: makeAutoSessionCode() })}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#fecdd3] bg-white px-2.5 py-1 text-[11px] font-bold text-[#9f1239] hover:bg-[#fff1f2]"
+                >
+                  <RefreshCw className="h-3 w-3" /> Regenerate code
+                </button>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-4">
+                {modalQrDataUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={modalQrDataUrl}
+                    alt="Auto Batch Attendance QR"
+                    className="h-28 w-28 shrink-0 rounded-xl border border-[#fecdd3] bg-white p-1.5"
+                  />
+                ) : (
+                  <div className="grid h-28 w-28 shrink-0 place-items-center rounded-xl border border-dashed border-[#fecdd3] bg-white text-[11px] text-[#64748b]">
+                    Generating QR…
+                  </div>
+                )}
+                <div className="flex-1 space-y-2 text-xs">
+                  <label className="block font-bold text-[#0f172a]">
+                    Batch Session Check-In Code
+                    <div className="mt-1 flex gap-2">
+                      <input
+                        readOnly
+                        value={form.sessionCode}
+                        className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 font-mono text-xs font-bold text-[#0f172a]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => copySessionCode(form.sessionCode)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 text-xs font-bold text-[#0f172a] hover:bg-[#f8fafc]"
+                      >
+                        {copiedCode === form.sessionCode ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                        {copiedCode === form.sessionCode ? "Copied" : "Copy"}
+                      </button>
+                    </div>
+                  </label>
+                  <p className="text-[11px] text-[#64748b]">
+                    This scanner &amp; session code stay hidden on the user side until their Razorpay enrollment payment is confirmed.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <p className="mt-3 text-sm font-semibold text-[#0f172a]">Initial payable: {formatPaise((Number(form.monthlyFee || 0) + Number(form.admissionFee || 0)) * 100)}</p>
             <div className="mt-4 flex gap-2">
               <button disabled={pending} className="rounded-xl bg-[#f43f5e] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" type="submit">
                 {pending ? "Saving…" : form.id ? "Update batch" : "Save batch"}
@@ -329,6 +593,58 @@ export function BatchBoard({ disciplines }: { disciplines: string[] }) {
             </div>
           </div>
         </form>
+      ) : null}
+
+      {cardQrBatch ? (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-[#0f172a]/50 p-4 backdrop-blur-xs"
+          onClick={() => setCardQrBatch(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl border border-[#e2e8f0] bg-white p-6 text-center shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#f1f5f9] pb-3">
+              <h3 className="text-base font-extrabold text-[#0f172a]">Batch Check-In Pass</h3>
+              <button
+                type="button"
+                aria-label="Close QR modal"
+                onClick={() => setCardQrBatch(null)}
+                className="rounded-lg p-1 text-[#64748b] hover:bg-[#f1f5f9]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-3 text-sm font-bold text-[#0f172a]">{cardQrBatch.batch.name}</p>
+            <p className="text-xs text-[#64748b]">{cardQrBatch.batch.discipline} · {cardQrBatch.batch.startTime}–{cardQrBatch.batch.endTime}</p>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={cardQrBatch.dataUrl}
+              alt="Batch Attendance QR"
+              className="mx-auto my-4 h-48 w-48 rounded-2xl border border-[#e2e8f0] bg-white p-2"
+            />
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[#fecdd3] bg-[#fff1f2] px-3 py-2 text-left text-xs">
+              <div>
+                <p className="text-[10px] font-bold uppercase text-[#9f1239]">Session Code</p>
+                <p className="font-mono font-bold text-[#0f172a]">{cardQrBatch.batch.sessionCode}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => copySessionCode(cardQrBatch.batch.sessionCode || "")}
+                className="rounded-lg border border-[#e2e8f0] bg-white px-2.5 py-1 text-xs font-bold text-[#0f172a]"
+              >
+                {copiedCode === cardQrBatch.batch.sessionCode ? "Copied" : "Copy"}
+              </button>
+            </div>
+            <a
+              href={cardQrBatch.dataUrl}
+              download={`batch-qr-${cardQrBatch.batch.id}.png`}
+              className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#f43f5e] py-2.5 text-xs font-bold text-white hover:bg-[#e11d48]"
+            >
+              <Download className="h-3.5 w-3.5" /> Download Batch QR PNG
+            </a>
+          </div>
+        </div>
       ) : null}
     </div>
   );
@@ -479,32 +795,101 @@ export function InstructorBoard() {
 }
 
 export function StudentBoard() {
-  const [tab, setTab] = useState("pending");
+  const [tab, setTab] = useState("all");
   const [q, setQ] = useState("");
-  const [rows, setRows] = useState<Array<{ id: string; reference: string | null; member: { name: string; email: string; phone: string | null }; batchName: string; discipline: string; applicationStatus: string; enrollmentStatus: string; paymentStatus: string }>>([]);
+  const [rows, setRows] = useState<Array<{
+    id: string;
+    reference: string | null;
+    member: { name: string; email: string; phone: string | null };
+    batchName: string;
+    discipline: string;
+    proposedStart?: string | null;
+    slotTime?: string | null;
+    amountMinor?: number;
+    trial?: boolean;
+    applicationStatus: string;
+    enrollmentStatus: string;
+    paymentStatus: string;
+  }>>([]);
   const [selected, setSelected] = useState<Record<string, unknown> | null>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
+  const [actionMsg, setActionMsg] = useState("");
+  const [quickBusyId, setQuickBusyId] = useState<string | null>(null);
+  const queryRef = useRef(q);
+  queryRef.current = q;
 
-  async function load(next = tab, query = q) {
+  const load = useCallback(async (next = tab, query = queryRef.current) => {
     setError("");
     const params = new URLSearchParams({ tab: next });
     if (query.trim()) params.set("q", query.trim());
     setRows(await api(`/api/martial-arts/centre/students?${params.toString()}`));
-  }
+  }, [tab]);
+
   useEffect(() => {
-    load().catch((err) => {
+    load(tab, queryRef.current).catch((err) => {
       setRows([]);
       setError(err instanceof Error ? err.message : "Could not load students.");
     });
-  }, [tab]);
+  }, [tab, load]);
+
+  useEffect(() => {
+    const refreshSilently = () => {
+      load(tab, queryRef.current).catch(() => undefined);
+    };
+    window.addEventListener("focus", refreshSilently);
+    const interval = setInterval(refreshSilently, 20_000);
+    let source: EventSource | null = null;
+    try {
+      source = new EventSource("/api/notifications/stream");
+      source.onmessage = (event) => {
+        try {
+          const parsed = JSON.parse(event.data || "{}") as { kind?: string; module?: string };
+          if (!parsed.module || parsed.module === "MARTIAL_ARTS") {
+            refreshSilently();
+          }
+        } catch {
+          refreshSilently();
+        }
+      };
+    } catch {
+      source = null;
+    }
+    return () => {
+      window.removeEventListener("focus", refreshSilently);
+      clearInterval(interval);
+      source?.close();
+    };
+  }, [tab, load]);
+
+  async function quickApprove(enrollmentId: string) {
+    if (quickBusyId) return;
+    setQuickBusyId(enrollmentId);
+    setError("");
+    setActionMsg("");
+    try {
+      await api(`/api/martial-arts/centre/students/${enrollmentId}`, {
+        method: "POST",
+        body: JSON.stringify({ decision: "approve", reason: "" }),
+      });
+      setActionMsg("Slot & enrollment request accepted. Member notified to complete payment.");
+      await load(tab, q);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not approve request.");
+    } finally {
+      setQuickBusyId(null);
+    }
+  }
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-black text-[#0f172a]">Students / Trainees</h1>
+      <div>
+        <h1 className="text-2xl font-black text-[#0f172a]">Students & Slot Requests</h1>
+        <p className="text-sm text-[#64748b]">Incoming slot & batch requests arrive here in real time. Accept a request so the member can pay via Razorpay.</p>
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
-          {[["pending", "Pending applications"], ["awaiting", "Awaiting payment"], ["active", "Active students"], ["rejected", "Rejected"], ["all", "All"]].map(([item, label]) => (
+          {[["all", "All"], ["pending", "Pending applications"], ["awaiting", "Awaiting payment"], ["active", "Active students"], ["rejected", "Rejected"]].map(([item, label]) => (
             <button key={item} type="button" className={`rounded-full px-3.5 py-1.5 text-xs font-bold ${tab === item ? "bg-[#f43f5e] text-white" : "border border-[#e2e8f0] bg-white text-[#334155]"}`} onClick={() => setTab(item)}>
               {label}
             </button>
@@ -518,13 +903,14 @@ export function StudentBoard() {
           <button type="button" onClick={() => load(tab, q)} className="rounded-xl bg-[#0f172a] px-3 py-1.5 text-xs font-bold text-white">Filter</button>
         </div>
       </div>
-      {error ? <p className="text-sm text-[#e11d48]">{error}</p> : null}
+      {error ? <p role="alert" className="rounded-xl border border-[#fecdd3] bg-[#fff1f2] p-3 text-sm font-semibold text-[#e11d48]">{error}</p> : null}
+      {actionMsg ? <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">{actionMsg}</p> : null}
       <div className="overflow-x-auto rounded-2xl border border-[#e2e8f0] bg-white">
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="bg-[#f8fafc] text-xs uppercase text-[#64748b]">
               <th className="p-3">Student</th>
-              <th className="p-3">Batch</th>
+              <th className="p-3">Batch & Requested Slot</th>
               <th className="p-3">Application</th>
               <th className="p-3">Enrollment</th>
               <th className="p-3">Payment</th>
@@ -533,16 +919,46 @@ export function StudentBoard() {
           </thead>
           <tbody>
             {rows.length === 0 ? (
-              <tr><td className="p-6 text-[#64748b]" colSpan={6}>No trainees in this view. Applications appear here after a member applies for a batch.</td></tr>
+              <tr><td className="p-6 text-[#64748b]" colSpan={6}>No trainees in this view. Slot & enrollment requests appear here after a member requests a batch slot.</td></tr>
             ) : (
               rows.map((row) => (
                 <tr key={row.id} className="border-t border-[#e2e8f0]">
                   <td className="p-3"><p className="font-semibold text-[#0f172a]">{row.member.name}</p><p className="text-xs text-[#64748b]">{row.member.email}</p></td>
-                  <td className="p-3"><p className="font-semibold">{row.batchName}</p><p className="text-xs text-[#64748b]">{row.discipline}</p></td>
+                  <td className="p-3">
+                    <p className="font-semibold text-[#0f172a]">{row.batchName}</p>
+                    <p className="text-xs text-[#64748b]">
+                      {row.discipline}
+                      {row.proposedStart ? ` · Slot ${row.proposedStart}` : ""}
+                      {row.slotTime ? ` (${row.slotTime})` : ""}
+                    </p>
+                  </td>
                   <td className="p-3"><span className="rounded-full bg-[#fff1f2] px-2.5 py-0.5 text-xs font-semibold text-[#9f1239]">{APP_STATUS_LABELS[row.applicationStatus] || row.applicationStatus}</span></td>
                   <td className="p-3"><span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-[#0f172a]">{ENROLL_STATUS_LABELS[row.enrollmentStatus] || row.enrollmentStatus}</span></td>
-                  <td className="p-3 font-semibold">{row.paymentStatus}</td>
-                  <td className="p-3"><button type="button" className="font-bold text-[#e11d48] hover:underline" onClick={async () => { setReason(""); setSelected(await api(`/api/martial-arts/centre/students/${row.id}`)); }}>Review</button></td>
+                  <td className="p-3 font-semibold">{row.trial ? "Free Trial" : row.paymentStatus}{typeof row.amountMinor === "number" && !row.trial ? ` (${formatPaise(row.amountMinor)})` : ""}</td>
+                  <td className="p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {row.applicationStatus === "PENDING_REVIEW" ? (
+                        <button
+                          type="button"
+                          disabled={quickBusyId === row.id}
+                          onClick={() => quickApprove(row.id)}
+                          className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                        >
+                          {quickBusyId === row.id ? "Accepting…" : "Accept slot"}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="font-bold text-[#e11d48] hover:underline"
+                        onClick={async () => {
+                          setReason("");
+                          setSelected(await api(`/api/martial-arts/centre/students/${row.id}`));
+                        }}
+                      >
+                        Review
+                      </button>
+                    </div>
+                  </td>
                 </tr>
               ))
             )}
@@ -605,16 +1021,66 @@ function ReviewDrawer({ data, reason, setReason, onClose, onDone }: { data: Reco
   );
 }
 
+type BatchOverviewData = {
+  today: string;
+  batchPassToken: string | null;
+  batch: Batch;
+  suggestedDates: string[];
+  bookedStudents: Array<{
+    enrollmentId: string;
+    memberId: string;
+    name: string;
+    email: string;
+    phone: string | null;
+    reference: string | null;
+    applicationStatus: string;
+    enrollmentStatus: string;
+    paymentStatus: string;
+    trial: boolean;
+    proposedStart: string | null;
+    slotTime: string;
+    eligibleForAttendance: boolean;
+    totalMarks: number;
+    presentCount: number;
+    rate: number | null;
+    todayMark: { occurrenceDate: string; status: string; method: string; notes: string | null } | null;
+    recentMarks: Array<{ id: string; occurrenceDate: string; status: string; method: string; notes: string | null }>;
+  }>;
+};
+
 export function AttendanceBoard({ batches }: { batches: { id: string; name: string }[] }) {
   const [batchId, setBatchId] = useState(batches[0]?.id || "");
   const [date, setDate] = useState("");
   const [todayStr, setTodayStr] = useState("");
-  const [roster, setRoster] = useState<{ trainees: { enrollmentId: string; name: string; rate: number | null; status: string; notes: string }[] } | null>(null);
-  const [minutes, setMinutes] = useState(15);
-  const [qr, setQr] = useState<{ id: string; dataUrl: string; token: string; expiresAt: string; batchName: string } | null>(null);
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [overview, setOverview] = useState<BatchOverviewData | null>(null);
+  const [showRosterPanel, setShowRosterPanel] = useState(false);
+  const [roster, setRoster] = useState<{
+    batchPassToken?: string | null;
+    trainees: { enrollmentId: string; name: string; email?: string; rate: number | null; status: string; method?: string | null; notes: string }[];
+  } | null>(null);
+  const [markingId, setMarkingId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
-  const [saving, setSaving] = useState(false);
+
+  // Code & QR modal state
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [allBatches, setAllBatches] = useState<Batch[]>([]);
+  const [loadingBatches, setLoadingBatches] = useState(false);
+  const [selectedQrBatch, setSelectedQrBatch] = useState<Batch | null>(null);
+  const [selectedQrUrl, setSelectedQrUrl] = useState("");
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [minutes, setMinutes] = useState(15);
+  const [liveQr, setLiveQr] = useState<{ id: string; dataUrl: string; token: string; expiresAt: string; batchName: string } | null>(null);
+
+  const batchRef = useRef(batchId);
+  const dateRef = useRef(date);
+  const showRosterRef = useRef(showRosterPanel);
+  batchRef.current = batchId;
+  dateRef.current = date;
+  showRosterRef.current = showRosterPanel;
 
   useEffect(() => {
     const t = new Date().toISOString().slice(0, 10);
@@ -622,19 +1088,151 @@ export function AttendanceBoard({ batches }: { batches: { id: string; name: stri
     setDate(t);
   }, []);
 
-  async function load() {
-    if (!batchId || !date) return;
-    setError("");
-    setStatusMsg("");
+  const loadOverview = useCallback(async (targetBatch = batchRef.current) => {
+    if (!targetBatch) return;
     try {
-      setRoster(await api(`/api/martial-arts/centre/attendance?batchId=${batchId}&date=${date}`));
+      const data = await api<BatchOverviewData>(
+        `/api/martial-arts/centre/attendance/overview?batchId=${targetBatch}`,
+      );
+      setOverview(data);
+    } catch {
+      setOverview(null);
+    }
+  }, []);
+
+  const loadRosterData = useCallback(async (targetBatch = batchRef.current, targetDate = dateRef.current, silent = false) => {
+    if (!targetBatch || !targetDate) return;
+    if (!silent) {
+      setError("");
+      setStatusMsg("");
+    }
+    try {
+      const next = await api<NonNullable<typeof roster>>(
+        `/api/martial-arts/centre/attendance?batchId=${targetBatch}&date=${targetDate}`,
+      );
+      setRoster(next);
+      if (!silent) setError("");
     } catch (err) {
-      setRoster(null);
-      setError(err instanceof Error ? err.message : "Could not load roster.");
+      if (!silent) {
+        setRoster(null);
+        setError(err instanceof Error ? err.message : "Could not load roster.");
+      }
+    }
+  }, []);
+
+  async function handleLoadRoster(overrideDate?: string) {
+    const targetDate = overrideDate || date;
+    setShowRosterPanel(true);
+    await Promise.all([loadOverview(batchId), loadRosterData(batchId, targetDate, false)]);
+  }
+
+  useEffect(() => {
+    if (batchId) {
+      void loadOverview(batchId);
+    }
+  }, [batchId, loadOverview]);
+
+  useEffect(() => {
+    if (showRosterPanel && batchId && date) {
+      void loadRosterData(batchId, date, true);
+    }
+  }, [showRosterPanel, batchId, date, loadRosterData]);
+
+  useEffect(() => {
+    const syncLive = () => {
+      if (batchRef.current) {
+        void loadOverview(batchRef.current);
+      }
+      if (showRosterRef.current && batchRef.current && dateRef.current) {
+        void loadRosterData(batchRef.current, dateRef.current, true);
+      }
+    };
+    window.addEventListener("focus", syncLive);
+    const interval = setInterval(syncLive, 20_000);
+    let source: EventSource | null = null;
+    try {
+      source = new EventSource("/api/notifications/stream");
+      source.onmessage = (event) => {
+        try {
+          const parsed = JSON.parse(event.data || "{}") as { kind?: string; module?: string };
+          if (!parsed.module || parsed.module === "MARTIAL_ARTS" || parsed.kind === "attendance") {
+            syncLive();
+          }
+        } catch {
+          syncLive();
+        }
+      };
+    } catch {
+      source = null;
+    }
+    return () => {
+      window.removeEventListener("focus", syncLive);
+      clearInterval(interval);
+      source?.close();
+    };
+  }, [loadOverview, loadRosterData]);
+
+  useEffect(() => {
+    let active = true;
+    const token = selectedQrBatch?.sessionCode || "";
+    if (!qrModalOpen || !token) {
+      setSelectedQrUrl("");
+      return;
+    }
+    QRCode.toDataURL(`fdf-ma:${token}`, { margin: 1, width: 220 })
+      .then((url) => {
+        if (active) setSelectedQrUrl(url);
+      })
+      .catch(() => {
+        if (active) setSelectedQrUrl("");
+      });
+    return () => {
+      active = false;
+    };
+  }, [qrModalOpen, selectedQrBatch]);
+
+  async function openCodeAndQrModal() {
+    setQrModalOpen(true);
+    setSelectedQrBatch(null);
+    setLiveQr(null);
+    setLoadingBatches(true);
+    try {
+      const list = await api<Batch[]>("/api/martial-arts/centre/batches");
+      setAllBatches(list);
+      const current = list.find((b) => b.id === batchId) || null;
+      if (current) setSelectedQrBatch(current);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load batches for QR.");
+    } finally {
+      setLoadingBatches(false);
     }
   }
 
-  async function saveAttendance() {
+  async function markStudentAttendance(enrollmentId: string, studentName: string, status: "PRESENT" | "ABSENT") {
+    const targetDate = date || todayStr || new Date().toISOString().slice(0, 10);
+    setMarkingId(enrollmentId);
+    setError("");
+    setStatusMsg("");
+    try {
+      const updated = await api<NonNullable<typeof roster>>("/api/martial-arts/centre/attendance", {
+        method: "POST",
+        body: JSON.stringify({
+          batchId,
+          date: targetDate,
+          marks: [{ enrollmentId, status }],
+        }),
+      });
+      setRoster(updated);
+      await loadOverview(batchId);
+      setStatusMsg(`Marked ${studentName} as ${status === "PRESENT" ? "Present (P)" : "Absent (A)"} for ${targetDate}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not update attendance.");
+    } finally {
+      setMarkingId(null);
+    }
+  }
+
+  async function saveRosterNotes() {
     if (!roster || saving) return;
     setSaving(true);
     setError("");
@@ -645,57 +1243,178 @@ export function AttendanceBoard({ batches }: { batches: { id: string; name: stri
         body: JSON.stringify({
           batchId,
           date,
-          marks: roster.trainees.filter((item) => item.status).map((item) => ({ enrollmentId: item.enrollmentId, status: item.status, notes: item.notes })),
+          marks: roster.trainees
+            .filter((item) => item.status === "PRESENT" || item.status === "ABSENT")
+            .map((item) => ({ enrollmentId: item.enrollmentId, status: item.status, notes: item.notes })),
         }),
       });
       setRoster(updated);
-      setStatusMsg("Attendance saved successfully.");
+      await loadOverview(batchId);
+      setStatusMsg("Roster details saved.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save attendance.");
+      setError(err instanceof Error ? err.message : "Could not save roster.");
     } finally {
       setSaving(false);
     }
   }
 
-  async function generateQr() {
-    if (!batchId) return;
+  async function generateLiveQr(targetBatchId: string) {
     setError("");
-    setStatusMsg("");
     try {
-      const next = await api<NonNullable<typeof qr>>("/api/martial-arts/centre/qr", {
+      const next = await api<NonNullable<typeof liveQr>>("/api/martial-arts/centre/qr", {
         method: "POST",
-        body: JSON.stringify({ batchId, minutes }),
+        body: JSON.stringify({ batchId: targetBatchId, minutes }),
       });
-      setQr(next);
-      setStatusMsg("Session QR code generated.");
+      setLiveQr(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not generate session QR code.");
+      setError(err instanceof Error ? err.message : "Could not generate live QR.");
     }
   }
 
-  async function closeQrSession() {
-    if (!qr) return;
-    setError("");
-    setStatusMsg("");
+  async function closeLiveQr() {
+    if (!liveQr) return;
     try {
-      await api("/api/martial-arts/centre/qr/end", { method: "POST", body: JSON.stringify({ sessionId: qr.id }) });
-      setQr(null);
-      setStatusMsg("Session QR code closed.");
+      await api("/api/martial-arts/centre/qr/end", { method: "POST", body: JSON.stringify({ sessionId: liveQr.id }) });
+      setLiveQr(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not close session QR.");
+      setError(err instanceof Error ? err.message : "Could not close live QR.");
     }
+  }
+
+  const activeFilter = (searchQuery || searchInput).trim().toLowerCase();
+  const bookedStudents = (overview?.bookedStudents || []).filter((st) =>
+    activeFilter
+      ? st.name.toLowerCase().includes(activeFilter) || st.email.toLowerCase().includes(activeFilter)
+      : true,
+  );
+  const selfMarkedHistory = (overview?.bookedStudents || [])
+    .flatMap((st) =>
+      st.recentMarks
+        .filter((m) => (activeFilter ? st.name.toLowerCase().includes(activeFilter) || st.email.toLowerCase().includes(activeFilter) : true))
+        .map((m) => ({
+          id: m.id,
+          enrollmentId: st.enrollmentId,
+          studentName: st.name,
+          studentEmail: st.email,
+          occurrenceDate: m.occurrenceDate,
+          status: m.status,
+          method: m.method,
+          notes: m.notes,
+        })),
+    )
+    .sort((a, b) => b.occurrenceDate.localeCompare(a.occurrenceDate));
+
+  function getStatusForSelectedDate(st: BatchOverviewData["bookedStudents"][number]): string {
+    const targetDate = date || todayStr;
+    const fromRoster = roster?.trainees.find((t) => t.enrollmentId === st.enrollmentId);
+    if (fromRoster?.status) return fromRoster.status;
+    if (st.todayMark && st.todayMark.occurrenceDate === targetDate) return st.todayMark.status;
+    const fromRecent = st.recentMarks.find((m) => m.occurrenceDate === targetDate);
+    return fromRecent?.status || "";
   }
 
   return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-black text-[#0f172a]">Attendance Tracking</h1>
-      <div className="flex flex-wrap gap-2">
-        <select className="rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 text-sm" value={batchId} onChange={(event) => setBatchId(event.target.value)}>
-          {batches.map((batch) => <option key={batch.id} value={batch.id}>{batch.name}</option>)}
-        </select>
-        <input type="date" max={todayStr || undefined} className="rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 text-sm" value={date} onChange={(event) => setDate(event.target.value)} />
-        <button className="rounded-xl bg-[#0f172a] px-4 py-2 text-sm font-semibold text-white" type="button" onClick={load}>Load Roster</button>
+    <div className="space-y-5">
+      <div>
+        <div className="mb-1 flex items-center gap-2 text-xs font-semibold text-[#64748b]">
+          <span>Martial Arts Centre</span>
+          <span>/</span>
+          <span className="font-bold text-[#e11d48]">Attendance &amp; Desk Roster</span>
+        </div>
+        <h1 className="text-2xl font-black text-[#0f172a]">Attendance Verification &amp; Desk Roster</h1>
+        <p className="mt-0.5 text-xs text-[#64748b]">
+          Select a training batch to view booked students, mark P/A attendance, load self check-ins, or open batch QR codes.
+        </p>
       </div>
+
+      {/* Batch select stays FIRST <select> on page */}
+      <div className="grid gap-3 rounded-2xl border border-[#e2e8f0] bg-white p-4 shadow-xs lg:grid-cols-12 lg:items-end">
+        <div className="lg:col-span-3">
+          <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#64748b]">
+            Select Training Batch
+          </label>
+          <select
+            className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 text-xs font-semibold text-[#0f172a]"
+            value={batchId}
+            onChange={(event) => {
+              setError("");
+              setStatusMsg("");
+              setRoster(null);
+              setShowRosterPanel(false);
+              setBatchId(event.target.value);
+            }}
+          >
+            {batches.map((batch) => (
+              <option key={batch.id} value={batch.id}>{batch.name}</option>
+            ))}
+          </select>
+        </div>
+
+        <form
+          className="flex gap-2 lg:col-span-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setSearchQuery(searchInput.trim());
+          }}
+        >
+          <div className="flex-1">
+            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#64748b]">
+              Search Student
+            </label>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94a3b8]" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => {
+                  setSearchInput(e.target.value);
+                  setSearchQuery(e.target.value.trim());
+                }}
+                placeholder="Search student name…"
+                className="w-full rounded-xl border border-[#e2e8f0] bg-white py-2 pl-8 pr-3 text-xs text-[#0f172a] outline-none focus:border-[#e11d48]"
+              />
+            </div>
+          </div>
+          <button
+            type="submit"
+            className="self-end rounded-xl border border-[#e2e8f0] bg-[#f8fafc] px-3.5 py-2 text-xs font-bold text-[#0f172a] hover:bg-[#f1f5f9]"
+          >
+            Search
+          </button>
+        </form>
+
+        <div className="lg:col-span-2">
+          <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#64748b]">
+            Attendance Date
+          </label>
+          <input
+            type="date"
+            max={todayStr || undefined}
+            className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 text-xs font-semibold text-[#0f172a]"
+            value={date}
+            onChange={(event) => setDate(event.target.value)}
+          />
+        </div>
+
+        <div className="flex flex-wrap gap-2 lg:col-span-3 lg:justify-end">
+          <button
+            className="rounded-xl bg-[#0f172a] px-4 py-2 text-xs font-bold text-white hover:bg-[#1e293b]"
+            type="button"
+            onClick={() => void handleLoadRoster()}
+          >
+            Load Roster
+          </button>
+          <button
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#e11d48] px-4 py-2 text-xs font-bold text-white hover:bg-[#be123c]"
+            type="button"
+            onClick={() => void openCodeAndQrModal()}
+          >
+            <QrCode className="h-3.5 w-3.5" />
+            Code &amp; QR
+          </button>
+        </div>
+      </div>
+
       {error ? (
         <div role="alert" className="flex items-center gap-2 rounded-xl border border-[#fecdd3] bg-[#fff1f2] p-3 text-sm font-semibold text-[#e11d48]">
           <AlertCircle className="h-4 w-4 shrink-0" /> <span>{error}</span>
@@ -706,106 +1425,432 @@ export function AttendanceBoard({ batches }: { batches: { id: string; name: stri
           <CheckCircle2 className="h-4 w-4 shrink-0" /> <span>{statusMsg}</span>
         </div>
       ) : null}
-      {roster ? (
-        <div className="rounded-2xl border border-[#e2e8f0] bg-white p-4">
-          {roster.trainees.length === 0 ? (
-            <p className="text-sm text-[#64748b]">No confirmed or active trainees enrolled in this batch yet.</p>
+
+      {/* Main Clean Booked Students Table */}
+      {overview ? (
+        <section className="overflow-hidden rounded-3xl border border-[#e2e8f0] bg-white shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f1f5f9] bg-[#f8fafc]/70 px-5 py-3.5">
+            <div>
+              <h2 className="text-sm font-extrabold text-[#0f172a]">
+                Booked Students — {overview.batch.name}
+              </h2>
+              <p className="text-[11px] text-[#64748b]">
+                {overview.batch.days.join(", ")} · {overview.batch.startTime}–{overview.batch.endTime} ·{" "}
+                {bookedStudents.length} student{bookedStudents.length === 1 ? "" : "s"} shown
+              </p>
+            </div>
+            <span className="rounded-full bg-[#fff1f2] px-2.5 py-1 text-[11px] font-bold text-[#e11d48]">
+              Date: {date || todayStr}
+            </span>
+          </div>
+
+          {bookedStudents.length === 0 ? (
+            <p className="p-6 text-center text-xs text-[#64748b]">
+              {activeFilter
+                ? "No booked student matches your search."
+                : "No students have booked this batch yet."}
+            </p>
           ) : (
-            <>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-[#e2e8f0] text-left text-xs uppercase text-[#64748b]">
-                      <th className="py-2">Trainee</th>
-                      <th className="py-2">Recorded Rate</th>
-                      <th className="py-2">Status</th>
-                      <th className="py-2">Notes</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {roster.trainees.map((trainee, index) => (
-                      <tr key={trainee.enrollmentId} className="border-t border-[#e2e8f0]">
-                        <td className="py-2.5 font-semibold text-[#0f172a]">{trainee.name}</td>
-                        <td className="py-2.5 text-[#334155]">{trainee.rate === null ? "No recorded sessions" : `${trainee.rate}%`}</td>
-                        <td className="py-2.5">
-                          <select
-                            className="rounded-lg border border-[#e2e8f0] px-2 py-1 text-xs font-semibold"
-                            value={trainee.status}
-                            onChange={(event) => setRoster({ trainees: roster.trainees.map((item, itemIndex) => itemIndex === index ? { ...item, status: event.target.value } : item) })}
-                          >
-                            <option value="">Select</option>
-                            <option value="PRESENT">P Present</option>
-                            <option value="ABSENT">A Absent</option>
-                            <option value="LATE">L Late</option>
-                            <option value="EXCUSED">E Excused</option>
-                          </select>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#e2e8f0] bg-[#f8fafc] uppercase text-[#64748b]">
+                    <th className="px-4 py-3">Student</th>
+                    <th className="px-4 py-3">Booked Slot</th>
+                    <th className="px-4 py-3">Booking Status</th>
+                    <th className="px-4 py-3">Attendance Rate</th>
+                    <th className="px-4 py-3">Mark Attendance</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#f1f5f9]">
+                  {bookedStudents.map((st) => {
+                    const currentStatus = getStatusForSelectedDate(st);
+                    const isBusy = markingId === st.enrollmentId;
+                    return (
+                      <tr key={st.enrollmentId} className="hover:bg-[#f8fafc]/60">
+                        <td className="px-4 py-3">
+                          <p className="font-bold text-[#0f172a]">{st.name}</p>
+                          <p className="text-[11px] text-[#64748b]">{st.email}</p>
                         </td>
-                        <td className="py-2.5">
-                          <input
-                            className="rounded-lg border border-[#e2e8f0] px-2 py-1 text-xs"
-                            value={trainee.notes}
-                            placeholder="Optional note"
-                            onChange={(event) => setRoster({ trainees: roster.trainees.map((item, itemIndex) => itemIndex === index ? { ...item, notes: event.target.value } : item) })}
-                          />
+                        <td className="px-4 py-3 text-[#334155]">
+                          {st.proposedStart ? `${st.proposedStart} · ` : ""}
+                          {st.slotTime}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap gap-1">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                st.eligibleForAttendance
+                                  ? "bg-emerald-50 text-emerald-700"
+                                  : "bg-amber-50 text-amber-800"
+                              }`}
+                            >
+                              {ENROLL_STATUS_LABELS[st.enrollmentStatus] || st.enrollmentStatus}
+                            </span>
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-[#334155]">
+                              {st.trial ? "Free Trial" : st.paymentStatus}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 font-bold text-[#0f172a]">
+                          {st.rate === null ? "No marks yet" : `${st.rate}% (${st.presentCount}/${st.totalMarks})`}
+                        </td>
+                        <td className="px-4 py-3">
+                          {st.eligibleForAttendance ? (
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                title="Mark Present"
+                                onClick={() => void markStudentAttendance(st.enrollmentId, st.name, "PRESENT")}
+                                className={`h-8 w-8 rounded-lg border text-xs font-black transition disabled:opacity-50 ${
+                                  currentStatus === "PRESENT"
+                                    ? "border-[#059669] bg-[#059669] text-white shadow-xs"
+                                    : "border-[#cbd5e1] bg-white text-[#0f172a] hover:border-[#059669] hover:text-[#059669]"
+                                }`}
+                              >
+                                P
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                title="Mark Absent"
+                                onClick={() => void markStudentAttendance(st.enrollmentId, st.name, "ABSENT")}
+                                className={`h-8 w-8 rounded-lg border text-xs font-black transition disabled:opacity-50 ${
+                                  currentStatus === "ABSENT"
+                                    ? "border-[#e11d48] bg-[#e11d48] text-white shadow-xs"
+                                    : "border-[#cbd5e1] bg-white text-[#0f172a] hover:border-[#e11d48] hover:text-[#e11d48]"
+                                }`}
+                              >
+                                A
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] font-semibold text-[#94a3b8]">Awaiting confirmation</span>
+                          )}
                         </td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <button disabled={saving} className="mt-3 rounded-xl bg-[#f43f5e] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" type="button" onClick={saveAttendance}>
-                {saving ? "Saving…" : "Save attendance"}
-              </button>
-            </>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
-        </div>
-      ) : (
-        <p className="rounded-2xl border border-[#e2e8f0] bg-white p-4 text-sm text-[#64748b]">
-          {error ? "The roster was not loaded." : "Choose a batch and date, then click Load Roster. Students are never marked present automatically."}
-        </p>
-      )}
-      <section className="rounded-2xl border border-[#e2e8f0] bg-white p-5">
-        <div className="flex items-center gap-2">
-          <QrCode className="h-5 w-5 text-[#e11d48]" />
-          <h2 className="font-bold text-[#0f172a]">Live Session QR Check-In</h2>
-        </div>
-        <p className="mt-1 text-xs text-[#64748b]">Only trainees with a confirmed enrollment or approved trial in this batch can redeem the active QR or manual token.</p>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <select className="rounded-xl border border-[#e2e8f0] px-3 py-2 text-sm" value={minutes} onChange={(event) => setMinutes(Number(event.target.value))}>
-            <option value={15}>15 minutes</option>
-            <option value={30}>30 minutes</option>
-            <option value={60}>60 minutes</option>
-          </select>
-          <button className="rounded-xl bg-[#f43f5e] px-4 py-2 text-sm font-semibold text-white" type="button" onClick={generateQr}>
-            Generate active session QR
-          </button>
-        </div>
-        {qr ? (
-          <div className="mt-4 rounded-2xl border border-[#fecdd3] bg-[#fff1f2]/50 p-4">
-            <div className="flex flex-wrap items-center gap-5">
-              <img alt="Session QR" src={qr.dataUrl} className="h-48 w-48 rounded-xl border bg-white p-2" />
-              <div className="space-y-2">
-                <p className="text-sm font-bold text-[#0f172a]">{qr.batchName}</p>
-                <p className="text-xs text-[#64748b]">Session token (share verbally or display on screen):</p>
-                <p className="select-all rounded-lg border bg-white px-3 py-1.5 font-mono text-xs text-[#0f172a]">{qr.token}</p>
-                <p className="text-xs text-[#64748b]">Expires: {new Date(qr.expiresAt).toLocaleTimeString()}</p>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <a
-                    href={qr.dataUrl}
-                    download={`session-qr-${batchId}.png`}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#0f172a] px-3 py-1.5 text-xs font-bold text-white"
-                  >
-                    <Download className="h-3.5 w-3.5" /> Download QR PNG
-                  </a>
-                  <button className="rounded-xl border border-[#fecdd3] bg-white px-3 py-1.5 text-xs font-bold text-[#e11d48]" type="button" onClick={closeQrSession}>
-                    End session
-                  </button>
+        </section>
+      ) : null}
+
+      {/* Hidden until trainer clicks Load Roster: shows stored user self-marked attendance & date roster */}
+      {showRosterPanel ? (
+        <section className="overflow-hidden rounded-3xl border border-[#e2e8f0] bg-white shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f1f5f9] bg-[#f8fafc] px-5 py-3.5">
+            <div>
+              <h2 className="text-sm font-extrabold text-[#0f172a]">
+                Loaded Roster &amp; Student Self-Attendance ({date || todayStr})
+              </h2>
+              <p className="text-[11px] text-[#64748b]">
+                Stored student QR self check-ins and recorded desk attendance for this batch.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {roster ? (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void saveRosterNotes()}
+                  className="rounded-xl bg-[#e11d48] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#be123c] disabled:opacity-50"
+                >
+                  {saving ? "Saving…" : "Save notes"}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setShowRosterPanel(false)}
+                className="inline-flex items-center gap-1 rounded-xl border border-[#e2e8f0] bg-white px-3 py-1.5 text-xs font-bold text-[#475569] hover:bg-[#f1f5f9]"
+              >
+                <X className="h-3.5 w-3.5" /> Close
+              </button>
+            </div>
+          </div>
+
+          <div className="divide-y divide-[#f1f5f9]">
+            <div className="p-5">
+              <h3 className="mb-3 text-xs font-extrabold uppercase tracking-wider text-[#64748b]">
+                Stored User Self Check-Ins &amp; Recent Marks
+              </h3>
+              {selfMarkedHistory.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-[#e2e8f0] bg-[#f8fafc] p-4 text-center text-xs text-[#64748b]">
+                  No self-attendance or desk marks stored for this batch yet.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[#e2e8f0] bg-[#f8fafc] uppercase text-[#64748b]">
+                        <th className="px-3 py-2">Date</th>
+                        <th className="px-3 py-2">Student</th>
+                        <th className="px-3 py-2">Marked Via</th>
+                        <th className="px-3 py-2">Status</th>
+                        <th className="px-3 py-2">Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#f1f5f9]">
+                      {selfMarkedHistory.map((item) => (
+                        <tr key={item.id}>
+                          <td className="px-3 py-2.5 font-semibold text-[#0f172a]">{item.occurrenceDate}</td>
+                          <td className="px-3 py-2.5">
+                            <span className="font-bold text-[#0f172a]">{item.studentName}</span>
+                            <span className="ml-2 text-[11px] text-[#64748b]">{item.studentEmail}</span>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                item.method === "QR" ? "bg-[#fff1f2] text-[#e11d48]" : "bg-slate-100 text-[#334155]"
+                              }`}
+                            >
+                              {item.method === "QR" ? "User Self QR" : "Trainer Desk"}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                item.status === "PRESENT" ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
+                              }`}
+                            >
+                              {item.status === "PRESENT" ? "P · Present" : item.status === "ABSENT" ? "A · Absent" : item.status}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-[#64748b]">{item.notes || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
+              )}
+            </div>
+
+            {roster && roster.trainees.length > 0 ? (
+              <div className="p-5">
+                <h3 className="mb-3 text-xs font-extrabold uppercase tracking-wider text-[#64748b]">
+                  Notes for {date}
+                </h3>
+                <div className="space-y-2">
+                  {roster.trainees
+                    .filter((t) =>
+                      activeFilter
+                        ? t.name.toLowerCase().includes(activeFilter) || (t.email || "").toLowerCase().includes(activeFilter)
+                        : true,
+                    )
+                    .map((trainee) => (
+                      <div key={trainee.enrollmentId} className="flex flex-col gap-2 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] p-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                          <span className="text-xs font-bold text-[#0f172a]">{trainee.name}</span>
+                          <span className="ml-2 text-[11px] text-[#64748b]">
+                            {trainee.status ? (trainee.status === "PRESENT" ? "Present" : "Absent") : "Unmarked"}
+                          </span>
+                        </div>
+                        <input
+                          className="w-full rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-xs sm:w-72"
+                          value={trainee.notes}
+                          placeholder="Optional attendance note…"
+                          onChange={(event) =>
+                            setRoster((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    trainees: prev.trainees.map((item) =>
+                                      item.enrollmentId === trainee.enrollmentId ? { ...item, notes: event.target.value } : item,
+                                    ),
+                                  }
+                                : prev,
+                            )
+                          }
+                        />
+                      </div>
+                    ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+
+      {/* Code & QR Modal: shows all batches -> click any batch to open its QR code & Session Code */}
+      {qrModalOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f172a]/50 p-4 backdrop-blur-xs">
+          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl border border-[#e2e8f0] bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-[#f1f5f9] pb-4">
+              <div>
+                <h2 className="text-lg font-black text-[#0f172a]">Batch Session Codes &amp; QR</h2>
+                <p className="mt-0.5 text-xs text-[#64748b]">
+                  Select any batch below to open its unique QR code and auto-generated Session Code.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQrModalOpen(false)}
+                className="rounded-xl border border-[#e2e8f0] p-2 text-[#475569] hover:bg-[#f8fafc]"
+                aria-label="Close Code and QR modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-5 grid gap-5 md:grid-cols-12">
+              <div className="space-y-2 md:col-span-5">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748b]">
+                  All Batches ({allBatches.length})
+                </p>
+                {loadingBatches ? (
+                  <p className="rounded-xl border border-[#e2e8f0] p-4 text-xs text-[#64748b]">Loading batches…</p>
+                ) : allBatches.length === 0 ? (
+                  <p className="rounded-xl border border-[#e2e8f0] p-4 text-xs text-[#64748b]">No batches created yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {allBatches.map((b) => {
+                      const active = selectedQrBatch?.id === b.id;
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedQrBatch(b);
+                            setLiveQr(null);
+                          }}
+                          className={`w-full rounded-2xl border p-3 text-left transition ${
+                            active
+                              ? "border-[#e11d48] bg-[#fff1f2]/70"
+                              : "border-[#e2e8f0] bg-[#f8fafc] hover:border-[#fda4af] hover:bg-white"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold text-[#0f172a]">{b.name}</span>
+                            <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-[#e11d48]">
+                              {b.discipline}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-[11px] text-[#64748b]">
+                            {b.days.join(", ")} · {b.startTime}–{b.endTime}
+                          </div>
+                          {b.sessionCode ? (
+                            <div className="mt-1.5 font-mono text-[11px] font-bold text-[#334155]">
+                              Code: {b.sessionCode}
+                            </div>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="md:col-span-7">
+                {selectedQrBatch ? (
+                  <div className="space-y-4 rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-5">
+                    <div>
+                      <span className="rounded-full bg-[#fff1f2] px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#e11d48]">
+                        {selectedQrBatch.discipline}
+                      </span>
+                      <h3 className="mt-2 text-base font-black text-[#0f172a]">{selectedQrBatch.name}</h3>
+                      <p className="text-xs text-[#64748b]">
+                        {selectedQrBatch.days.join(", ")} · {selectedQrBatch.startTime}–{selectedQrBatch.endTime}
+                      </p>
+                    </div>
+
+                    {selectedQrBatch.sessionCode ? (
+                      <div className="flex flex-col items-center gap-4 rounded-2xl border border-[#e2e8f0] bg-white p-4 sm:flex-row">
+                        {selectedQrUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={selectedQrUrl} alt={`${selectedQrBatch.name} QR`} className="h-40 w-40 rounded-xl border p-1.5" />
+                        ) : null}
+                        <div className="flex-1 space-y-2.5 text-xs">
+                          <p className="font-bold uppercase tracking-wider text-[#64748b]">Auto Session Code</p>
+                          <p className="select-all rounded-xl border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 font-mono text-sm font-black text-[#0f172a]">
+                            {selectedQrBatch.sessionCode}
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (typeof navigator !== "undefined" && navigator.clipboard) {
+                                  navigator.clipboard.writeText(selectedQrBatch.sessionCode || "").catch(() => undefined);
+                                }
+                                setCopiedCode(true);
+                                setTimeout(() => setCopiedCode(false), 1800);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-[#e2e8f0] bg-white px-3 py-1.5 font-bold text-[#0f172a] hover:bg-[#f8fafc]"
+                            >
+                              {copiedCode ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                              {copiedCode ? "Copied" : "Copy Code"}
+                            </button>
+                            {selectedQrUrl ? (
+                              <a
+                                href={selectedQrUrl}
+                                download={`batch-qr-${selectedQrBatch.sessionCode}.png`}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0f172a] px-3 py-1.5 font-bold text-white hover:bg-[#1e293b]"
+                              >
+                                <Download className="h-3.5 w-3.5" /> Download QR
+                              </a>
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="rounded-xl border border-[#e2e8f0] bg-white p-4 text-xs text-[#64748b]">
+                        No standing session code on this batch.
+                      </p>
+                    )}
+
+                    <div className="border-t border-[#e2e8f0] pt-3">
+                      <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-[#64748b]">
+                        Timed Live Session QR (Optional)
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          className="rounded-xl border border-[#e2e8f0] bg-white px-3 py-1.5 text-xs font-semibold"
+                          value={minutes}
+                          onChange={(e) => setMinutes(Number(e.target.value))}
+                        >
+                          <option value={15}>15 minutes</option>
+                          <option value={30}>30 minutes</option>
+                          <option value={60}>60 minutes</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => void generateLiveQr(selectedQrBatch.id)}
+                          className="rounded-xl bg-[#e11d48] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#be123c]"
+                        >
+                          Generate Live QR
+                        </button>
+                      </div>
+                      {liveQr ? (
+                        <div className="mt-3 flex flex-wrap items-center gap-4 rounded-xl border border-[#fecdd3] bg-white p-3">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img alt="Timed Live QR" src={liveQr.dataUrl} className="h-28 w-28 rounded-lg border p-1" />
+                          <div className="space-y-1 text-xs">
+                            <p className="font-mono font-bold text-[#0f172a]">{liveQr.token}</p>
+                            <p className="text-[#64748b]">Expires: {new Date(liveQr.expiresAt).toLocaleTimeString()}</p>
+                            <button
+                              type="button"
+                              onClick={() => void closeLiveQr()}
+                              className="rounded-lg border border-[#fecdd3] px-2.5 py-1 text-[11px] font-bold text-[#e11d48]"
+                            >
+                              End session
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex h-full min-h-60 items-center justify-center rounded-2xl border border-dashed border-[#e2e8f0] bg-[#f8fafc] p-6 text-center text-xs text-[#64748b]">
+                    Click any batch on the left to open its QR code and Session Code.
+                  </div>
+                )}
               </div>
             </div>
           </div>
-        ) : null}
-      </section>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -967,32 +2012,107 @@ export function GradingBoard({ trainees }: { trainees: { id: string; name: strin
   );
 }
 
+type FinanceRow = {
+  id: string;
+  student: string;
+  email?: string;
+  phone?: string | null;
+  batch: string;
+  discipline?: string;
+  trainingMode?: string;
+  monthlyFeeMinor?: number;
+  admissionFeeMinor?: number;
+  totalMinor: number;
+  rateBps: number;
+  commissionMinor: number;
+  centreShareMinor: number;
+  status: string;
+  provider?: string;
+  providerOrderId?: string | null;
+  providerPaymentId?: string | null;
+  paidAt?: string | null;
+  reference: string | null;
+  invoiceFileId?: string | null;
+  createdAt?: string;
+};
+
 export function FinanceBoard() {
-  const [data, setData] = useState<{ grossMinor: number; commissionMinor: number; centreShareMinor: number; refundMinor: number; payout: { status: string; note: string }; rows: Array<{ id: string; student: string; batch: string; totalMinor: number; rateBps: number; commissionMinor: number; centreShareMinor: number; status: string; reference: string | null }> } | null>(null);
+  const [data, setData] = useState<{
+    grossMinor: number;
+    commissionMinor: number;
+    centreShareMinor: number;
+    refundMinor: number;
+    sandbox?: boolean;
+    centreName?: string;
+    payout: { status: string; note: string };
+    rows: FinanceRow[];
+  } | null>(null);
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
-  useEffect(() => { api<NonNullable<typeof data>>("/api/martial-arts/centre/finance").then(setData).catch(() => undefined); }, []);
+  const [invoiceRow, setInvoiceRow] = useState<FinanceRow | null>(null);
+
+  const loadFinance = useCallback(async () => {
+    const res = await api<NonNullable<typeof data>>("/api/martial-arts/centre/finance");
+    setData(res);
+  }, []);
+
+  useEffect(() => {
+    loadFinance().catch(() => undefined);
+    const interval = setInterval(() => loadFinance().catch(() => undefined), 25_000);
+    return () => clearInterval(interval);
+  }, [loadFinance]);
+
   if (!data) return <p className="text-sm text-[#64748b]">Loading finance…</p>;
   const filteredRows = data.rows.filter((row) => {
     if (statusFilter !== "ALL" && row.status !== statusFilter) return false;
     if (q.trim()) {
       const needle = q.trim().toLowerCase();
-      return row.student.toLowerCase().includes(needle) || (row.batch || "").toLowerCase().includes(needle) || (row.reference || "").toLowerCase().includes(needle);
+      return (
+        row.student.toLowerCase().includes(needle) ||
+        (row.batch || "").toLowerCase().includes(needle) ||
+        (row.reference || "").toLowerCase().includes(needle)
+      );
     }
     return true;
   });
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-black text-[#0f172a]">Finance & Payouts</h1>
-        <p className="text-sm text-[#64748b]">Figures are calculated from recorded sandbox payments. They are not live bank settlements. {data.payout.note}</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-black text-[#0f172a]">Finance & Invoices</h1>
+          <p className="text-sm text-[#64748b]">
+            {data.sandbox
+              ? "Figures are calculated from recorded payments."
+              : "Live Razorpay collections & settlement breakdown for approved batch enrollments."}{" "}
+            {data.payout.note}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => loadFinance().catch(() => undefined)}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#e2e8f0] bg-white px-3 py-1.5 text-xs font-bold text-[#0f172a] hover:bg-[#f8fafc]"
+        >
+          <RefreshCw className="h-3.5 w-3.5" /> Refresh ledger
+        </button>
       </div>
       <div className="grid gap-3 md:grid-cols-4">
-        <article className="rounded-2xl border border-[#e2e8f0] bg-white p-4"><p className="text-xs uppercase text-[#64748b]">Gross (Sandbox)</p><p className="text-xl font-black">{formatPaise(data.grossMinor)}</p></article>
-        <article className="rounded-2xl border border-[#e2e8f0] bg-white p-4"><p className="text-xs uppercase text-[#64748b]">Commission Snapshot</p><p className="text-xl font-black">{formatPaise(data.commissionMinor)}</p></article>
-        <article className="rounded-2xl border border-[#e2e8f0] bg-white p-4"><p className="text-xs uppercase text-[#64748b]">Calculated Centre Share</p><p className="text-xl font-black">{formatPaise(data.centreShareMinor)}</p></article>
-        <article className="rounded-2xl border border-[#e2e8f0] bg-white p-4"><p className="text-xs uppercase text-[#64748b]">Refunds</p><p className="text-xl font-black">{formatPaise(data.refundMinor)}</p></article>
+        <article className="rounded-2xl border border-[#e2e8f0] bg-white p-4">
+          <p className="text-xs uppercase text-[#64748b]">{data.sandbox ? "Gross (Sandbox)" : "Gross Collections"}</p>
+          <p className="text-xl font-black text-[#0f172a]">{formatPaise(data.grossMinor)}</p>
+        </article>
+        <article className="rounded-2xl border border-[#e2e8f0] bg-white p-4">
+          <p className="text-xs uppercase text-[#64748b]">Commission Snapshot</p>
+          <p className="text-xl font-black text-[#0f172a]">{formatPaise(data.commissionMinor)}</p>
+        </article>
+        <article className="rounded-2xl border border-[#e2e8f0] bg-white p-4">
+          <p className="text-xs uppercase text-[#64748b]">Calculated Centre Share</p>
+          <p className="text-xl font-black text-emerald-700">{formatPaise(data.centreShareMinor)}</p>
+        </article>
+        <article className="rounded-2xl border border-[#e2e8f0] bg-white p-4">
+          <p className="text-xs uppercase text-[#64748b]">Refunds</p>
+          <p className="text-xl font-black text-[#0f172a]">{formatPaise(data.refundMinor)}</p>
+        </article>
       </div>
       <div className="flex flex-wrap gap-2">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search trainee, batch, or ref" className="rounded-xl border border-[#e2e8f0] bg-white px-3 py-1.5 text-xs" />
@@ -1015,27 +2135,355 @@ export function FinanceBoard() {
               <th className="p-3">Commission</th>
               <th className="p-3">Centre Share</th>
               <th className="p-3">Status</th>
+              <th className="p-3">Invoice</th>
             </tr>
           </thead>
           <tbody>
             {filteredRows.length === 0 ? (
-              <tr><td className="p-6 text-[#64748b]" colSpan={7}>No matching sandbox payments recorded yet. Centre share is calculated only after a verified enrollment payment.</td></tr>
+              <tr>
+                <td className="p-6 text-[#64748b]" colSpan={8}>
+                  No matching enrollment payments recorded yet. Payments & downloadable invoices appear here after members pay for approved batches.
+                </td>
+              </tr>
             ) : (
-              filteredRows.map((row) => (
-                <tr key={row.id} className="border-t border-[#e2e8f0]">
-                  <td className="p-3 font-semibold text-[#0f172a]">{row.student}</td>
-                  <td className="p-3">{row.batch}<br /><span className="text-xs text-[#64748b]">{row.reference || "—"}</span></td>
-                  <td className="p-3">{formatPaise(row.totalMinor)}</td>
-                  <td className="p-3">{row.rateBps ? `${row.rateBps / 100}%` : "0%"}</td>
-                  <td className="p-3">{formatPaise(row.commissionMinor)}</td>
-                  <td className="p-3 font-semibold text-emerald-700">{formatPaise(row.centreShareMinor)}</td>
-                  <td className="p-3"><span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold">{row.status}</span></td>
-                </tr>
-              ))
+              filteredRows.map((row) => {
+                const isPaid = row.status === "PAID" || row.status === "PARTIALLY_REFUNDED";
+                return (
+                  <tr key={row.id} className="border-t border-[#e2e8f0]">
+                    <td className="p-3 font-semibold text-[#0f172a]">{row.student}</td>
+                    <td className="p-3">
+                      {row.batch}
+                      <br />
+                      <span className="text-xs text-[#64748b]">
+                        {row.reference || "—"}
+                        {row.provider ? ` · ${row.provider}` : ""}
+                      </span>
+                    </td>
+                    <td className="p-3 font-semibold">{formatPaise(row.totalMinor)}</td>
+                    <td className="p-3">{row.rateBps ? `${row.rateBps / 100}%` : "0%"}</td>
+                    <td className="p-3">{formatPaise(row.commissionMinor)}</td>
+                    <td className="p-3 font-semibold text-emerald-700">{formatPaise(row.centreShareMinor)}</td>
+                    <td className="p-3">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                          isPaid
+                            ? "bg-emerald-50 text-emerald-700"
+                            : row.status === "PENDING"
+                              ? "bg-amber-50 text-amber-800"
+                              : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        {row.status}
+                      </span>
+                    </td>
+                    <td className="p-3">
+                      {isPaid ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setInvoiceRow(row)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#e2e8f0] bg-white px-2.5 py-1 text-xs font-semibold text-[#0f172a] hover:bg-[#f8fafc]"
+                          >
+                            <Eye className="h-3.5 w-3.5" /> Invoice
+                          </button>
+                          <a
+                            href={`/api/payments/orders/${row.id}/invoice`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#0f172a] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#1e293b]"
+                          >
+                            <Download className="h-3.5 w-3.5" /> Download
+                          </a>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-[#64748b]">Pending payment</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
       </div>
+
+      {invoiceRow ? (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-[#0f172a]/50 p-4 backdrop-blur-xs"
+          onClick={() => setInvoiceRow(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-3xl border border-[#e2e8f0] bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[#e2e8f0] pb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="grid h-10 w-10 place-items-center rounded-2xl bg-[#fff1f2] text-[#e11d48]">
+                  <FileText className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-extrabold text-[#0f172a]">Enrollment Invoice</h2>
+                  <p className="text-xs text-[#64748b]">
+                    {data.centreName || "Martial Arts Centre"} · Ref {invoiceRow.reference || invoiceRow.id}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close invoice"
+                onClick={() => setInvoiceRow(null)}
+                className="rounded-lg p-1.5 text-[#64748b] hover:bg-[#f1f5f9]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3 text-sm">
+              <div className="grid grid-cols-2 gap-3 rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-3.5 text-xs">
+                <div>
+                  <p className="font-bold uppercase tracking-wider text-[#64748b]">Student</p>
+                  <p className="mt-0.5 font-bold text-[#0f172a]">{invoiceRow.student}</p>
+                  {invoiceRow.email ? <p className="text-[#64748b]">{invoiceRow.email}</p> : null}
+                </div>
+                <div>
+                  <p className="font-bold uppercase tracking-wider text-[#64748b]">Payment Gateway</p>
+                  <p className="mt-0.5 inline-flex items-center gap-1 font-bold text-[#0f172a]">
+                    <CreditCard className="h-3.5 w-3.5 text-[#e11d48]" />
+                    {invoiceRow.provider || "RAZORPAY"} · {invoiceRow.status}
+                  </p>
+                  {invoiceRow.providerPaymentId ? (
+                    <p className="truncate font-mono text-[11px] text-[#64748b]">{invoiceRow.providerPaymentId}</p>
+                  ) : null}
+                </div>
+                <div>
+                  <p className="font-bold uppercase tracking-wider text-[#64748b]">Batch</p>
+                  <p className="mt-0.5 font-bold text-[#0f172a]">{invoiceRow.batch}</p>
+                  <p className="text-[#64748b]">
+                    {invoiceRow.discipline || "Martial Arts"} · {invoiceRow.trainingMode || "OFFLINE"}
+                  </p>
+                </div>
+                <div>
+                  <p className="font-bold uppercase tracking-wider text-[#64748b]">Paid Date</p>
+                  <p className="mt-0.5 font-bold text-[#0f172a]">
+                    {invoiceRow.paidAt || invoiceRow.createdAt
+                      ? new Date(invoiceRow.paidAt || invoiceRow.createdAt || "").toLocaleDateString("en-IN", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })
+                      : "—"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded-2xl border border-[#e2e8f0] p-4 text-xs">
+                {typeof invoiceRow.monthlyFeeMinor === "number" ? (
+                  <div className="flex justify-between text-[#334155]">
+                    <span>Monthly training fee</span>
+                    <span className="font-semibold">{formatPaise(invoiceRow.monthlyFeeMinor)}</span>
+                  </div>
+                ) : null}
+                {typeof invoiceRow.admissionFeeMinor === "number" ? (
+                  <div className="flex justify-between text-[#334155]">
+                    <span>Admission / registration fee</span>
+                    <span className="font-semibold">{formatPaise(invoiceRow.admissionFeeMinor)}</span>
+                  </div>
+                ) : null}
+                <div className="flex justify-between border-t border-[#e2e8f0] pt-2 text-sm font-black text-[#0f172a]">
+                  <span>Total paid</span>
+                  <span>{formatPaise(invoiceRow.totalMinor)}</span>
+                </div>
+                <div className="flex justify-between text-[#64748b]">
+                  <span>Platform commission ({invoiceRow.rateBps ? `${invoiceRow.rateBps / 100}%` : "0%"})</span>
+                  <span>− {formatPaise(invoiceRow.commissionMinor)}</span>
+                </div>
+                <div className="flex justify-between font-bold text-emerald-700">
+                  <span>Net centre share</span>
+                  <span>{formatPaise(invoiceRow.centreShareMinor)}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setInvoiceRow(null)}
+                className="rounded-xl border border-[#e2e8f0] px-4 py-2 text-xs font-bold text-[#334155] hover:bg-[#f8fafc]"
+              >
+                Close
+              </button>
+              <a
+                href={`/api/payments/orders/${invoiceRow.id}/invoice`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#f43f5e] px-4 py-2 text-xs font-bold text-white hover:bg-[#e11d48]"
+              >
+                <Download className="h-3.5 w-3.5" /> Download PDF Invoice
+              </a>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function CentreReviewsBoard({
+  initialReviews,
+  rating,
+  reviewCount,
+}: {
+  initialReviews: Array<{
+    id: string;
+    rating: number;
+    title: string | null;
+    comment: string;
+    reply?: string | null;
+    authorName: string;
+    createdAt: string;
+  }>;
+  rating?: number | null;
+  reviewCount?: number;
+}) {
+  const [reviews, setReviews] = useState(initialReviews);
+  const [replyOpenId, setReplyOpenId] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  async function publishReply(reviewId: string) {
+    const response = (drafts[reviewId] || "").trim();
+    if (response.length < 2 || savingId) return;
+    setSavingId(reviewId);
+    setError("");
+    try {
+      const updated = await api<{ id: string; reply: string }>(`/api/martial-arts/centre/reviews/${reviewId}`, {
+        method: "POST",
+        body: JSON.stringify({ response }),
+      });
+      setReviews((prev) => prev.map((r) => (r.id === reviewId ? { ...r, reply: updated.reply } : r)));
+      setReplyOpenId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not publish reply.");
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  return (
+    <section id="reviews" className="rounded-3xl border border-[#e2e8f0] bg-white p-6">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Star className="h-5 w-5 text-amber-500" />
+          <h2 className="text-base font-extrabold text-[#0f172a]">Reviews &amp; Feedback</h2>
+        </div>
+        {rating !== null && rating !== undefined ? (
+          <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800">
+            {rating} ★ ({reviewCount || 0})
+          </span>
+        ) : null}
+      </div>
+      {error ? <p className="mt-2 text-xs font-semibold text-[#e11d48]">{error}</p> : null}
+      {reviews.length ? (
+        <div className="mt-4 space-y-3">
+          {reviews.map((rev) => (
+            <article key={rev.id} className="space-y-2 rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-3.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-[#0f172a]">{rev.authorName}</span>
+                <span className="font-bold text-amber-600">{rev.rating} ★</span>
+              </div>
+              {rev.title ? <p className="text-xs font-semibold text-[#334155]">{rev.title}</p> : null}
+              <p className="text-xs text-[#64748b]">{rev.comment}</p>
+              {rev.reply ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950">
+                  <p className="font-bold text-emerald-800">Centre Reply:</p>
+                  <p className="mt-0.5">{rev.reply}</p>
+                </div>
+              ) : replyOpenId === rev.id ? (
+                <div className="space-y-2 pt-1">
+                  <textarea
+                    rows={2}
+                    value={drafts[rev.id] || ""}
+                    onChange={(e) => setDrafts((prev) => ({ ...prev, [rev.id]: e.target.value }))}
+                    placeholder="Write your public reply to this student…"
+                    className="w-full rounded-xl border border-[#e2e8f0] bg-white p-2 text-xs"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={savingId === rev.id}
+                      onClick={() => void publishReply(rev.id)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#f43f5e] px-3 py-1.5 text-xs font-bold text-white"
+                    >
+                      <Send className="h-3 w-3" /> {savingId === rev.id ? "Sending…" : "Send Reply"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReplyOpenId(null)}
+                      className="rounded-lg border border-[#e2e8f0] bg-white px-3 py-1.5 text-xs font-semibold"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setReplyOpenId(rev.id)}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#e11d48] hover:underline"
+                >
+                  <MessageSquare className="h-3 w-3" /> Reply to student
+                </button>
+              )}
+            </article>
+          ))}
+        </div>
+      ) : (
+        <div className="mt-4 rounded-2xl border border-dashed border-[#e2e8f0] bg-[#f8fafc] p-6 text-center text-xs text-[#64748b]">
+          No student reviews yet. Verified reviews from enrolled members will appear here.
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function CentreLogoAvatar({
+  src,
+  alt,
+  initials,
+}: {
+  src: string | null;
+  alt: string;
+  initials: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  useEffect(() => {
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth === 0) {
+      setFailed(true);
+    }
+  }, [src]);
+
+  return (
+    <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-2xl border border-[#fecdd3] bg-[#fff1f2] text-xl font-black text-[#e11d48] shadow-xs sm:h-20 sm:w-20">
+      {src && !failed ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          ref={imgRef}
+          src={src}
+          alt={alt}
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <span>{initials}</span>
+      )}
     </div>
   );
 }

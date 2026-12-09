@@ -370,7 +370,7 @@ function CheckoutForm() {
   const appointmentsHref = isEventOrder
     ? "/women-events/my-registrations"
     : isMartialOrder
-      ? "/centres/my-enrollments"
+      ? "/centres/my-enrollments?tab=bookings"
       : isFitnessOrder
         ? "/fitness/my-bookings"
         : isLawyerOrder
@@ -423,10 +423,18 @@ function CheckoutForm() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#F43F5E]">
-              {isLawyerOrder ? "SECURE LEGAL CONSULTATION CHECKOUT" : "SECURE HEALTHCARE CHECKOUT"}
+              {isMartialOrder
+                ? "SECURE MARTIAL ARTS CHECKOUT"
+                : isLawyerOrder
+                  ? "SECURE LEGAL CONSULTATION CHECKOUT"
+                  : "SECURE HEALTHCARE CHECKOUT"}
             </p>
             <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl">
-              {isLawyerOrder ? "Complete Your Legal Consultation Payment" : "Complete Your Appointment Payment"}
+              {isMartialOrder
+                ? "Complete Your Batch Enrollment Payment"
+                : isLawyerOrder
+                  ? "Complete Your Legal Consultation Payment"
+                  : "Complete Your Appointment Payment"}
             </h1>
           </div>
           <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-[#ECFDF5] px-3.5 py-1.5 text-xs font-bold text-[#059669]">
@@ -440,7 +448,9 @@ function CheckoutForm() {
           {/* Left Column: Appointment / Service Summary */}
           <article className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <h2 className="text-base font-bold text-[#0F172A]">Appointment Summary</h2>
+              <h2 className="text-base font-bold text-[#0F172A]">
+                {isMartialOrder ? "Enrollment Summary" : "Appointment Summary"}
+              </h2>
               {bookingReference ? (
                 <span className="rounded-full border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-600">
                   Ref: {bookingReference}
@@ -614,7 +624,7 @@ function CheckoutForm() {
               {/* Fee Breakdown */}
               <dl className="space-y-3 text-sm">
                 <div className="flex items-center justify-between">
-                  <dt className="text-slate-600">Consultation Fee</dt>
+                  <dt className="text-slate-600">{isMartialOrder ? "Batch Enrollment Fee" : "Consultation Fee"}</dt>
                   <dd className="font-semibold text-[#0F172A]">{amountText}</dd>
                 </div>
                 <div className="flex items-center justify-between">
@@ -782,19 +792,43 @@ function CheckoutForm() {
             </div>
 
             <h2 id="payment-success-title" className="mt-4 text-center text-xl font-extrabold text-[#0F172A]">
-              Payment Successful!
+              {isMartialOrder ? "Enrollment Confirmed Successfully!" : "Payment Successful!"}
             </h2>
             <p className="mt-1.5 text-center text-sm leading-relaxed text-slate-600">
-              {isDoctorOrder
-                ? autoConfirmed
-                  ? "Your payment has been completed successfully. Your appointment is confirmed."
-                  : "Your payment has been completed successfully. Your appointment is awaiting confirmation from the doctor."
-                : isLawyerOrder
-                  ? "Your payment has been successfully verified, and your legal consultation has been confirmed."
-                  : "Your payment has been completed and verified successfully."}
+              {isMartialOrder
+                ? "Your payment has been verified and your Martial Arts batch enrollment is now active."
+                : isDoctorOrder
+                  ? autoConfirmed
+                    ? "Your payment has been completed successfully. Your appointment is confirmed."
+                    : "Your payment has been completed successfully. Your appointment is awaiting confirmation from the doctor."
+                  : isLawyerOrder
+                    ? "Your payment has been successfully verified, and your legal consultation has been confirmed."
+                    : "Your payment has been completed and verified successfully."}
             </p>
 
             <dl className="mt-4 space-y-2 rounded-2xl border border-slate-200 bg-[#F8FAFC] p-4 text-xs">
+              {order.martialSummary ? (
+                <>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-slate-500">Martial Arts Centre</dt>
+                    <dd className="font-bold text-[#0F172A]">{order.martialSummary.centreName}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-slate-500">Program &amp; Batch</dt>
+                    <dd className="font-semibold text-[#0F172A]">
+                      {order.martialSummary.batchName} · {order.martialSummary.discipline}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-slate-500">Training Mode</dt>
+                    <dd className="font-semibold text-[#0F172A]">{order.martialSummary.trainingMode}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-slate-500">Enrollment Reference</dt>
+                    <dd className="font-mono font-semibold text-[#0F172A]">{order.martialSummary.reference}</dd>
+                  </div>
+                </>
+              ) : null}
               {order.booking ? (
                 <>
                   <div className="flex justify-between gap-2">
@@ -865,7 +899,11 @@ function CheckoutForm() {
                 href={appointmentsHref}
                 className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-[#059669] px-4 text-sm font-bold text-white shadow-sm transition hover:bg-[#047857]"
               >
-                {isLawyerOrder ? "View My Appointments" : "View My Appointment"}
+                {isMartialOrder
+                  ? "View My Enrollments"
+                  : isLawyerOrder
+                    ? "View My Appointments"
+                    : "View My Appointment"}
               </Link>
               {canDownloadInvoice ? (
                 <a

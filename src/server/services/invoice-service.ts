@@ -164,7 +164,19 @@ export async function getAuthorizedInvoicePdf(orderId: string, actorUserId: stri
     where: { id: orderId },
     include: {
       packagePurchase: true,
-      enrollment: true,
+      enrollment: {
+        include: {
+          batch: {
+            include: {
+              program: {
+                include: {
+                  centre: { select: { ownerId: true } },
+                },
+              },
+            },
+          },
+        },
+      },
       booking: true,
       user: { select: { name: true, email: true } },
     },
@@ -179,7 +191,8 @@ export async function getAuthorizedInvoicePdf(orderId: string, actorUserId: stri
   }
   const isTrainerOwner =
     (order.packagePurchase && order.packagePurchase.trainerUserId === actorUserId) ||
-    (order.booking && order.booking.providerId === actorUserId);
+    (order.booking && order.booking.providerId === actorUserId) ||
+    (order.enrollment?.batch?.program?.centre?.ownerId === actorUserId);
   if (order.userId !== actorUserId && !isTrainerOwner && !isAdmin) {
     throw new AppError("You do not have permission to access this invoice.", 403, "FORBIDDEN");
   }

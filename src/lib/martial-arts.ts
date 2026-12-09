@@ -389,3 +389,70 @@ export function validateSchedule(input: {
   }
   return errors;
 }
+
+export type BatchUpcomingSlot = {
+  date: string;
+  weekday: string;
+  shortWeekday: string;
+  displayDate: string;
+  startTime: string;
+  endTime: string;
+  label: string;
+  isToday: boolean;
+};
+
+/** Generate upcoming bookable date/time slots for a Martial Arts batch. */
+export function computeBatchUpcomingSlots(input: {
+  days: string[];
+  startTime: string;
+  endTime: string;
+  startDate?: string | null;
+  blockedDates?: string[];
+  timeZone?: string;
+  maxDays?: number;
+  maxSlots?: number;
+  now?: Date;
+}): BatchUpcomingSlot[] {
+  const timeZone = input.timeZone || "Asia/Kolkata";
+  const now = input.now || new Date();
+  const today = zonedToday(timeZone, now);
+  const nowMinutes = zonedMinutes(timeZone, now);
+  const endMinute = parseClock(input.endTime);
+  const blocked = new Set(input.blockedDates || []);
+  const activeDays = new Set(input.days.filter(Boolean));
+  if (activeDays.size === 0) return [];
+
+  const minDate = input.startDate && input.startDate > today ? input.startDate : today;
+  const maxDays = Math.max(1, input.maxDays ?? 14);
+  const maxSlots = Math.max(1, input.maxSlots ?? 10);
+  const [year, month, day] = today.split("-").map(Number);
+  const slots: BatchUpcomingSlot[] = [];
+
+  for (let offset = 0; offset <= maxDays && slots.length < maxSlots; offset += 1) {
+    const utcMidday = new Date(Date.UTC(year, month - 1, day + offset, 12));
+    const date = utcMidday.toISOString().slice(0, 10);
+    if (date < minDate || blocked.has(date)) continue;
+    const weekday = weekdayOf(date);
+    if (!activeDays.has(weekday)) continue;
+    if (date === today && endMinute !== null && endMinute <= nowMinutes) continue;
+
+    const shortWeekday = weekday.slice(0, 3);
+    const displayDate = new Intl.DateTimeFormat("en-IN", {
+      day: "numeric",
+      month: "short",
+      timeZone: "UTC",
+    }).format(utcMidday);
+    slots.push({
+      date,
+      weekday,
+      shortWeekday,
+      displayDate,
+      startTime: input.startTime,
+      endTime: input.endTime,
+      label: `${date === today ? "Today" : shortWeekday}, ${displayDate} · ${input.startTime}–${input.endTime}`,
+      isToday: date === today,
+    });
+  }
+
+  return slots;
+}

@@ -1129,7 +1129,10 @@ export async function handleMobileApi(request: Request, path: string[]): Promise
     return {
       centres: listed.items.map((item) => {
         const programFees = (item.programs || []).map((program) => program.feeMinor).filter((fee) => fee > 0);
-        const batchFees = (item.programs || []).flatMap((program) => program.batches || []).map((batch) => batch.monthlyFeeMinor).filter((fee) => fee > 0);
+        const batchFees = (item.programs || [])
+          .flatMap((program) => program.batches || [])
+          .map((batch) => batch.monthlyFeeMinor)
+          .filter((fee): fee is number => typeof fee === "number" && fee > 0);
         const fees = batchFees.length ? batchFees : programFees;
         const batchCount = (item.programs || []).reduce((count, program) => count + (program.batches?.length || 0), 0);
         const min = fees.length ? Math.min(...fees) : null;

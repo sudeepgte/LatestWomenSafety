@@ -1361,7 +1361,7 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       }
     }
     if (
-      order.module === "FITNESS" &&
+      (order.module === "FITNESS" || order.module === "MARTIAL_ARTS") &&
       order.status !== "PAID" &&
       order.status !== "REFUNDED" &&
       activePaymentProvider() === "RAZORPAY" &&
