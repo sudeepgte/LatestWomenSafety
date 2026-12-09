@@ -6,9 +6,30 @@ import { useState } from "react";
 import { CheckCircle2, Eye, EyeOff, X } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { resolveDoctorPortalHref } from "@/lib/doctor-profile";
+import {
+  dashboardHrefForRole,
+  inferPortalFromPathname,
+  isSafeInternalPath,
+  portalForRole,
+  resolveMartialCentreTargetHref,
+  type PortalKey,
+} from "@/lib/portal-auth";
 import { useToasts } from "@/components/ui/toast";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const PORTAL_LABELS: Record<PortalKey, string> = {
+  MEMBER: "Member",
+  DOCTOR: "Doctor",
+  LAWYER: "Lawyer",
+  FITNESS: "Fitness Trainer",
+  MARTIAL_ARTS: "Martial Arts Centre",
+  EVENTS: "Event Organizer",
+  SALON: "Glow Space Partner",
+  ENTREPRENEUR: "Entrepreneur",
+  INVESTOR: "Investor",
+  ADMIN: "Administrator",
+};
 
 export function UserLoginForm({ defaultEmail = "", next }: { defaultEmail?: string; next?: string }) {
   const router = useRouter();
@@ -19,6 +40,7 @@ export function UserLoginForm({ defaultEmail = "", next }: { defaultEmail?: stri
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string; form?: string }>({});
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [welcomeModal, setWelcomeModal] = useState<{ targetUrl: string } | null>(null);
 
   async function handleSubmit(event: React.FormEvent) {
@@ -41,33 +63,41 @@ export function UserLoginForm({ defaultEmail = "", next }: { defaultEmail?: stri
     }
 
     setErrors({});
+    setStatusMessage(null);
     setPending(true);
     try {
-      const res = await api<{ user?: { role?: string } }>("/api/auth/login", {
+      const res = await api<{ user?: { role?: string; status?: string } }>("/api/auth/login", {
         method: "POST",
         body: JSON.stringify({ email: cleanEmail, password }),
       });
 
       const role = res.user?.role;
-      let targetUrl =
-        next ||
-        (role === "ADMIN" || role === "SUPER_ADMIN"
-          ? "/admin/dashboard"
-          : role === "DOCTOR"
-            ? "/doctors/dashboard"
-            : role === "LAWYER"
-              ? "/lawyer/dashboard"
-              : role === "FITNESS_TRAINER"
-                ? "/fitness/trainer/dashboard"
-                : "/dashboard");
+      const userPortal = portalForRole(role || "MEMBER");
+      const safeNext = isSafeInternalPath(next) ? next : undefined;
+      const nextPortal = safeNext ? inferPortalFromPathname(safeNext) : null;
 
-      if (!next && role === "LAWYER") {
+      if (safeNext && nextPortal && nextPortal !== userPortal) {
+        await api("/api/auth/logout", {
+          method: "POST",
+          headers: { "x-fdf-portal": userPortal },
+        }).catch(() => undefined);
+        const msg = `This page requires a ${PORTAL_LABELS[nextPortal]} account, but this email is registered as ${PORTAL_LABELS[userPortal]}. Please sign in with a ${PORTAL_LABELS[nextPortal]} account.`;
+        setErrors({ form: msg });
+        push(msg, "err");
+        return;
+      }
+
+      let targetUrl = safeNext || dashboardHrefForRole(role || "MEMBER");
+
+      if (!safeNext && role === "LAWYER") {
         try {
           const me = await api<{
             user?: { status?: string };
             verification?: { status?: string } | null;
             lawyerProfileComplete?: boolean;
-          }>("/api/auth/me");
+          }>("/api/auth/me", {
+            headers: { "x-fdf-portal": "LAWYER" },
+          });
           if (me.verification?.status === "APPROVED" && me.user?.status === "ACTIVE") {
             targetUrl = "/lawyer/dashboard";
           } else if (!me.lawyerProfileComplete && me.verification?.status !== "PENDING_REVIEW") {
@@ -80,13 +110,15 @@ export function UserLoginForm({ defaultEmail = "", next }: { defaultEmail?: stri
         }
       }
 
-      if (!next && role === "DOCTOR") {
+      if (!safeNext && role === "DOCTOR") {
         try {
           const me = await api<{
             user?: { status?: string };
             verification?: { status?: string } | null;
             doctorProfileComplete?: boolean;
-          }>("/api/auth/me");
+          }>("/api/auth/me", {
+            headers: { "x-fdf-portal": "DOCTOR" },
+          });
           targetUrl = resolveDoctorPortalHref({
             profileComplete: me.doctorProfileComplete,
             verificationStatus: me.verification?.status,
@@ -97,11 +129,30 @@ export function UserLoginForm({ defaultEmail = "", next }: { defaultEmail?: stri
         }
       }
 
+      if (!safeNext && role === "MARTIAL_ARTS_CENTRE") {
+        try {
+          const me = await api<{
+            user?: { status?: string };
+            verification?: { status?: string } | null;
+          }>("/api/auth/me", {
+            headers: { "x-fdf-portal": "MARTIAL_ARTS" },
+          });
+          targetUrl = resolveMartialCentreTargetHref({
+            verificationStatus: me.verification?.status,
+            userStatus: me.user?.status,
+          });
+        } catch {
+          targetUrl = "/centres/profile-completion";
+        }
+      }
+
       if (role === "MEMBER" || !role) {
         setWelcomeModal({ targetUrl });
       } else {
-        router.push(targetUrl);
-        router.refresh();
+        const successMsg = `Login successful! Redirecting to your ${PORTAL_LABELS[userPortal]} workspace…`;
+        setStatusMessage(successMsg);
+        push(successMsg, "ok");
+        window.location.assign(targetUrl);
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Email or password is incorrect.";
@@ -121,6 +172,12 @@ export function UserLoginForm({ defaultEmail = "", next }: { defaultEmail?: stri
   return (
     <>
       <form className="space-y-4 w-full min-w-0" method="post" noValidate onSubmit={(e) => void handleSubmit(e)}>
+        {statusMessage ? (
+          <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
+            {statusMessage}
+          </div>
+        ) : null}
+
         {errors.form ? (
           <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
             {errors.form}

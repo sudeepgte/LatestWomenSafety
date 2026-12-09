@@ -1,4 +1,5 @@
 import { CentreLoginForm } from "@/components/martial/centre-auth-forms";
+import { isSafeInternalPath } from "@/lib/portal-auth";
 
 export const metadata = {
   title: "Martial Arts Centre Sign In | Fight D Fear",
@@ -7,10 +8,12 @@ export const metadata = {
 export default async function CentreLoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ email?: string }>;
+  searchParams: Promise<{ email?: string; next?: string; returnTo?: string }>;
 }) {
   const params = await searchParams;
   const prefilledEmail = typeof params.email === "string" ? params.email.trim() : "";
+  const rawDestination = params.returnTo || params.next;
+  const destination = isSafeInternalPath(rawDestination) ? rawDestination : undefined;
 
   return (
     <div className="space-y-5">
@@ -27,7 +30,7 @@ export default async function CentreLoginPage({
       </div>
 
       <div className="rounded-2xl border border-slate-200/85 bg-white p-6 shadow-[var(--shadow-card)] sm:p-8">
-        <CentreLoginForm defaultEmail={prefilledEmail} />
+        <CentreLoginForm defaultEmail={prefilledEmail} returnTo={destination} />
       </div>
     </div>
   );

@@ -24,6 +24,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { formatPaise } from "@/lib/money";
+import { CentreLogoAvatar, CentreReviewsBoard } from "@/components/martial/operations";
 
 export type CentreSummaryData = {
   ready: boolean;
@@ -139,6 +140,7 @@ export type CentreSummaryData = {
     rating: number;
     title: string | null;
     comment: string;
+    reply?: string | null;
     authorName: string;
     createdAt: string;
   }>;
@@ -302,20 +304,14 @@ export function CentreDashboardView({ data, ownerFallbackName }: { data: CentreS
           aria-hidden="true"
           className="pointer-events-none absolute -top-20 -right-20 h-64 w-64 rounded-full bg-gradient-to-br from-[#ffe4e6]/70 via-[#fff1f2]/50 to-transparent"
         />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute right-8 bottom-4 hidden h-24 w-24 rounded-2xl border border-[#fecdd3]/40 bg-[#fff1f2]/30 rotate-12 sm:block"
-        />
 
-        <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="relative z-10 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex min-w-0 items-start gap-4 sm:items-center">
-            <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-2xl border border-[#fecdd3] bg-[#fff1f2] text-xl font-black text-[#e11d48] shadow-xs sm:h-20 sm:w-20">
-              {centre.logoFileId ? (
-                <img src={`/api/media/${centre.logoFileId}`} alt={displayName} className="h-full w-full object-cover" />
-              ) : (
-                initials
-              )}
-            </div>
+            <CentreLogoAvatar
+              src={centre.logoFileId ? `/api/media/${centre.logoFileId}` : null}
+              alt={displayName}
+              initials={initials}
+            />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-[#fff1f2] px-2.5 py-0.5 text-xs font-bold text-[#e11d48]">
@@ -351,7 +347,7 @@ export function CentreDashboardView({ data, ownerFallbackName }: { data: CentreS
             </div>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-2.5 self-start lg:self-center">
             <Link
               href={primaryBannerAction.href}
               className="inline-flex items-center gap-2 rounded-xl bg-[#f43f5e] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#e11d48]"
@@ -366,6 +362,64 @@ export function CentreDashboardView({ data, ownerFallbackName }: { data: CentreS
               Centre Settings
             </Link>
           </div>
+        </div>
+
+        {/* Verified & Active Status Card inside Welcome Box */}
+        <div className="relative z-10 mt-5 border-t border-[#f1f5f9] pt-4">
+          {approved ? (
+            <div className="flex flex-col justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/75 px-4 py-3 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-2.5 sm:items-center">
+                <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 sm:mt-0" />
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs font-extrabold text-emerald-950">Verified &amp; Active</p>
+                    <span className="rounded-full border border-emerald-200 bg-white px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                      {assessment.percent}% Profile Complete
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-emerald-800">
+                    Academy operations are unlocked for batches, students, attendance, reviews, and payouts.
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs font-semibold">
+                <Link
+                  href="/centres/settings"
+                  className="rounded-xl border border-emerald-200 bg-white px-3 py-1.5 text-emerald-800 hover:bg-emerald-50"
+                >
+                  Edit Profile
+                </Link>
+                <Link
+                  href="/centres/verification-status"
+                  className="rounded-xl border border-emerald-200 bg-white px-3 py-1.5 text-emerald-800 hover:bg-emerald-50"
+                >
+                  Verification Status
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col justify-between gap-3 rounded-2xl border border-[#fecdd3] bg-[#fff1f2]/80 px-4 py-3 sm:flex-row sm:items-center">
+              <div className="flex-1 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-[#9f1239]">{statusInfo.label}</span>
+                  <span className="font-extrabold text-[#0f172a]">{assessment.percent}%</span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#ffe4e6]">
+                  <div
+                    className="h-full rounded-full bg-[#f43f5e]"
+                    style={{ width: `${Math.min(100, Math.max(0, assessment.percent))}%` }}
+                  />
+                </div>
+              </div>
+              <Link
+                href={primaryBannerAction.href}
+                className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#fecdd3] bg-white px-3 py-1.5 text-xs font-bold text-[#e11d48] hover:bg-[#fff1f2]"
+              >
+                {primaryBannerAction.label}
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          )}
         </div>
       </section>
 
@@ -969,37 +1023,11 @@ export function CentreDashboardView({ data, ownerFallbackName }: { data: CentreS
               )}
             </section>
 
-            <section id="reviews" className="rounded-3xl border border-[#e2e8f0] bg-white p-6">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Star className="h-5 w-5 text-amber-500" />
-                  <h2 className="text-base font-extrabold text-[#0f172a]">Reviews &amp; Feedback</h2>
-                </div>
-                {data.rating !== null && data.rating !== undefined ? (
-                  <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800">
-                    {data.rating} ★ ({data.reviewCount})
-                  </span>
-                ) : null}
-              </div>
-              {data.recentReviews?.length ? (
-                <div className="mt-4 space-y-3">
-                  {data.recentReviews.map((rev) => (
-                    <article key={rev.id} className="rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-3.5">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-bold text-[#0f172a]">{rev.authorName}</span>
-                        <span className="font-bold text-amber-600">{rev.rating} ★</span>
-                      </div>
-                      {rev.title ? <p className="mt-1 text-xs font-semibold text-[#334155]">{rev.title}</p> : null}
-                      <p className="mt-1 text-xs text-[#64748b]">{rev.comment}</p>
-                    </article>
-                  ))}
-                </div>
-              ) : (
-                <div className="mt-4 rounded-2xl border border-dashed border-[#e2e8f0] bg-[#f8fafc] p-6 text-center text-xs text-[#64748b]">
-                  No student reviews yet. Verified reviews from enrolled members will appear here.
-                </div>
-              )}
-            </section>
+            <CentreReviewsBoard
+              initialReviews={data.recentReviews || []}
+              rating={data.rating}
+              reviewCount={data.reviewCount}
+            />
           </div>
         </div>
       )}
