@@ -698,7 +698,7 @@ export function AdminEntrepreneurListClient({
   );
 }
 
-type DetailTab = "business" | "personal" | "contact" | "financial" | "documents" | "gallery" | "history";
+type DetailTab = "personal" | "background" | "contact" | "documents" | "business" | "financial" | "history";
 
 export function AdminEntrepreneurDetailClient({
   userId,
@@ -726,7 +726,7 @@ export function AdminEntrepreneurDetailClient({
   const router = useRouter();
   const push = useToasts((s) => s.push);
 
-  const [activeTab, setActiveTab] = useState<DetailTab>("business");
+  const [activeTab, setActiveTab] = useState<DetailTab>("personal");
   const [pending, setPending] = useState(false);
   const [showApproveModal, setShowApproveModal] = useState(false);
   const [showRejectModal, setShowRejectModal] = useState(false);
@@ -784,23 +784,26 @@ export function AdminEntrepreneurDetailClient({
     }
   }
 
+  const hasLegacyBusiness = Boolean(profile.business.businessName || profile.business.description);
+  const hasLegacyFinancial = Boolean(profile.financial.capitalRequiredInr || profile.financial.upiId || profile.financial.bankName);
+
   const tabs: Array<{ id: DetailTab; label: string; icon: React.ReactNode }> = [
-    { id: "business", label: "Business Info", icon: <Building2 className="h-3.5 w-3.5" /> },
     { id: "personal", label: "Personal Info", icon: <UserCircle2 className="h-3.5 w-3.5" /> },
+    { id: "background", label: "Education & Background", icon: <Award className="h-3.5 w-3.5" /> },
     { id: "contact", label: "Contact & Location", icon: <MapPin className="h-3.5 w-3.5" /> },
-    { id: "financial", label: "Financial & Payout", icon: <Landmark className="h-3.5 w-3.5" /> },
     { id: "documents", label: "Verification Docs", icon: <FileText className="h-3.5 w-3.5" /> },
-    { id: "gallery", label: `Showcase (${profile.documents.showcaseFileIds.length})`, icon: <ImageIcon className="h-3.5 w-3.5" /> },
+    ...(hasLegacyBusiness ? [{ id: "business" as DetailTab, label: "Legacy Venture", icon: <Building2 className="h-3.5 w-3.5" /> }] : []),
+    ...(hasLegacyFinancial ? [{ id: "financial" as DetailTab, label: "Legacy Financial", icon: <Landmark className="h-3.5 w-3.5" /> }] : []),
     { id: "history", label: "History", icon: <Clock className="h-3.5 w-3.5" /> },
   ];
 
   const checklistRows = [
     { label: "Personal Information", done: assessment.completedSections.includes("Personal Information") },
-    { label: "Business Information", done: assessment.completedSections.includes("Business Information") },
+    { label: "Education & Background", done: assessment.completedSections.includes("Education & Professional Background") },
     { label: "Contact Information", done: assessment.completedSections.includes("Contact Information") },
-    { label: "Business Location", done: assessment.completedSections.includes("Business Location") },
-    { label: "Financial & Payout", done: assessment.completedSections.includes("Financial & Disbursement Information") },
-    { label: "Documents & Showcase", done: assessment.completedSections.includes("Verification Documents & Showcase") },
+    { label: "Location Information", done: assessment.completedSections.includes("Location Information") },
+    { label: "Identity & Verification Docs", done: assessment.completedSections.includes("Identity & Verification Documents") },
+    { label: "Declarations & Review", done: assessment.completedSections.includes("Declarations & Review") },
   ];
 
   return (
@@ -905,11 +908,61 @@ export function AdminEntrepreneurDetailClient({
           {/* Active Section Content */}
           <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xs space-y-4">
             {activeTab === "personal" ? (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <DetailField label="Full Name" value={profile.personal.fullName || "—"} />
-                <DetailField label="Date of Birth" value={profile.personal.dob || "—"} />
-                <DetailField label="Designation" value={profile.personal.designation || "Not provided"} />
-                <DetailField label="Gender" value={profile.personal.gender} />
+              <div className="space-y-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <DetailField label="Full Name" value={profile.personal.fullName || "—"} />
+                  <DetailField label="Date of Birth" value={profile.personal.dob || "—"} />
+                  <DetailField label="Designation" value={profile.personal.designation || "Not provided"} />
+                  <DetailField label="Gender" value={profile.personal.gender} />
+                </div>
+                <div className="border-t border-slate-100 pt-3 space-y-1">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">Professional Introduction</p>
+                  <p className="text-sm leading-relaxed text-[#334155] whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    {profile.personal.introduction || "Not provided"}
+                  </p>
+                </div>
+              </div>
+            ) : null}
+
+            {activeTab === "background" ? (
+              <div className="space-y-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <DetailField
+                    label="Highest Qualification"
+                    value={
+                      profile.background.highestQualification === "Other"
+                        ? profile.background.customQualification || "Other"
+                        : profile.background.highestQualification || "Not provided"
+                    }
+                  />
+                  <DetailField label="Degree / Course" value={profile.background.degreeOrCourse || "Not provided"} />
+                  <DetailField label="Institution" value={profile.background.institutionName || "Not provided"} />
+                  <DetailField label="Graduation Year" value={profile.background.graduationYear || "Not provided"} />
+                  <DetailField
+                    label="Total Professional Experience"
+                    value={
+                      profile.background.experienceYears !== null
+                        ? `${profile.background.experienceYears} years`
+                        : profile.business.experienceYears !== null
+                          ? `${profile.business.experienceYears} years`
+                          : "Not provided"
+                    }
+                  />
+                  <DetailField label="Professional Skills" value={profile.background.skills || "Not provided"} />
+                </div>
+                {profile.background.industryExperience ? (
+                  <div className="border-t border-slate-100 pt-3">
+                    <DetailField label="Industry Experience" value={profile.background.industryExperience} />
+                  </div>
+                ) : null}
+                {profile.background.previousEntrepreneurialExperience ? (
+                  <div className="border-t border-slate-100 pt-3">
+                    <DetailField
+                      label="Previous Entrepreneurial Experience"
+                      value={profile.background.previousEntrepreneurialExperience}
+                    />
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
@@ -1006,69 +1059,85 @@ export function AdminEntrepreneurDetailClient({
             ) : null}
 
             {activeTab === "documents" ? (
-              <div className="space-y-3">
+              <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-bold text-[#0F172A]">Submitted Verification Documents</p>
-                  <button
-                    type="button"
-                    onClick={handleRevealSensitive}
-                    disabled={revealing}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 text-xs font-bold text-[#0F172A] hover:bg-[#F8FAFC]"
-                  >
-                    <Lock className="h-3.5 w-3.5 text-[#E11D48]" />
-                    {revealing ? "Revealing..." : sensitive ? "IDs Decrypted (Audited)" : "Reveal Masked IDs (Audited)"}
-                  </button>
+                  {profile.documents.aadhaarMasked ? (
+                    <button
+                      type="button"
+                      onClick={handleRevealSensitive}
+                      disabled={revealing}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 text-xs font-bold text-[#0F172A] hover:bg-[#F8FAFC]"
+                    >
+                      <Lock className="h-3.5 w-3.5 text-[#E11D48]" />
+                      {revealing ? "Revealing..." : sensitive ? "IDs Decrypted (Audited)" : "Reveal Legacy IDs (Audited)"}
+                    </button>
+                  ) : null}
                 </div>
-                <div className="grid gap-3 sm:grid-cols-3">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-1.5">
-                    <p className="text-xs font-bold text-[#0F172A]">Aadhaar Identity</p>
-                    <p className="font-mono text-sm font-bold text-[#334155]">
-                      {sensitive?.aadhaarNumber || profile.documents.aadhaarMasked || "Not uploaded"}
+                    <p className="text-xs font-bold text-[#0F172A]">
+                      Government Identity Proof ({profile.documents.identityProofType || "ID"})
                     </p>
-                  </div>
-                  <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-1.5">
-                    <p className="text-xs font-bold text-[#0F172A]">PAN Credential</p>
-                    <p className="font-mono text-sm font-bold text-[#334155]">
-                      {profile.documents.panNumber || "Not provided"}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-1.5">
-                    <p className="text-xs font-bold text-[#0F172A]">Pitch Deck</p>
-                    <p className="truncate text-xs text-[#334155]">
-                      {profile.documents.pitchDeckFileName || (profile.documents.pitchDeckFileId ? "Uploaded" : "Not uploaded")}
-                    </p>
-                    {profile.documents.pitchDeckFileId ? (
+                    {profile.documents.identityProofFileId ? (
                       <a
-                        href={`/api/files/${profile.documents.pitchDeckFileId}`}
+                        href={`/api/files/${profile.documents.identityProofFileId}`}
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex items-center gap-1 text-xs font-bold text-[#E11D48] hover:underline"
                       >
-                        Preview / Open <ExternalLink className="h-3 w-3" />
+                        Preview Document <ExternalLink className="h-3 w-3" />
                       </a>
-                    ) : null}
+                    ) : (
+                      <p className="text-xs text-[#64748B]">
+                        {sensitive?.aadhaarNumber || profile.documents.aadhaarMasked || "Not uploaded"}
+                      </p>
+                    )}
                   </div>
+
+                  {profile.documents.educationCertFileId ? (
+                    <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-1.5">
+                      <p className="text-xs font-bold text-[#0F172A]">Educational Qualification Certificate</p>
+                      <a
+                        href={`/api/files/${profile.documents.educationCertFileId}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-bold text-[#E11D48] hover:underline"
+                      >
+                        Preview Document <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                  ) : null}
+
+                  {profile.documents.experienceCertFileId ? (
+                    <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-1.5">
+                      <p className="text-xs font-bold text-[#0F172A]">Professional Experience Certificate</p>
+                      <a
+                        href={`/api/files/${profile.documents.experienceCertFileId}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-bold text-[#E11D48] hover:underline"
+                      >
+                        Preview Document <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                  ) : null}
+
+                  {profile.documents.certificationFileId ? (
+                    <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-1.5">
+                      <p className="text-xs font-bold text-[#0F172A]">Professional Certification</p>
+                      <a
+                        href={`/api/files/${profile.documents.certificationFileId}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-bold text-[#E11D48] hover:underline"
+                      >
+                        Preview Document <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                  ) : null}
                 </div>
               </div>
-            ) : null}
-
-            {activeTab === "gallery" ? (
-              profile.documents.showcaseFileIds.length > 0 ? (
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-                  {profile.documents.showcaseFileIds.map((fileId, idx) => (
-                    <button
-                      key={fileId}
-                      type="button"
-                      onClick={() => setPreviewImageId(fileId)}
-                      className="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-slate-50 aspect-[4/3]"
-                    >
-                      <img src={`/api/files/${fileId}`} alt={`Showcase ${idx + 1}`} className="h-full w-full object-cover" />
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <p className="py-6 text-center text-xs text-[#64748B]">No showcase photographs uploaded.</p>
-              )
             ) : null}
 
             {activeTab === "history" ? (

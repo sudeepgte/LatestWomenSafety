@@ -1199,7 +1199,9 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   }
   if (a === "entrepreneur" && b === "questions" && c && method === "POST") return venture.answerQuestion((await requireUser(["ENTREPRENEUR"])).id, c, (await readJson(request, z.object({ answer: z.string().min(2) }))).answer);
   if (key === "POST entrepreneur/submit") return submitForReview((await requireUser(["ENTREPRENEUR"])).id, "ENTREPRENEURS");
-  if (key === "GET entrepreneur/investors") return venture.listInvestorsForFounder(search(request));
+  if (key === "GET entrepreneur/investors") {
+    throw new AppError("Investor directory is private and mediated through platform administrators.", 403, "FORBIDDEN");
+  }
 
   if (key === "GET investor/profile") {
     return getInvestorWorkspace((await requireUser(["INVESTOR"])).id);

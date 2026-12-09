@@ -143,6 +143,23 @@ async function validateSessionToken(token: string): Promise<User | null> {
   return session.user;
 }
 
+async function bearerFromHeaders(): Promise<string | null> {
+  try {
+    const hdrs = await headers();
+    const value = hdrs.get("authorization");
+    if (!value) return null;
+    const match = /^Bearer\s+(\S+)/i.exec(value.trim());
+    return match?.[1] || null;
+  } catch {
+    return null;
+  }
+}
+
+function roleAllowed(user: User, roles?: UserRole[]) {
+  if (!roles || roles.length === 0) return true;
+  return roles.includes(user.role) || (isAdmin(user.role) && roles.some((role) => isAdmin(role)));
+}
+
 export async function createSession(userId: string, userAgent?: string | null) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -160,8 +177,19 @@ export async function createSession(userId: string, userAgent?: string | null) {
       userAgent: userAgent?.slice(0, 200),
     },
   });
-  const jar = await cookies();
-  jar.set(cookieName, token, cookieOptions());
+  try {
+    const jar = await cookies();
+    jar.set(cookieName, token, cookieOptions());
+  } catch {
+    // Bearer clients keep the token even when a cookie jar is unavailable.
+  }
+  return token;
+}
+
+export async function revokeBearerSession() {
+  const bearer = await bearerFromHeaders();
+  if (!bearer) return;
+  await prisma.session.deleteMany({ where: { tokenHash: hashSecret(bearer) } });
 }
 
 export async function clearSession(portalOverride?: PortalKey | null) {
@@ -190,6 +218,13 @@ export async function clearSession(portalOverride?: PortalKey | null) {
 }
 
 export async function getCurrentUser(roles?: UserRole[]): Promise<User | null> {
+  const bearer = await bearerFromHeaders();
+  if (bearer) {
+    const user = await validateSessionToken(bearer);
+    if (!user || !roleAllowed(user, roles)) return null;
+    return user;
+  }
+
   const jar = await cookies();
   const portalHint = roles?.length ? null : await resolvePortalHint();
   const names = candidateCookieNames(roles, portalHint);

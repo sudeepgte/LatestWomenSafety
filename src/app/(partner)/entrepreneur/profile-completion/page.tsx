@@ -7,7 +7,7 @@ import { getEntrepreneurWorkspace } from "@/server/services/entrepreneur-service
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Entrepreneur Profile Completion | Fight D Fear",
+  title: "Entrepreneur Profile Completion",
 };
 
 export default async function EntrepreneurProfileCompletionPage({

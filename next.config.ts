@@ -2,18 +2,10 @@ import type { NextConfig } from "next";
 
 const isProd = process.env.NODE_ENV === "production";
 
-const securityHeaders = [
-  { key: "X-Frame-Options", value: "DENY" },
-  { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(self)" },
-  { key: "X-DNS-Prefetch-Control", value: "off" },
-  ...(isProd
-    ? [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" }]
-    : []),
-  {
-    key: "Content-Security-Policy",
-    value: [
+function makeSecurityHeaders(frameAncestors: "'none'" | "'self'") {
+  return [
+    { key: "X-Frame-Options", value: frameAncestors === "'self'" ? "SAMEORIGIN" : "DENY" },
+    { key: "Content-Security-Policy", value: [
       "default-src 'self'",
       isProd
         ? "script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://cdn.razorpay.com"
@@ -23,12 +15,19 @@ const securityHeaders = [
       "font-src 'self'",
       "connect-src 'self' ws: wss: https://api.razorpay.com https://lumberjack.razorpay.com",
       "frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com",
-      "frame-ancestors 'none'",
+      `frame-ancestors ${frameAncestors}`,
       "base-uri 'self'",
       "form-action 'self'",
-    ].join("; "),
-  },
-];
+    ].join("; ") },
+    { key: "X-Content-Type-Options", value: "nosniff" },
+    { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+    { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(self)" },
+    { key: "X-DNS-Prefetch-Control", value: "off" },
+    ...(isProd
+      ? [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" }]
+      : []),
+  ];
+}
 
 const appOriginHost = (() => {
   try {
@@ -47,7 +46,10 @@ const nextConfig: NextConfig = {
     new Set(["localhost", "127.0.0.1", "192.168.0.9", ...(appOriginHost ? [appOriginHost] : [])]),
   ),
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: makeSecurityHeaders("'none'") },
+      { source: "/api/files/:path*", headers: makeSecurityHeaders("'self'") },
+    ];
   },
   async redirects() {
     return [

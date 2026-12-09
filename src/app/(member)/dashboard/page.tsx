@@ -603,14 +603,14 @@ export default async function DashboardPage() {
               <span>Explore Fight D Fear Services</span>
             </div>
             <h2 className="text-xl font-black text-[#0f172a] mt-0.5">
-              Eight Integrated Empowerment Verticals
+              Empowerment &amp; Care Verticals
             </h2>
           </div>
           <p className="text-xs text-[#64748b]">All connected under your unified member credentials</p>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {MODULES.map((module) => (
+          {MODULES.filter((m) => m.key !== "INVESTORS").map((module) => (
             <Link
               key={module.key}
               href={module.href}

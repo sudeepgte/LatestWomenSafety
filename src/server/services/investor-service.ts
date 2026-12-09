@@ -328,10 +328,15 @@ export async function submitInvestorProfile(userId: string) {
 }
 
 export async function listAdminInvestors(statusFilter?: string) {
+  const isSuspendedFilter = statusFilter === "SUSPENDED";
   const requests = await prisma.verificationRequest.findMany({
     where: {
       module: "INVESTORS",
-      ...(statusFilter && statusFilter !== "ALL" ? { status: statusFilter as VerificationStatus } : {}),
+      ...(isSuspendedFilter
+        ? { user: { status: "SUSPENDED" } }
+        : statusFilter && statusFilter !== "ALL"
+          ? { status: statusFilter as VerificationStatus }
+          : {}),
     },
     include: {
       user: {
@@ -362,18 +367,157 @@ export async function listAdminInvestors(statusFilter?: string) {
       name: req.user.name,
       email: req.user.email,
       phone: req.user.phone,
+      userStatus: req.user.status,
+      portraitFileId: merged.personal.portraitFileId || null,
+      city: merged.location.city || "",
+      state: merged.location.state || "",
       registeredAt: req.user.createdAt,
       verificationId: req.id,
-      verificationStatus: req.status,
+      verificationStatus: req.user.status === "SUSPENDED" ? "SUSPENDED" : req.status,
       submittedAt: req.submittedAt,
       reviewedAt: req.reviewedAt,
       reviewNote: req.reviewNote,
       verificationRef: req.user.investorProfile?.verificationRef || merged.verificationRef || "",
       investorType: merged.organization.investorType || "Not set",
       organizationName: merged.organization.organizationName || "",
+      introduction: merged.organization.introduction || "",
       completionPercentage: assessment.percentage,
     };
   });
+}
+
+export async function getAdminInvestorOverview() {
+  const [
+    allRequests,
+    interests,
+    approvedProposalsCount,
+    fundingTxCount,
+    recentActivities,
+  ] = await Promise.all([
+    prisma.verificationRequest.findMany({
+      where: { module: "INVESTORS" },
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            phone: true,
+            status: true,
+            createdAt: true,
+            investorProfile: true,
+          },
+        },
+      },
+      orderBy: [{ submittedAt: "desc" }, { createdAt: "desc" }],
+    }),
+    prisma.investorInterest.findMany({
+      include: {
+        investor: { select: { id: true, name: true } },
+        proposal: {
+          select: {
+            id: true,
+            title: true,
+            businessName: true,
+            fundingMinor: true,
+            entrepreneur: {
+              select: {
+                businessName: true,
+                user: { select: { name: true } },
+              },
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+    }),
+    prisma.proposal.count({ where: { status: { in: ["APPROVED", "PUBLISHED"] } } }),
+    prisma.fundingTransaction.count(),
+    prisma.fundingActivity.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 8,
+      include: {
+        proposal: { select: { title: true } },
+      },
+    }),
+  ]);
+
+  let pending = 0;
+  let verified = 0;
+  let changesRequested = 0;
+  let rejected = 0;
+  let suspended = 0;
+
+  const recentApps = allRequests.slice(0, 5).map((req) => {
+    const merged = mergeInvestorProfile(req.user.investorProfile?.professionalData, {
+      fullName: req.user.name,
+      email: req.user.email,
+      phone: req.user.phone || "",
+    });
+    const assessment = assessInvestorProfile(merged);
+    return {
+      userId: req.user.id,
+      name: req.user.name,
+      portraitFileId: merged.personal.portraitFileId || null,
+      investorType: merged.organization.investorType || "Investor",
+      organizationName: merged.organization.organizationName || "",
+      submittedAt: req.submittedAt,
+      completionPercentage: assessment.percentage,
+      verificationStatus: req.user.status === "SUSPENDED" ? "SUSPENDED" : req.status,
+    };
+  });
+
+  for (const r of allRequests) {
+    if (r.user.status === "SUSPENDED") suspended++;
+    else if (r.status === "PENDING_REVIEW") pending++;
+    else if (r.status === "APPROVED") verified++;
+    else if (r.status === "CHANGES_REQUESTED") changesRequested++;
+    else if (r.status === "REJECTED") rejected++;
+  }
+
+  const activeInterests = interests.filter(
+    (i) => !["WITHDRAWN", "REJECTED", "CLOSED", "DECLINED"].includes(i.status),
+  ).length;
+  const awaitingAdminReview = interests.filter((i) =>
+    ["INTEREST_SUBMITTED", "UNDER_ADMIN_REVIEW", "MORE_INFORMATION_REQUIRED"].includes(i.status),
+  ).length;
+  const introductionsCoordinated = interests.filter((i) => Boolean(i.introductionApprovedAt)).length;
+
+  return {
+    stats: {
+      totalInvestors: allRequests.length,
+      verified,
+      pending,
+      changesRequested,
+      rejected,
+      suspended,
+      activeInterests,
+      awaitingAdminReview,
+      introductionsCoordinated,
+      approvedProposalsCount,
+      fundingTxCount,
+    },
+    recentApps,
+    recentInterests: interests.slice(0, 5).map((i) => ({
+      id: i.id,
+      referenceCode: i.referenceCode,
+      investorName: i.investor.name,
+      entrepreneurName: i.proposal.entrepreneur.user.name,
+      proposalTitle: i.proposal.title,
+      businessName: i.proposal.businessName || i.proposal.entrepreneur.businessName,
+      fundingMinor: i.proposal.fundingMinor,
+      status: i.status,
+      createdAt: i.createdAt,
+    })),
+    recentActivities: recentActivities.map((a) => ({
+      id: a.id,
+      action: a.action,
+      note: a.note,
+      proposalTitle: a.proposal?.title || null,
+      createdAt: a.createdAt,
+    })),
+  };
 }
 
 export async function getAdminInvestorDetail(userId: string) {

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { UserLoginForm } from "@/components/forms/user-login-form";
 
 export default async function LoginPage({
@@ -10,19 +11,12 @@ export default async function LoginPage({
   const destination = params.returnTo || params.next;
 
   return (
-    <div className="space-y-5">
-      <div className="rounded-2xl border border-[#fecdd3] bg-[#ffe4e6]/80 px-6 py-5 sm:px-7 sm:py-6">
-        <h1 className="text-xl font-bold tracking-tight text-[var(--navy)] sm:text-[22px]">
-          User Login
-        </h1>
-        <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-gray)]">
-          Sign in to access your Fight D Fear safety, healthcare, and support dashboard.
-        </p>
-      </div>
-
-      <div className="rounded-2xl border border-slate-200/85 bg-white p-6 shadow-[var(--shadow-card)] sm:p-8">
-        <UserLoginForm defaultEmail={prefilledEmail} next={destination} />
-      </div>
+    <div className="fh-auth-copy">
+      <p className="fh-auth-kicker">Fight D Fear</p>
+      <h1>Welcome Back</h1>
+      <p className="fh-auth-lead">Sign in to continue your journey with Fight D Fear.</p>
+      <UserLoginForm defaultEmail={prefilledEmail} next={destination} />
+      <p className="fh-auth-links">Want to join as a professional? <Link href="/partner">Join as Partner</Link></p>
     </div>
   );
 }

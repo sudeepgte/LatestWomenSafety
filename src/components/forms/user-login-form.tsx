@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { CheckCircle2, Eye, EyeOff, X } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, Lock, Mail, X } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { resolveDoctorPortalHref } from "@/lib/doctor-profile";
 import { useToasts } from "@/components/ui/toast";
@@ -131,19 +131,22 @@ export function UserLoginForm({ defaultEmail = "", next }: { defaultEmail?: stri
           <label htmlFor="user-login-email" className="block text-[13px] font-semibold text-[var(--navy)]">
             Email <span>*</span>
           </label>
-          <input
-            id="user-login-email"
-            name="email"
-            type="email"
-            required
-            value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              setErrors((p) => ({ ...p, email: undefined, form: undefined }));
-            }}
-            placeholder="you@email.com"
-            className={`mt-1.5 w-full text-sm ${errors.email ? "border-red-400" : ""}`}
-          />
+          <div className="relative mt-1.5 flex items-center">
+            <Mail className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#7A6470]" />
+            <input
+              id="user-login-email"
+              name="email"
+              type="email"
+              required
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setErrors((p) => ({ ...p, email: undefined, form: undefined }));
+              }}
+              placeholder="you@email.com"
+              className={`has-left-icon w-full text-sm ${errors.email ? "border-red-400" : ""}`}
+            />
+          </div>
           {errors.email ? <p className="mt-1 text-xs font-medium text-red-600">{errors.email}</p> : null}
         </div>
 
@@ -157,6 +160,7 @@ export function UserLoginForm({ defaultEmail = "", next }: { defaultEmail?: stri
             </Link>
           </div>
           <div className="relative mt-1.5 flex items-center">
+            <Lock className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#7A6470]" />
             <input
               id="user-login-password"
               name="password"
@@ -168,7 +172,7 @@ export function UserLoginForm({ defaultEmail = "", next }: { defaultEmail?: stri
                 setErrors((p) => ({ ...p, password: undefined, form: undefined }));
               }}
               placeholder="Enter your password"
-              className={`has-right-icon w-full text-sm ${errors.password ? "border-red-400" : ""}`}
+              className={`has-left-icon has-right-icon w-full text-sm ${errors.password ? "border-red-400" : ""}`}
             />
             <button
               type="button"
@@ -185,15 +189,15 @@ export function UserLoginForm({ defaultEmail = "", next }: { defaultEmail?: stri
         <button
           type="submit"
           disabled={pending}
-          className="inline-flex w-full min-h-[46px] items-center justify-center rounded-xl bg-[#f43f5e] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#e11d48] disabled:opacity-60"
+          className="fh-auth-submit inline-flex w-full min-h-[46px] items-center justify-center px-5 text-sm font-semibold text-white disabled:opacity-60"
         >
           {pending ? "Signing in…" : "Sign In"}
         </button>
 
         <p className="pt-1 text-center text-[13px] text-[var(--text-gray)]">
-          Don&apos;t have an account?{" "}
+          New to Fight D Fear?{" "}
           <Link href="/users/register" className="font-semibold text-[#e11d48] hover:underline">
-            Create one
+            Create an Account
           </Link>
         </p>
       </form>

@@ -1,9 +1,13 @@
 import { handleApi } from "@/server/api/dispatch";
 import { withApi } from "@/server/http";
+import { isMobileClient } from "@/server/mobile/contract";
+import { handleMobileApi } from "@/server/mobile/handle";
 
 const handler = withApi(async (request, context) => {
   const params = await context.params;
-  return handleApi(request, params.path ?? []);
+  const path = params.path ?? [];
+  if (isMobileClient(request)) return handleMobileApi(request, path);
+  return handleApi(request, path);
 });
 
 export const GET = handler;

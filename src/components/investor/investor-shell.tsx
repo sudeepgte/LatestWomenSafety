@@ -1,10 +1,10 @@
-import { DashboardShell } from "@/components/layout/dashboard-shell";
+import { InvestorPortalShell } from "@/components/investor/investor-portal-shell";
 import {
   INVESTOR_LOCKED_WHEN_NOT_APPROVED,
   investorApprovedNavGroups,
   investorOnboardingNavGroups,
 } from "@/features/investor/nav";
-import { mergeInvestorProfile } from "@/lib/investor-profile";
+import { assessInvestorProfile, mergeInvestorProfile } from "@/lib/investor-profile";
 import { requirePageUser } from "@/server/auth/page-guard";
 import { prisma } from "@/server/database/prisma";
 
@@ -24,26 +24,27 @@ export async function InvestorShell({ children }: { children: React.ReactNode })
     phone: user.phone || "",
   });
 
+  const assessment = assessInvestorProfile(data);
   const avatarUrl = data.personal.portraitFileId ? `/api/files/${data.personal.portraitFileId}` : null;
-  const isApproved = verification?.status === "APPROVED";
+  const verificationStatus = verification?.status || "INCOMPLETE";
+  const isApproved = verificationStatus === "APPROVED" && user.status === "ACTIVE";
   const groups = isApproved ? investorApprovedNavGroups : investorOnboardingNavGroups;
-  const allLinks = groups.flatMap((g) => g.items);
   const lockedHrefs = isApproved ? [] : INVESTOR_LOCKED_WHEN_NOT_APPROVED;
 
   return (
-    <DashboardShell
+    <InvestorPortalShell
       homeHref={isApproved ? "/investor/dashboard" : "/investor/complete-profile"}
       name={user.name}
-      roleLabel={`Welcome, ${user.name}`}
-      sidebarRoleLabel={data.organization.organizationName || data.organization.investorType || "Investor"}
-      brandSubtitle="INVESTOR"
+      roleSubtitle={data.organization.organizationName || data.organization.investorType || "Private Investor"}
       avatarUrl={avatarUrl}
-      links={allLinks}
+      verificationStatus={verificationStatus}
+      userStatus={user.status}
+      completionPercentage={assessment.percentage}
       groups={groups}
       lockedHrefs={lockedHrefs}
       logoutRedirect="/investor/login?signedOut=1"
     >
       {children}
-    </DashboardShell>
+    </InvestorPortalShell>
   );
 }

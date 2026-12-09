@@ -8,6 +8,10 @@ import { getEntrepreneurWorkspace } from "@/server/services/entrepreneur-service
 
 export const dynamic = "force-dynamic";
 
+export const metadata = {
+  title: "Create Proposal",
+};
+
 export default async function Page({
   searchParams,
 }: {
@@ -58,24 +62,49 @@ export default async function Page({
     }
   }
 
+  const { profile } = workspace;
+  const resolvedCity =
+    profile.location.city === "Other" ? profile.location.customCity : profile.location.city;
+  const defaultLocation = [resolvedCity, profile.location.state, profile.location.country]
+    .filter(Boolean)
+    .join(", ");
+  const qualification =
+    profile.background.highestQualification === "Other"
+      ? profile.background.customQualification || "Other"
+      : profile.background.highestQualification;
+  const expYears = profile.background.experienceYears ?? profile.business.experienceYears;
+
   return (
     <EntrepreneurShell>
-      <div className="space-y-4">
-        <div className="flex items-center gap-3.5 rounded-2xl border border-[#EAEAEA] bg-white px-5 py-4 shadow-[0_2px_10px_rgba(15,23,42,0.03)]">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FFF1F5] text-[#E91E63]">
+      <div className="space-y-5">
+        <div className="flex items-center gap-3.5 rounded-2xl border border-[#E2E8F0] bg-white px-5 py-4 shadow-xs">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FFF1F2] text-[#F43F5E]">
             <FilePlus2 className="h-5 w-5" />
           </span>
           <div>
-            <h2 className="text-lg font-bold text-[#1F2937]">{initial ? "Edit Proposal" : "Create Proposal"}</h2>
-            <p className="text-xs text-[#6B7280]">
-              Share your business idea and get funding support from verified investors.
+            <h1 className="text-lg font-bold text-[#0F172A]">
+              {initial ? "Edit Business Proposal" : "Create Business Proposal"}
+            </h1>
+            <p className="text-xs text-[#64748B]">
+              Complete the 4-step proposal wizard to submit your venture for administrator review.
             </p>
           </div>
         </div>
         <ProposalForm
           initial={initial}
-          defaultBusinessName={workspace.profile.business.businessName}
-          defaultCategory={workspace.profile.business.category}
+          entrepreneurSummary={{
+            fullName: profile.personal.fullName || user.name,
+            email: profile.contact.email || user.email,
+            portraitFileId: profile.personal.portraitFileId || null,
+            designation: profile.personal.designation || "Verified Entrepreneur",
+            qualification: qualification || "Not Provided",
+            experienceYears: expYears,
+          }}
+          defaultBusinessName={profile.business.businessName}
+          defaultCategory={profile.business.category}
+          defaultDescription={profile.business.description}
+          defaultPitchDeckFileId={profile.documents.pitchDeckFileId}
+          defaultLocation={defaultLocation}
         />
       </div>
     </EntrepreneurShell>

@@ -4,29 +4,38 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
+  Award,
+  Briefcase,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock3,
+  Eye,
   FileText,
+  GraduationCap,
+  MapPin,
+  Pencil,
+  Phone,
   Save,
   Send,
   ShieldCheck,
   Trash2,
   Upload,
+  UserRound,
+  X,
   XCircle,
 } from "lucide-react";
 import { ClinicMapPicker } from "@/components/doctors/clinic-map-picker";
-import { EntrepreneurReviewSection } from "@/components/entrepreneur/entrepreneur-review-section";
 import { EntrepreneurVerificationStatusView } from "@/components/entrepreneur/entrepreneur-verification-status-view";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useToasts } from "@/components/ui/toast";
 import { api } from "@/lib/api-client";
 import {
-  ENTREPRENEUR_BANKS,
-  ENTREPRENEUR_CATEGORIES,
   ENTREPRENEUR_COUNTRIES,
+  ENTREPRENEUR_IDENTITY_PROOF_TYPES,
   ENTREPRENEUR_INDIAN_STATES,
+  ENTREPRENEUR_QUALIFICATIONS,
   type EntrepreneurClientProfile,
   type EntrepreneurProfileAssessment,
 } from "@/lib/entrepreneur-profile";
@@ -42,13 +51,13 @@ import {
 } from "@/validations/entrepreneur";
 
 const WIZARD_STEPS = [
-  { num: 1, title: "Personal Information" },
-  { num: 2, title: "Business Information" },
-  { num: 3, title: "Contact Information" },
-  { num: 4, title: "Business Location" },
-  { num: 5, title: "Financial & Payout" },
-  { num: 6, title: "Documents & Showcase" },
-];
+  { num: 1, title: "Personal Information", short: "Personal", icon: UserRound },
+  { num: 2, title: "Education & Background", short: "Background", icon: GraduationCap },
+  { num: 3, title: "Contact Information", short: "Contact", icon: Phone },
+  { num: 4, title: "Location Information", short: "Location", icon: MapPin },
+  { num: 5, title: "Identity & Documents", short: "Documents", icon: FileText },
+  { num: 6, title: "Declarations & Review", short: "Review", icon: ShieldCheck },
+] as const;
 
 type VerificationInfo = {
   id: string | null;
@@ -59,7 +68,10 @@ type VerificationInfo = {
 };
 
 const INPUT_CLASS =
-  "mt-1.5 h-11 w-full rounded-xl border border-[#E8EAF0] bg-white px-3.5 text-sm text-[#172033] focus:border-[#E91E63] focus:outline-none focus:ring-2 focus:ring-[#E91E63]/15 disabled:bg-slate-50 disabled:text-slate-400";
+  "mt-1.5 h-11 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#F43F5E] focus:outline-none focus:ring-2 focus:ring-[#F43F5E]/15 disabled:bg-slate-50 disabled:text-slate-400";
+
+const TEXTAREA_CLASS =
+  "mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#F43F5E] focus:outline-none focus:ring-2 focus:ring-[#F43F5E]/15";
 
 export function EntrepreneurProfileWizard({
   initialProfile,
@@ -79,7 +91,7 @@ export function EntrepreneurProfileWizard({
   const isRejected = verification.status === "REJECTED" || verification.status === "CHANGES_REQUESTED";
 
   const [showSubmittedSummary, setShowSubmittedSummary] = useState(isPendingReview);
-  const [step, setStep] = useState<number>(initialProfile.meta.currentStep || 1);
+  const [step, setStep] = useState<number>(Math.min(6, Math.max(1, initialProfile.meta.currentStep || 1)));
   const [saving, setSaving] = useState(false);
   const [uploadingKey, setUploadingKey] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -87,29 +99,51 @@ export function EntrepreneurProfileWizard({
 
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const [showSubmittedSuccess, setShowSubmittedSuccess] = useState(false);
+  const [showEditSavedSuccess, setShowEditSavedSuccess] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [sameAsPrimaryPhone, setSameAsPrimaryPhone] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState<{ fileId: string; title: string } | null>(null);
 
-  // Step 1
+  // Step 1 — Personal Information
   const [portraitFileId, setPortraitFileId] = useState(initialProfile.personal.portraitFileId);
   const [fullName, setFullName] = useState(initialProfile.personal.fullName);
   const [dob, setDob] = useState(initialProfile.personal.dob);
+  const [gender, setGender] = useState(initialProfile.personal.gender || "Female");
   const [designation, setDesignation] = useState(initialProfile.personal.designation);
+  const [introduction, setIntroduction] = useState(initialProfile.personal.introduction || "");
 
-  // Step 2
-  const [businessName, setBusinessName] = useState(initialProfile.business.businessName);
-  const [category, setCategory] = useState(initialProfile.business.category);
-  const [description, setDescription] = useState(initialProfile.business.description);
+  // Step 2 — Education & Professional Background
+  const [highestQualification, setHighestQualification] = useState(
+    initialProfile.background.highestQualification || "",
+  );
+  const [customQualification, setCustomQualification] = useState(
+    initialProfile.background.customQualification || "",
+  );
+  const [degreeOrCourse, setDegreeOrCourse] = useState(initialProfile.background.degreeOrCourse || "");
+  const [institutionName, setInstitutionName] = useState(initialProfile.background.institutionName || "");
+  const [graduationYear, setGraduationYear] = useState(initialProfile.background.graduationYear || "");
   const [experienceYears, setExperienceYears] = useState(
-    initialProfile.business.experienceYears !== null ? String(initialProfile.business.experienceYears) : "",
+    initialProfile.background.experienceYears !== null
+      ? String(initialProfile.background.experienceYears)
+      : initialProfile.business.experienceYears !== null
+        ? String(initialProfile.business.experienceYears)
+        : "",
+  );
+  const [skills, setSkills] = useState(initialProfile.background.skills || "");
+  const [industryExperience, setIndustryExperience] = useState(
+    initialProfile.background.industryExperience || "",
+  );
+  const [previousEntrepreneurialExperience, setPreviousEntrepreneurialExperience] = useState(
+    initialProfile.background.previousEntrepreneurialExperience || "",
   );
 
-  // Step 3
+  // Step 3 — Contact Information
   const [email, setEmail] = useState(initialProfile.contact.email);
   const [phone, setPhone] = useState(initialProfile.contact.phone);
+  const [alternatePhone, setAlternatePhone] = useState(initialProfile.contact.alternatePhone || "");
   const [whatsapp, setWhatsapp] = useState(initialProfile.contact.whatsapp);
 
-  // Step 4
+  // Step 4 — Location Information
   const [country, setCountry] = useState(initialProfile.location.country || "India");
   const [state, setState] = useState(initialProfile.location.state);
   const [city, setCity] = useState(initialProfile.location.city);
@@ -119,57 +153,66 @@ export function EntrepreneurProfileWizard({
   const [longitude, setLongitude] = useState<number | null>(initialProfile.location.longitude);
   const [googleMapsUrl, setGoogleMapsUrl] = useState(initialProfile.location.googleMapsUrl);
   const [streetAddress, setStreetAddress] = useState(initialProfile.location.streetAddress);
+  const [showMapPicker, setShowMapPicker] = useState(false);
 
-  // Step 5
-  const [capitalRequiredInr, setCapitalRequiredInr] = useState(
-    initialProfile.financial.capitalRequiredInr !== null ? String(initialProfile.financial.capitalRequiredInr) : "",
+  // Step 5 — Identity & Professional Verification Documents
+  const [identityProofType, setIdentityProofType] = useState(
+    initialProfile.documents.identityProofType || "Aadhaar Card",
   );
-  const [expectedMonthlyRevenueInr, setExpectedMonthlyRevenueInr] = useState(
-    initialProfile.financial.expectedMonthlyRevenueInr !== null
-      ? String(initialProfile.financial.expectedMonthlyRevenueInr)
-      : "",
+  const [identityProofFileId, setIdentityProofFileId] = useState(
+    initialProfile.documents.identityProofFileId || "",
   );
-  const [upiId, setUpiId] = useState(initialProfile.financial.upiId);
-  const [bankName, setBankName] = useState(initialProfile.financial.bankName);
-  const [accountHolderName, setAccountHolderName] = useState(initialProfile.financial.accountHolderName);
-  const [accountNumber, setAccountNumber] = useState("");
-  const [confirmAccountNumber, setConfirmAccountNumber] = useState("");
-  const [savedAccountMasked, setSavedAccountMasked] = useState(initialProfile.financial.accountNumberMasked);
-  const [ifscCode, setIfscCode] = useState(initialProfile.financial.ifscCode);
-  const [branchName, setBranchName] = useState(initialProfile.financial.branchName);
+  const [educationCertFileId, setEducationCertFileId] = useState(
+    initialProfile.documents.educationCertFileId || "",
+  );
+  const [experienceCertFileId, setExperienceCertFileId] = useState(
+    initialProfile.documents.experienceCertFileId || "",
+  );
+  const [certificationFileId, setCertificationFileId] = useState(
+    initialProfile.documents.certificationFileId || "",
+  );
+  const hasLegacyIdentity = Boolean(initialProfile.documents.aadhaarMasked);
 
-  // Step 6
-  const [aadhaarNumber, setAadhaarNumber] = useState("");
-  const [savedAadhaarMasked, setSavedAadhaarMasked] = useState(initialProfile.documents.aadhaarMasked);
-  const [panNumber, setPanNumber] = useState(initialProfile.documents.panNumber);
-  const [pitchDeckFileId, setPitchDeckFileId] = useState(initialProfile.documents.pitchDeckFileId);
-  const [pitchDeckFileName, setPitchDeckFileName] = useState(initialProfile.documents.pitchDeckFileName);
-  const [pitchDeckMimeType, setPitchDeckMimeType] = useState(initialProfile.documents.pitchDeckMimeType);
-  const [showcaseFileIds, setShowcaseFileIds] = useState<string[]>(initialProfile.documents.showcaseFileIds || []);
+  // Step 6 — Declarations
+  const [accuracyConfirmed, setAccuracyConfirmed] = useState(
+    Boolean(initialProfile.declarations?.accuracyConfirmed),
+  );
+  const [documentsAuthentic, setDocumentsAuthentic] = useState(
+    Boolean(initialProfile.declarations?.documentsAuthentic),
+  );
+  const [termsAccepted, setTermsAccepted] = useState(Boolean(initialProfile.declarations?.termsAccepted));
+  const [privacyAccepted, setPrivacyAccepted] = useState(Boolean(initialProfile.declarations?.privacyAccepted));
 
-  const [assessment, setAssessment] = useState(initialAssessment);
+  const [assessment, setAssessment] = useState<EntrepreneurProfileAssessment>(initialAssessment);
 
-  const cityOptions = country === "India" && state ? getDistricts("India", state) : [];
+  const cityOptions = country === "India" && state ? [...getDistricts(country, state), "Other"] : [];
 
-  function buildPayload(targetStep = step) {
+  function buildPayload(nextStep = step) {
     return {
-      currentStep: targetStep,
+      currentStep: nextStep,
       personal: {
         portraitFileId,
         fullName,
         dob,
+        gender,
         designation,
-        gender: "Female",
+        introduction,
       },
-      business: {
-        businessName,
-        category,
-        description,
+      background: {
+        highestQualification,
+        customQualification,
+        degreeOrCourse,
+        institutionName,
+        graduationYear,
         experienceYears: experienceYears === "" ? null : Number(experienceYears),
+        skills,
+        industryExperience,
+        previousEntrepreneurialExperience,
       },
       contact: {
         email,
         phone,
+        alternatePhone,
         whatsapp,
       },
       location: {
@@ -183,44 +226,57 @@ export function EntrepreneurProfileWizard({
         googleMapsUrl,
         streetAddress,
       },
-      financial: {
-        capitalRequiredInr: capitalRequiredInr === "" ? null : Number(capitalRequiredInr),
-        expectedMonthlyRevenueInr: expectedMonthlyRevenueInr === "" ? null : Number(expectedMonthlyRevenueInr),
-        upiId,
-        bankName,
-        accountHolderName,
-        accountNumber,
-        confirmAccountNumber,
-        ifscCode,
-        branchName,
-      },
       documents: {
-        aadhaarNumber,
-        panNumber,
-        pitchDeckFileId,
-        pitchDeckFileName,
-        pitchDeckMimeType,
-        showcaseFileIds,
+        identityProofType,
+        identityProofFileId,
+        educationCertFileId,
+        experienceCertFileId,
+        certificationFileId,
+      },
+      declarations: {
+        accuracyConfirmed,
+        documentsAuthentic,
+        termsAccepted,
+        privacyAccepted,
       },
     };
   }
 
-  function validateCurrentStep(targetStep: number): boolean {
-    let result: { success: boolean; error?: { issues: Array<{ path: (string | number)[]; message: string }> } };
+  function validateStep(stepNum: number): boolean {
+    setFieldErrors({});
+    setStepError(null);
 
-    if (targetStep === 1) {
-      result = entrepreneurStep1Schema.safeParse({ portraitFileId, fullName, dob, designation, gender: "Female" });
-    } else if (targetStep === 2) {
-      result = entrepreneurStep2Schema.safeParse({
-        businessName,
-        category,
-        description,
-        experienceYears: experienceYears === "" ? -1 : Number(experienceYears),
+    let parsed;
+    if (stepNum === 1) {
+      parsed = entrepreneurStep1Schema.safeParse({
+        portraitFileId,
+        fullName,
+        dob,
+        gender,
+        designation,
+        introduction,
       });
-    } else if (targetStep === 3) {
-      result = entrepreneurStep3Schema.safeParse({ email, phone, whatsapp });
-    } else if (targetStep === 4) {
-      result = entrepreneurStep4Schema.safeParse({
+    } else if (stepNum === 2) {
+      parsed = entrepreneurStep2Schema.safeParse({
+        highestQualification,
+        customQualification,
+        degreeOrCourse,
+        institutionName,
+        graduationYear,
+        experienceYears: experienceYears === "" ? -1 : Number(experienceYears),
+        skills,
+        industryExperience,
+        previousEntrepreneurialExperience,
+      });
+    } else if (stepNum === 3) {
+      parsed = entrepreneurStep3Schema.safeParse({
+        email,
+        phone,
+        alternatePhone,
+        whatsapp,
+      });
+    } else if (stepNum === 4) {
+      parsed = entrepreneurStep4Schema.safeParse({
         country,
         state,
         city,
@@ -231,1447 +287,1522 @@ export function EntrepreneurProfileWizard({
         googleMapsUrl,
         streetAddress,
       });
-    } else if (targetStep === 5) {
-      result = entrepreneurStep5Schema.safeParse({
-        capitalRequiredInr: capitalRequiredInr === "" ? 0 : Number(capitalRequiredInr),
-        expectedMonthlyRevenueInr: expectedMonthlyRevenueInr === "" ? 0 : Number(expectedMonthlyRevenueInr),
-        upiId,
-        bankName,
-        accountHolderName,
-        accountNumber,
-        confirmAccountNumber,
-        ifscCode,
-        branchName,
-        hasSavedAccountNumber: Boolean(savedAccountMasked),
-      });
-    } else if (targetStep === 6) {
-      result = entrepreneurStep6Schema.safeParse({
-        aadhaarNumber,
-        hasSavedAadhaar: Boolean(savedAadhaarMasked),
-        panNumber,
-        pitchDeckFileId,
-        pitchDeckFileName,
-        pitchDeckMimeType,
-        showcaseFileIds,
+    } else if (stepNum === 5) {
+      parsed = entrepreneurStep5Schema.safeParse({
+        identityProofType,
+        identityProofFileId,
+        educationCertFileId,
+        experienceCertFileId,
+        certificationFileId,
+        hasLegacyIdentity,
       });
     } else {
-      return true;
+      parsed = entrepreneurStep6Schema.safeParse({
+        accuracyConfirmed,
+        documentsAuthentic,
+        termsAccepted,
+        privacyAccepted,
+      });
     }
 
-    if (result.success) {
-      setFieldErrors({});
-      setStepError(null);
-      return true;
-    }
+    if (parsed.success) return true;
 
     const errs: Record<string, string> = {};
-    for (const issue of result.error?.issues || []) {
-      const key = String(issue.path[0] || "form");
-      if (!errs[key]) errs[key] = issue.message;
+    for (const issue of parsed.error.issues) {
+      const k = String(issue.path[0] || "form");
+      if (!errs[k]) errs[k] = issue.message;
     }
     setFieldErrors(errs);
-    setStepError(Object.values(errs)[0] || "Please fix the highlighted errors.");
+    setStepError(parsed.error.issues[0]?.message || "Please fix the highlighted fields.");
     return false;
   }
 
-  async function saveDraft(nextStep = step, quiet = false) {
+  async function persistDraft(nextStep = step, submitReverification = false) {
     setSaving(true);
     try {
       const res = await api<{
-        profile: EntrepreneurClientProfile;
         assessment: EntrepreneurProfileAssessment;
       }>("/api/entrepreneur/profile/draft", {
-        method: "POST",
-        body: JSON.stringify(buildPayload(nextStep)),
+        method: "PUT",
+        body: JSON.stringify({
+          ...buildPayload(nextStep),
+          submitReverification,
+        }),
       });
-      setAssessment(res.assessment);
-      if (res.profile.financial.accountNumberMasked) {
-        setSavedAccountMasked(res.profile.financial.accountNumberMasked);
-        setAccountNumber("");
-        setConfirmAccountNumber("");
-      }
-      if (res.profile.documents.aadhaarMasked) {
-        setSavedAadhaarMasked(res.profile.documents.aadhaarMasked);
-        setAadhaarNumber("");
-      }
-      if (!quiet) push("Draft saved successfully.", "ok");
+      if (res?.assessment) setAssessment(res.assessment);
       return true;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to save draft.";
-      setStepError(msg);
-      push(msg, "err");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not save draft.";
+      setStepError(message);
+      push(message, "err");
       return false;
     } finally {
       setSaving(false);
     }
   }
 
-  async function handleNext() {
-    if (!validateCurrentStep(step)) return;
-    const nextStep = Math.min(7, step + 1);
-    const saved = await saveDraft(nextStep, true);
-    if (saved) setStep(nextStep);
+  async function handleSaveDraft() {
+    const ok = await persistDraft(step);
+    if (ok) push("Draft saved successfully.", "ok");
   }
 
-  async function uploadFile(file: File, purpose: string, maxMb: number, allowedMimes: string[]) {
-    if (!allowedMimes.includes(file.type)) {
-      throw new Error(`Unsupported file format (${file.type || "unknown"}).`);
-    }
-    if (file.size > maxMb * 1024 * 1024) {
-      throw new Error(`File exceeds maximum size of ${maxMb} MB.`);
-    }
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("purpose", purpose);
-    const res = await fetch("/api/uploads", {
-      method: "POST",
-      body: formData,
-      credentials: "include",
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      throw new Error(json?.error?.message || "Upload failed.");
-    }
-    return json.data as { id: string; fileName: string; mimeType: string };
+  async function handleSaveAndContinue() {
+    if (!validateStep(step)) return;
+    const nextStep = Math.min(6, step + 1);
+    const ok = await persistDraft(nextStep);
+    if (!ok) return;
+    setStep(nextStep);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  async function handleSubmitForVerification() {
+  async function handleApprovedEditSave() {
+    if (!validateStep(6)) return;
+    // Only trigger re-verification if identity details (name, dob, identity doc) changed
+    const identityChanged =
+      fullName.trim() !== initialProfile.personal.fullName.trim() ||
+      dob !== initialProfile.personal.dob ||
+      identityProofFileId !== initialProfile.documents.identityProofFileId;
+
+    const ok = await persistDraft(6, identityChanged);
+    if (!ok) return;
+    setShowEditSavedSuccess(true);
+    router.refresh();
+  }
+
+  async function handleFinalSubmit() {
+    for (let s = 1; s <= 6; s++) {
+      if (!validateStep(s)) {
+        setStep(s);
+        setShowSubmitConfirm(false);
+        return;
+      }
+    }
     setSaving(true);
     try {
-      if (isEditApprovedMode) {
-        await api("/api/entrepreneur/profile/edit", {
-          method: "POST",
-          body: JSON.stringify(buildPayload(7)),
-        });
-      } else {
-        await api("/api/entrepreneur/profile/draft", {
-          method: "POST",
-          body: JSON.stringify(buildPayload(7)),
-        });
-        await api("/api/entrepreneur/profile/submit", { method: "POST" });
-      }
+      const draftOk = await persistDraft(6);
+      if (!draftOk) return;
+      await api("/api/entrepreneur/profile/submit", { method: "POST" });
       setShowSubmitConfirm(false);
       setShowSubmittedSuccess(true);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Submission failed.";
-      setStepError(msg);
+      router.refresh();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Submission failed.";
+      setStepError(message);
+      push(message, "err");
       setShowSubmitConfirm(false);
-      push(msg, "err");
     } finally {
       setSaving(false);
     }
   }
 
-  if (isPendingReview && showSubmittedSummary) {
-    const displayCity = city === "Other" ? customCity : city;
-    const locationSummary = [displayCity, state, country].filter(Boolean).join(", ");
-    const docsCount =
-      (savedAadhaarMasked || aadhaarNumber ? 1 : 0) +
-      (panNumber ? 1 : 0) +
-      (pitchDeckFileId ? 1 : 0);
+  async function uploadFile(file: File, target: "portrait" | "identity" | "education" | "experience" | "certification") {
+    setUploadingKey(target);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("purpose", target === "portrait" ? "entrepreneur_logo" : "verification");
+      const res = await fetch("/api/uploads", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Upload failed.");
+      const fileId = String(data.data?.id || data.id || "");
+      if (!fileId) throw new Error("Upload succeeded but file ID was missing.");
+
+      if (target === "portrait") {
+        setPortraitFileId(fileId);
+        setFieldErrors((prev) => ({ ...prev, portraitFileId: "" }));
+      } else if (target === "identity") {
+        setIdentityProofFileId(fileId);
+        setFieldErrors((prev) => ({ ...prev, identityProofFileId: "" }));
+      } else if (target === "education") {
+        setEducationCertFileId(fileId);
+      } else if (target === "experience") {
+        setExperienceCertFileId(fileId);
+      } else if (target === "certification") {
+        setCertificationFileId(fileId);
+      }
+      push("File uploaded successfully.", "ok");
+    } catch (error) {
+      push(error instanceof Error ? error.message : "Upload failed.", "err");
+    } finally {
+      setUploadingKey(null);
+    }
+  }
+
+  if (showSubmittedSummary) {
+    const locParts = [city === "Other" ? customCity : city, state, country].filter(Boolean);
+    const docsCount = [
+      identityProofFileId || (hasLegacyIdentity ? "legacy" : ""),
+      educationCertFileId,
+      experienceCertFileId,
+      certificationFileId,
+    ].filter(Boolean).length;
 
     return (
       <EntrepreneurVerificationStatusView
         portraitFileId={portraitFileId}
         fullName={fullName}
         designation={designation}
-        businessName={businessName}
-        category={category}
+        businessName={highestQualification === "Other" ? customQualification : highestQualification}
+        category={skills.split(",")[0]?.trim() || "Entrepreneur"}
         experienceYears={experienceYears}
-        locationSummary={locationSummary}
+        locationSummary={locParts.join(", ")}
         completionPercentage={assessment.percentage}
         documentsCount={docsCount}
-        galleryCount={showcaseFileIds.length}
+        galleryCount={0}
         verificationStatus={verification.status}
         submittedAt={verification.submittedAt}
         onViewSubmittedProfile={() => {
-          setStep(7);
           setShowSubmittedSummary(false);
+          setStep(6);
         }}
       />
     );
   }
 
-  const currentStepTitle = step <= 6 ? WIZARD_STEPS[step - 1].title : "Review Your Entrepreneur Profile";
+  const resolvedQualification =
+    highestQualification === "Other" ? customQualification || "Other" : highestQualification || "Not Provided";
+  const resolvedCity = (city === "Other" ? customCity : city) || "Not Provided";
 
   return (
     <div className="space-y-5">
-      {isPendingReview && !showSubmittedSummary ? (
-        <div className="flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => setShowSubmittedSummary(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-xs font-bold text-[#0F172A] shadow-2xs hover:bg-[#F8FAFC]"
-          >
-            <ChevronLeft className="h-4 w-4" />
-            Back to Verification Status
-          </button>
-        </div>
-      ) : null}
-
-      {/* Glow-style Header & Progress Bar */}
-      <header className="rounded-3xl border border-[#fecdd3] bg-gradient-to-r from-[#fff1f2] via-white to-[#fff5f7] p-5 shadow-xs sm:p-6">
+      {/* Compact Welcome Header */}
+      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs sm:px-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full border border-[#fecdd3] bg-white px-2.5 py-0.5 text-[10px] font-extrabold tracking-wider text-[#e11d48] uppercase">
-              {isEditApprovedMode ? "Profile Edit" : "Founder Onboarding"}
+          <div>
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-[#FECDD3] bg-[#FFF1F2] px-2.5 py-0.5 text-[11px] font-bold text-[#E11D48]">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>
+                {isEditApprovedMode
+                  ? "EDIT VERIFIED PROFILE"
+                  : isRejected
+                    ? "RESUBMIT PROFILE FOR VERIFICATION"
+                    : "ENTREPRENEUR VERIFICATION WIZARD"}
+              </span>
             </div>
-            <h1 className="truncate text-xl font-black tracking-tight text-[#0f172a] sm:text-2xl">
-              {isEditApprovedMode ? "Edit Entrepreneur Profile" : "Complete Your Entrepreneur Profile"}
+            <h1 className="mt-2 text-xl font-bold text-[#0F172A] sm:text-2xl">
+              {isEditApprovedMode ? "Update Your Professional Profile" : "Complete Your Entrepreneur Profile"}
             </h1>
-            <p className="mt-1 text-xs leading-relaxed text-[#64748b] sm:text-sm">
-              Step {step} of 7 · {WIZARD_STEPS.find((s) => s.num === step)?.title ?? "Review & Submit"}
+            <p className="mt-1 text-xs text-[#64748B]">
+              Verify your personal identity and background first. Business proposals and pitch decks are created after approval.
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-3.5">
-            <div className="text-right">
-              <p className="text-[11px] font-bold tracking-wider text-[#64748b] uppercase">Completion</p>
-              <p className="text-xl font-black text-[#e11d48]">{assessment.percentage}%</p>
+          <div className="shrink-0 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3 sm:min-w-[200px]">
+            <div className="flex items-center justify-between text-xs font-semibold text-[#334155]">
+              <span>Profile Completion</span>
+              <span className="font-bold text-[#F43F5E]">{assessment.percentage}%</span>
             </div>
-            <div className="w-28 sm:w-36">
-              <div className="h-2.5 overflow-hidden rounded-full bg-[#ffe4e6]">
-                <div
-                  className="h-full rounded-full bg-[#f43f5e] transition-all duration-500"
-                  style={{ width: `${assessment.percentage}%` }}
-                />
-              </div>
-              <p className="mt-1 text-right text-[11px] font-semibold text-[#64748b]">
-                {assessment.completedSections.length}/6 ready
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+              <div
+                className="h-full rounded-full bg-[#F43F5E] transition-all duration-300"
+                style={{ width: `${assessment.percentage}%` }}
+              />
+            </div>
+            <p className="mt-1.5 text-[11px] text-[#64748B]">
+              Section {step} of {WIZARD_STEPS.length}
+            </p>
+          </div>
+        </div>
+
+        {/* Admin Feedback Alert if Rejected / Changes Requested */}
+        {isRejected && verification.reviewNote ? (
+          <div className="mt-4 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <div>
+              <p className="font-bold">
+                {verification.status === "REJECTED" ? "Application Rejected" : "Changes Requested by Admin"}
               </p>
+              <p className="mt-0.5 leading-relaxed">{verification.reviewNote}</p>
             </div>
           </div>
-        </div>
-      </header>
+        ) : null}
+      </div>
 
-      {/* Rejection Feedback Banner */}
-      {isRejected && verification.reviewNote ? (
-        <div className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900">
-          <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#DC2626]" />
-          <div>
-            <p className="font-bold">Admin Feedback — Profile Requires Changes</p>
-            <p className="mt-1">{verification.reviewNote}</p>
-          </div>
-        </div>
-      ) : null}
-
-      {isEditApprovedMode ? (
-        <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#F59E0B]" />
-          <div>
-            <p className="font-bold">Editing Verified Profile</p>
-            <p className="mt-1">
-              Saving and submitting changes to your verified profile will send it to the admin team for re-verification.
-            </p>
-          </div>
-        </div>
-      ) : null}
-
-      {stepError ? (
-        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-[#DC2626]">
-          {stepError}
-        </div>
-      ) : null}
-
-      {/* Mobile Compact Collapsible Step Navigator */}
-      <div className="rounded-2xl border border-[#fecdd3] bg-white p-3.5 shadow-xs md:hidden">
+      {/* Mobile Compact Section Navigation */}
+      <div className="lg:hidden">
         <button
           type="button"
-          onClick={() => setMobileNavOpen((prev) => !prev)}
-          aria-expanded={mobileNavOpen}
-          className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 text-left"
+          onClick={() => setMobileNavOpen((v) => !v)}
+          className="flex w-full items-center justify-between rounded-xl border border-[#E2E8F0] bg-white px-4 py-3 text-xs font-bold text-[#0F172A] shadow-2xs"
         >
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#f43f5e] text-xs font-black text-white">
-              {step}
-            </span>
-            <span className="truncate text-sm font-bold text-[#0f172a]">
-              {WIZARD_STEPS.find((s) => s.num === step)?.title ?? "Review & Submit"}
-            </span>
-          </div>
-          <span className="rounded-full bg-[#fff1f2] px-2.5 py-0.5 text-[11px] font-black text-[#e11d48]">
-            {assessment.percentage}%
+          <span>
+            Step {step} of 6: {WIZARD_STEPS[step - 1]?.title}
           </span>
+          <ChevronDown className={`h-4 w-4 text-[#64748B] transition-transform ${mobileNavOpen ? "rotate-180" : ""}`} />
         </button>
-
         {mobileNavOpen ? (
-          <nav aria-label="Mobile profile sections" className="mt-3 grid gap-1.5 border-t border-[#f1f5f9] pt-3 sm:grid-cols-2">
+          <div className="mt-2 space-y-1 rounded-xl border border-[#E2E8F0] bg-white p-2 shadow-sm">
             {WIZARD_STEPS.map((s) => {
-              const active = step === s.num;
-              const completed = assessment.completedSections.includes(
-                s.num === 1
-                  ? "Personal Information"
-                  : s.num === 2
-                    ? "Business Information"
-                    : s.num === 3
-                      ? "Contact Information"
-                      : s.num === 4
-                        ? "Business Location"
-                        : s.num === 5
-                          ? "Financial & Disbursement Information"
-                          : "Verification Documents & Showcase",
-              );
+              const isDone = assessment.completedSections.includes(s.title) || step > s.num;
+              const isCurrent = step === s.num;
+              const Icon = s.icon;
               return (
                 <button
                   key={s.num}
                   type="button"
-                  disabled={isPendingReview}
                   onClick={() => {
-                    setStepError(null);
-                    setFieldErrors({});
                     setStep(s.num);
                     setMobileNavOpen(false);
                   }}
-                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold transition ${
-                    active
-                      ? "border-[#f43f5e] bg-[#fff1f2] text-[#e11d48]"
-                      : completed
-                        ? "border-emerald-200 bg-emerald-50/70 text-[#0f172a]"
-                        : "border-[#e2e8f0] bg-white text-[#334155]"
+                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-semibold transition ${
+                    isCurrent
+                      ? "bg-[#FFF1F2] text-[#E11D48]"
+                      : "text-[#334155] hover:bg-[#F8FAFC]"
                   }`}
                 >
-                  <span>
+                  <span className="flex items-center gap-2">
+                    <Icon className="h-3.5 w-3.5" />
                     {s.num}. {s.title}
                   </span>
-                  {completed ? <CheckCircle2 className="h-4 w-4 shrink-0 text-[#059669]" /> : null}
+                  {isDone ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> : null}
                 </button>
               );
             })}
-            <button
-              type="button"
-              disabled={isPendingReview}
-              onClick={() => {
-                setStepError(null);
-                setFieldErrors({});
-                setStep(7);
-                setMobileNavOpen(false);
-              }}
-              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold transition ${
-                step === 7 ? "border-[#f43f5e] bg-[#fff1f2] text-[#e11d48]" : "border-[#e2e8f0] bg-white text-[#334155]"
-              }`}
-            >
-              <span>7. Review &amp; Submit</span>
-            </button>
-          </nav>
+          </div>
         ) : null}
       </div>
 
-      {/* Main Split Stepper + Active Section Canvas */}
-      <div className="grid items-start gap-5 md:grid-cols-[248px_minmax(0,1fr)] lg:gap-6">
-        <aside className="hidden md:block rounded-3xl border border-[#e2e8f0] bg-white p-3.5 shadow-xs md:sticky md:top-20 self-start max-h-[calc(100vh-6rem)] overflow-y-auto">
-          <p className="px-2 pb-2 text-[10px] font-extrabold tracking-wider text-[#64748b] uppercase">
-            Profile Sections
-          </p>
-          <nav aria-label="Profile sections" className="grid grid-cols-2 gap-1.5 md:grid-cols-1">
+      {/* Desktop 2-Column Layout: Sticky Checklist Left + Scrollable Form Right */}
+      <div className="grid items-start gap-6 lg:grid-cols-12">
+        {/* Sticky Section Checklist */}
+        <aside className="hidden lg:col-span-4 lg:block lg:sticky lg:top-20">
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-xs space-y-2">
+            <p className="px-2 pb-1 text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+              Application Sections
+            </p>
             {WIZARD_STEPS.map((s) => {
-              const active = step === s.num;
-              const completed = assessment.completedSections.includes(
+              const isCurrent = step === s.num;
+              const isDone =
                 s.num === 1
-                  ? "Personal Information"
+                  ? assessment.completedSections.includes("Personal Information")
                   : s.num === 2
-                    ? "Business Information"
+                    ? assessment.completedSections.includes("Education & Professional Background")
                     : s.num === 3
-                      ? "Contact Information"
+                      ? assessment.completedSections.includes("Contact Information")
                       : s.num === 4
-                        ? "Business Location"
+                        ? assessment.completedSections.includes("Location Information")
                         : s.num === 5
-                          ? "Financial & Disbursement Information"
-                          : "Verification Documents & Showcase",
-              );
+                          ? assessment.completedSections.includes("Identity & Verification Documents")
+                          : assessment.completedSections.includes("Declarations & Review");
+              const Icon = s.icon;
               return (
                 <button
                   key={s.num}
                   type="button"
-                  disabled={isPendingReview}
                   onClick={() => {
-                    setStepError(null);
-                    setFieldErrors({});
                     setStep(s.num);
+                    setStepError(null);
                   }}
-                  className={`flex items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 text-left text-xs font-bold transition ${
-                    active
-                      ? "border-[#f43f5e] bg-[#fff1f2] text-[#e11d48] shadow-2xs"
-                      : completed
-                        ? "border-emerald-200/80 bg-emerald-50/50 text-[#0f172a] hover:bg-emerald-50"
-                        : "border-transparent bg-transparent text-[#475569] hover:bg-[#f8fafc]"
+                  className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2.5 text-left transition ${
+                    isCurrent
+                      ? "border-[#FECDD3] bg-[#FFF1F2] text-[#E11D48]"
+                      : "border-transparent text-[#334155] hover:bg-[#F8FAFC]"
                   }`}
                 >
-                  <span className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex items-center gap-3 min-w-0">
                     <span
-                      className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg text-[11px] font-black ${
-                        active
-                          ? "bg-[#f43f5e] text-white"
-                          : completed
-                            ? "bg-[#059669] text-white"
-                            : "bg-slate-100 text-[#64748b]"
+                      className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg text-xs font-bold ${
+                        isCurrent
+                          ? "bg-[#F43F5E] text-white"
+                          : isDone
+                            ? "bg-emerald-50 text-emerald-600"
+                            : "bg-slate-100 text-[#64748B]"
                       }`}
                     >
-                      {completed ? "✓" : s.num}
+                      {isDone && !isCurrent ? <CheckCircle2 className="h-4 w-4" /> : <Icon className="h-3.5 w-3.5" />}
                     </span>
-                    <span className="leading-snug">{s.title}</span>
-                  </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-bold">{s.title}</p>
+                      <p className="text-[10px] text-[#64748B]">
+                        {isCurrent ? "Currently editing" : isDone ? "Completed" : "Pending"}
+                      </p>
+                    </div>
+                  </div>
                 </button>
               );
             })}
-            <button
-              type="button"
-              disabled={isPendingReview}
-              onClick={() => {
-                setStepError(null);
-                setFieldErrors({});
-                setStep(7);
-              }}
-              className={`flex items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 text-left text-xs font-bold transition ${
-                step === 7
-                  ? "border-[#f43f5e] bg-[#fff1f2] text-[#e11d48] shadow-2xs"
-                  : "border-transparent bg-transparent text-[#475569] hover:bg-[#f8fafc]"
-              }`}
-            >
-              <span className="flex min-w-0 items-center gap-2.5">
-                <span
-                  className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg text-[11px] font-black ${
-                    step === 7 ? "bg-[#f43f5e] text-white" : "bg-slate-100 text-[#64748b]"
-                  }`}
-                >
-                  7
-                </span>
-                <span className="leading-snug">Review &amp; Submit</span>
-              </span>
-            </button>
-          </nav>
+          </div>
         </aside>
 
-        {/* Form Content Card */}
-      <div className="rounded-2xl border border-[#E8EAF0] bg-white p-5 shadow-[var(--shadow-card)] sm:p-6 space-y-6">
-        <div className="flex items-center justify-between border-b border-[#E8EAF0] pb-3.5">
-          <h2 className="text-base font-bold text-[#172033] sm:text-lg">
-            {step <= 6 ? `Step ${step}: ${currentStepTitle}` : "Review Your Entrepreneur Profile"}
-          </h2>
-          <span className="text-xs font-semibold text-[#64748B]">Step {Math.min(step, 6)} of 6</span>
-        </div>
-
-        {/* STEP 1: PERSONAL INFORMATION */}
-        {step === 1 ? (
-          <div className="space-y-5">
-            <div className="rounded-xl border border-[#E8EAF0] bg-[#F8FAFC] p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <label className="block text-xs font-semibold text-[#172033]">
-                    Founder Portrait / Venture Logo <span className="text-[#DC2626]">*</span>
-                  </label>
-                  <p className="mt-0.5 text-xs text-[#64748B]">
-                    Upload a clear photo or logo. Crucial for investor trust. (JPG, PNG, WEBP · Max 10MB)
-                  </p>
-                </div>
-                {portraitFileId ? (
-                  <button
-                    type="button"
-                    onClick={() => setPortraitFileId("")}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#DC2626] hover:underline"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" /> Remove
-                  </button>
-                ) : null}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-4">
-                {portraitFileId ? (
-                  <img
-                    src={`/api/files/${portraitFileId}`}
-                    alt="Founder portrait or venture logo"
-                    className="h-20 w-20 rounded-2xl border border-[#E8EAF0] object-cover bg-white"
-                  />
-                ) : null}
-                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-[#fecdd3] bg-white px-4 py-2.5 text-xs font-semibold text-[#E91E63] hover:bg-[#FFF1F5]">
-                  <Upload className="h-4 w-4" />
-                  {uploadingKey === "portrait"
-                    ? "Uploading..."
-                    : portraitFileId
-                      ? "Replace Image"
-                      : "Upload Portrait / Logo"}
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      setUploadingKey("portrait");
-                      try {
-                        const uploaded = await uploadFile(file, "entrepreneur_logo", 10, [
-                          "image/jpeg",
-                          "image/png",
-                          "image/webp",
-                        ]);
-                        setPortraitFileId(uploaded.id);
-                        setFieldErrors((p) => ({ ...p, portraitFileId: "" }));
-                        push("Portrait / logo uploaded.", "ok");
-                      } catch (err) {
-                        const msg = err instanceof Error ? err.message : "Upload failed.";
-                        setFieldErrors((p) => ({ ...p, portraitFileId: msg }));
-                        push(msg, "err");
-                      } finally {
-                        setUploadingKey(null);
-                      }
-                    }}
-                  />
-                </label>
-              </div>
-              {fieldErrors.portraitFileId ? (
-                <p className="text-xs font-medium text-[#DC2626]">{fieldErrors.portraitFileId}</p>
-              ) : null}
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-semibold text-[#172033]">
-                  Full Name <span className="text-[#DC2626]">*</span>
-                </label>
-                <input
-                  value={fullName}
-                  maxLength={80}
-                  onChange={(e) => setFullName(e.target.value)}
-                  onBlur={() => setFullName((v) => v.trim())}
-                  className={INPUT_CLASS}
-                  placeholder="Enter full name"
-                />
-                <p className="mt-1 text-[11px] text-[#64748B]">
-                  Enter your name as it appears on your professional records.
-                </p>
-                {fieldErrors.fullName ? (
-                  <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.fullName}</p>
-                ) : null}
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#172033]">
-                  Date of Birth <span className="text-[#DC2626]">*</span>
-                </label>
-                <input
-                  type="date"
-                  max={new Date().toISOString().split("T")[0]}
-                  value={dob}
-                  onChange={(e) => setDob(e.target.value)}
-                  className={INPUT_CLASS}
-                />
-                <p className="mt-1 text-[11px] text-[#64748B]">
-                  Must be at least 18 years old. Future dates are disabled.
-                </p>
-                {fieldErrors.dob ? (
-                  <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.dob}</p>
-                ) : null}
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#172033]">
-                  Designation / Role in Venture
-                </label>
-                <input
-                  value={designation}
-                  onChange={(e) => setDesignation(e.target.value)}
-                  placeholder="e.g. Founder & CEO"
-                  className={INPUT_CLASS}
-                />
-                <p className="mt-1 text-[11px] text-[#64748B]">
-                  Optional title displayed on your public pitch desk.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#172033]">Gender</label>
-                <input value="Female" readOnly disabled className={INPUT_CLASS} />
-                <p className="mt-1 text-[11px] text-[#64748B]">
-                  Fight D Fear is exclusively for women entrepreneurs.
-                </p>
-              </div>
-            </div>
-          </div>
-        ) : null}
-
-        {/* STEP 2: BUSINESS INFORMATION */}
-        {step === 2 ? (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-semibold text-[#172033]">
-                Business / Venture Name <span className="text-[#DC2626]">*</span>
-              </label>
-              <input
-                value={businessName}
-                maxLength={120}
-                onChange={(e) => setBusinessName(e.target.value)}
-                onBlur={() => setBusinessName((v) => v.trim())}
-                placeholder="e.g. Aarohi Artisanal Crafts"
-                className={INPUT_CLASS}
-              />
-              <p className="mt-1 text-[11px] text-[#64748B]">
-                Enter your registered or trading venture name.
-              </p>
-              {fieldErrors.businessName ? (
-                <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.businessName}</p>
-              ) : null}
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#172033]">
-                Business Category <span className="text-[#DC2626]">*</span>
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className={INPUT_CLASS}
+        {/* Main Form Area */}
+        <div className="lg:col-span-8">
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs sm:p-6 space-y-5">
+            {stepError ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700"
               >
-                <option value="">-- Select Category --</option>
-                {ENTREPRENEUR_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-              {fieldErrors.category ? (
-                <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.category}</p>
-              ) : null}
-            </div>
-
-            <div className="sm:col-span-2">
-              <div className="flex items-center justify-between">
-                <label className="block text-xs font-semibold text-[#172033]">
-                  Business Description &amp; Pitch Vision <span className="text-[#DC2626]">*</span>
-                </label>
-                <span className={`text-xs font-semibold ${description.trim().length < 10 ? "text-amber-600" : "text-[#16A36A]"}`}>
-                  {description.trim().length}/4000 characters
-                </span>
+                <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{stepError}</span>
               </div>
-              <textarea
-                rows={4}
-                maxLength={4000}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Describe your product/service, market opportunity, and vision..."
-                className="mt-1.5 w-full rounded-xl border border-[#E8EAF0] bg-white p-3.5 text-sm text-[#172033] focus:border-[#E91E63] focus:outline-none focus:ring-2 focus:ring-[#E91E63]/15"
-              />
-              <p className="mt-1 text-[11px] text-[#64748B]">
-                Briefly describe your business, products, and objectives (minimum 10 characters).
-              </p>
-              {fieldErrors.description ? (
-                <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.description}</p>
-              ) : null}
-            </div>
+            ) : null}
 
-            <div>
-              <label className="block text-xs font-semibold text-[#172033]">
-                Business Experience (Years) <span className="text-[#DC2626]">*</span>
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={2}
-                value={experienceYears}
-                onChange={(e) => setExperienceYears(e.target.value.replace(/\D/g, "").slice(0, 2))}
-                placeholder="0 - 60"
-                className={INPUT_CLASS}
-              />
-              <p className="mt-1 text-[11px] text-[#64748B]">
-                Enter whole years of business experience (0–60).
-              </p>
-              {fieldErrors.experienceYears ? (
-                <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.experienceYears}</p>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-
-        {/* STEP 3: CONTACT INFORMATION */}
-        {step === 3 ? (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <div className="flex items-center justify-between gap-2">
-                <label className="block text-xs font-semibold text-[#172033]">
-                  Official / Account Email <span className="text-[#DC2626]">*</span>
-                </label>
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-[#16A36A] border border-emerald-200">
-                  Verified Account Email
-                </span>
-              </div>
-              <input
-                type="email"
-                value={email}
-                readOnly
-                disabled
-                className={`${INPUT_CLASS} bg-slate-50 text-slate-500 cursor-not-allowed`}
-              />
-              <p className="mt-1 text-[11px] text-[#64748B]">
-                Registered account email is read-only to preserve verification integrity.
-              </p>
-              {fieldErrors.email ? (
-                <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.email}</p>
-              ) : null}
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#172033]">
-                Primary Mobile Number <span className="text-[#DC2626]">*</span>
-              </label>
-              <input
-                type="tel"
-                inputMode="numeric"
-                maxLength={10}
-                value={phone}
-                onChange={(e) => {
-                  const digits = e.target.value.replace(/\D/g, "").slice(0, 10);
-                  setPhone(digits);
-                  if (sameAsPrimaryPhone) setWhatsapp(digits);
-                }}
-                placeholder="10-digit mobile number"
-                className={INPUT_CLASS}
-              />
-              <p className="mt-1 text-[11px] text-[#64748B]">
-                Enter your valid 10-digit Indian mobile number.
-              </p>
-              {fieldErrors.phone ? (
-                <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.phone}</p>
-              ) : null}
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <label className="block text-xs font-semibold text-[#172033]">
-                  WhatsApp Helpline / Communication Number
-                </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-[#E91E63]">
-                  <input
-                    type="checkbox"
-                    checked={sameAsPrimaryPhone}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      setSameAsPrimaryPhone(checked);
-                      if (checked) setWhatsapp(phone);
-                    }}
-                    className="h-3.5 w-3.5 accent-[#E91E63]"
-                  />
-                  Same as Primary
-                </label>
-              </div>
-              <input
-                type="tel"
-                inputMode="numeric"
-                maxLength={10}
-                value={whatsapp}
-                onChange={(e) => {
-                  setSameAsPrimaryPhone(false);
-                  setWhatsapp(e.target.value.replace(/\D/g, "").slice(0, 10));
-                }}
-                placeholder="Optional 10-digit WhatsApp number"
-                className={INPUT_CLASS}
-              />
-              <p className="mt-1 text-[11px] text-[#64748B]">
-                Used for instant notifications and investor outreach.
-              </p>
-              {fieldErrors.whatsapp ? (
-                <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.whatsapp}</p>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-
-        {/* STEP 4: BUSINESS LOCATION */}
-        {step === 4 ? (
-          <div className="space-y-5">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-semibold text-[#172033]">
-                  Country <span className="text-[#DC2626]">*</span>
-                </label>
-                <select
-                  value={country}
-                  onChange={(e) => {
-                    setCountry(e.target.value);
-                    setState("");
-                    setCity("");
-                  }}
-                  className={INPUT_CLASS}
-                >
-                  {ENTREPRENEUR_COUNTRIES.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-                {fieldErrors.country ? (
-                  <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.country}</p>
-                ) : null}
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#172033] mb-1.5">
-                  State / Province / UT <span className="text-[#DC2626]">*</span>
-                </label>
-                {country === "India" ? (
-                  <SearchableSelect
-                    id="ent-state"
-                    value={state}
-                    options={ENTREPRENEUR_INDIAN_STATES.map((st) => ({ value: st, label: st }))}
-                    placeholder="Select State / UT"
-                    searchPlaceholder="Search state or UT..."
-                    onChange={(val) => {
-                      setState(val);
-                      setCity("");
-                    }}
-                  />
-                ) : (
-                  <input
-                    value={state}
-                    onChange={(e) => setState(e.target.value)}
-                    placeholder="Enter state or province"
-                    className={INPUT_CLASS}
-                  />
-                )}
-                {fieldErrors.state ? (
-                  <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.state}</p>
-                ) : null}
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#172033] mb-1.5">
-                  City / District <span className="text-[#DC2626]">*</span>
-                </label>
-                {country === "India" ? (
-                  <SearchableSelect
-                    id="ent-city"
-                    value={city}
-                    options={[...cityOptions.map((ct) => ({ value: ct, label: ct })), { value: "Other", label: "Other" }]}
-                    placeholder={state ? "Select City / District" : "Select State first"}
-                    searchPlaceholder="Search city or district..."
-                    disabled={!state}
-                    onChange={(val) => setCity(val)}
-                  />
-                ) : (
-                  <input
-                    value={city}
-                    disabled={!state}
-                    onChange={(e) => setCity(e.target.value)}
-                    placeholder={state ? "Enter city" : "Select state first"}
-                    className={INPUT_CLASS}
-                  />
-                )}
-                {fieldErrors.city ? (
-                  <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.city}</p>
-                ) : null}
-              </div>
-
-              {city === "Other" ? (
-                <div>
-                  <label className="block text-xs font-semibold text-[#172033]">
-                    Custom City / Town Name <span className="text-[#DC2626]">*</span>
-                  </label>
-                  <input
-                    value={customCity}
-                    onChange={(e) => setCustomCity(e.target.value)}
-                    className={INPUT_CLASS}
-                  />
-                  {fieldErrors.customCity ? (
-                    <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.customCity}</p>
-                  ) : null}
-                </div>
-              ) : null}
-
-              <div>
-                <label className="block text-xs font-semibold text-[#172033]">
-                  Postal Pincode / ZIP <span className="text-[#DC2626]">*</span>
-                </label>
-                <input
-                  type="text"
-                  inputMode={country === "India" ? "numeric" : "text"}
-                  maxLength={country === "India" ? 6 : 12}
-                  value={pincode}
-                  onChange={(e) => {
-                    const val =
-                      country === "India"
-                        ? e.target.value.replace(/\D/g, "").slice(0, 6)
-                        : e.target.value.slice(0, 12);
-                    setPincode(val);
-                  }}
-                  placeholder={country === "India" ? "6-digit pincode" : "Postal / ZIP code"}
-                  className={INPUT_CLASS}
-                />
-                <p className="mt-1 text-[11px] text-[#64748B]">
-                  {country === "India" ? "Enter your valid 6-digit Indian PIN code." : "Enter your postal / ZIP code."}
-                </p>
-                {fieldErrors.pincode ? (
-                  <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.pincode}</p>
-                ) : null}
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-[#172033]">
-                  Street Address / Shop No / Landmark <span className="text-[#DC2626]">*</span>
-                </label>
-                <input
-                  value={streetAddress}
-                  onChange={(e) => setStreetAddress(e.target.value)}
-                  placeholder="Shop / Office No., Building, Landmark"
-                  className={INPUT_CLASS}
-                />
-                {fieldErrors.streetAddress ? (
-                  <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.streetAddress}</p>
-                ) : null}
-              </div>
-            </div>
-
-            <div className="space-y-3 border-t border-[#E8EAF0] pt-4">
-              <div>
-                <p className="text-xs font-semibold text-[#172033]">Map Location Coordinates</p>
-                <p className="text-[11px] text-[#64748B]">
-                  Pinning your venture on Google Maps helps local investors find your business.
-                </p>
-              </div>
-              <ClinicMapPicker
-                title="Select Venture Location on Map"
-                emptyLabel="No venture location pinned yet."
-                latitude={latitude}
-                longitude={longitude}
-                mapAddress={streetAddress}
-                googleMapsUrl={googleMapsUrl}
-                onSelect={(loc) => {
-                  setLatitude(loc.latitude);
-                  setLongitude(loc.longitude);
-                  setGoogleMapsUrl(loc.googleMapsUrl);
-                  if (!streetAddress.trim()) setStreetAddress(loc.mapAddress);
-                }}
-              />
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#64748B]">Latitude</label>
-                  <input
-                    value={latitude !== null ? String(latitude) : ""}
-                    readOnly
-                    className={INPUT_CLASS}
-                    placeholder="Auto-filled from map"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-[#64748B]">Longitude</label>
-                  <input
-                    value={longitude !== null ? String(longitude) : ""}
-                    readOnly
-                    className={INPUT_CLASS}
-                    placeholder="Auto-filled from map"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        ) : null}
-
-        {/* STEP 5: FINANCIAL & DISBURSEMENT INFORMATION */}
-        {step === 5 ? (
-          <div className="space-y-5">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-semibold text-[#172033]">
-                  Investment / Capital Required (₹) <span className="text-[#DC2626]">*</span>
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={10}
-                  value={capitalRequiredInr}
-                  onChange={(e) => setCapitalRequiredInr(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                  placeholder="Minimum ₹1,000"
-                  className={INPUT_CLASS}
-                />
-                <p className="mt-1 text-[11px] text-[#64748B]">
-                  Enter the total funding your business requires in INR (minimum ₹1,000).
-                </p>
-                {fieldErrors.capitalRequiredInr ? (
-                  <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.capitalRequiredInr}</p>
-                ) : null}
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#172033]">
-                  Expected Monthly Revenue (₹) <span className="text-[#DC2626]">*</span>
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={10}
-                  value={expectedMonthlyRevenueInr}
-                  onChange={(e) => setExpectedMonthlyRevenueInr(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                  placeholder="Minimum ₹100"
-                  className={INPUT_CLASS}
-                />
-                <p className="mt-1 text-[11px] text-[#64748B]">
-                  Enter your estimated monthly business revenue in INR (minimum ₹100).
-                </p>
-                {fieldErrors.expectedMonthlyRevenueInr ? (
-                  <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.expectedMonthlyRevenueInr}</p>
-                ) : null}
-              </div>
-            </div>
-
-            <div className="space-y-4 rounded-xl border border-[#E8EAF0] bg-[#F8FAFC] p-4">
-              <div>
-                <h3 className="text-sm font-bold text-[#172033]">
-                  Payout &amp; Settlement Account <span className="text-[#DC2626]">*</span>
-                </h3>
-                <p className="mt-0.5 text-xs text-[#64748B]">
-                  Enter either an active UPI ID or complete Bank Details to receive released funds.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#172033]">
-                  UPI ID (For Instant Direct Payouts)
-                </label>
-                <input
-                  value={upiId}
-                  onChange={(e) => setUpiId(e.target.value)}
-                  placeholder="e.g. founder@okaxis"
-                  className={INPUT_CLASS}
-                />
-                {fieldErrors.upiId ? (
-                  <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.upiId}</p>
-                ) : null}
-              </div>
-
-              <div className="relative flex items-center py-1">
-                <div className="flex-grow border-t border-[#E8EAF0]" />
-                <span className="mx-3 text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
-                  OR BANK ACCOUNT
-                </span>
-                <div className="flex-grow border-t border-[#E8EAF0]" />
-              </div>
-
-              {savedAccountMasked ? (
-                <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900">
-                  <ShieldCheck className="h-4 w-4 text-[#16A36A]" />
-                  <span>
-                    Saved Bank Account: <strong>{savedAccountMasked}</strong> (Encrypted at rest. Enter a new account number only if updating.)
-                  </span>
-                </div>
-              ) : null}
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-semibold text-[#172033]">Bank Name</label>
-                  <select
-                    value={bankName}
-                    onChange={(e) => setBankName(e.target.value)}
-                    className={INPUT_CLASS}
-                  >
-                    <option value="">-- Select Bank --</option>
-                    {ENTREPRENEUR_BANKS.map((bank) => (
-                      <option key={bank} value={bank}>
-                        {bank}
-                      </option>
-                    ))}
-                  </select>
-                  {fieldErrors.bankName ? (
-                    <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.bankName}</p>
-                  ) : null}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#172033]">Account Holder Name</label>
-                  <input
-                    value={accountHolderName}
-                    onChange={(e) => setAccountHolderName(e.target.value)}
-                    className={INPUT_CLASS}
-                  />
-                  {fieldErrors.accountHolderName ? (
-                    <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.accountHolderName}</p>
-                  ) : null}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#172033]">Account Number</label>
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    value={accountNumber}
-                    onChange={(e) => setAccountNumber(e.target.value.replace(/\D/g, ""))}
-                    placeholder={savedAccountMasked ? "Leave blank to keep existing" : "Enter account number"}
-                    className={INPUT_CLASS}
-                  />
-                  {fieldErrors.accountNumber ? (
-                    <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.accountNumber}</p>
-                  ) : null}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#172033]">Confirm Account Number</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={confirmAccountNumber}
-                    onChange={(e) => setConfirmAccountNumber(e.target.value.replace(/\D/g, ""))}
-                    placeholder="Re-enter account number"
-                    className={INPUT_CLASS}
-                  />
-                  {fieldErrors.confirmAccountNumber ? (
-                    <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.confirmAccountNumber}</p>
-                  ) : null}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#172033]">IFSC Code</label>
-                  <input
-                    maxLength={11}
-                    value={ifscCode}
-                    onChange={(e) => setIfscCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 11))}
-                    placeholder="e.g. SBIN0001234"
-                    className={INPUT_CLASS}
-                  />
-                  <p className="mt-1 text-[11px] text-[#64748B]">
-                    Enter the 11-character IFSC code of your bank branch (e.g. SBIN0001234).
+            {/* STEP 1 — PERSONAL INFORMATION */}
+            {step === 1 ? (
+              <div className="space-y-5">
+                <div className="border-b border-slate-100 pb-3">
+                  <h2 className="text-base font-bold text-[#0F172A]">1. Personal Information</h2>
+                  <p className="mt-0.5 text-xs text-[#64748B]">
+                    Provide your personal identity details as an individual Entrepreneur.
                   </p>
-                  {fieldErrors.ifscCode ? (
-                    <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.ifscCode}</p>
-                  ) : null}
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-[#172033]">Branch Name</label>
-                  <input
-                    value={branchName}
-                    onChange={(e) => setBranchName(e.target.value)}
-                    placeholder="Branch name"
-                    className={INPUT_CLASS}
-                  />
-                  {fieldErrors.branchName ? (
-                    <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.branchName}</p>
-                  ) : null}
-                </div>
-              </div>
-            </div>
-          </div>
-        ) : null}
-
-        {/* STEP 6: VERIFICATION DOCUMENTS & SHOWCASE */}
-        {step === 6 ? (
-          <div className="space-y-5">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-semibold text-[#172033]">
-                  Aadhaar Number <span className="text-[#DC2626]">*</span>
-                </label>
-                {savedAadhaarMasked ? (
-                  <p className="mt-1 text-xs font-semibold text-[#16A36A]">
-                    Saved Aadhaar: {savedAadhaarMasked} (Enter 12 digits only to replace)
-                  </p>
-                ) : null}
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={12}
-                  value={aadhaarNumber}
-                  onChange={(e) => setAadhaarNumber(e.target.value.replace(/\D/g, "").slice(0, 12))}
-                  placeholder={savedAadhaarMasked ? "Saved & encrypted" : "12-digit Aadhaar number"}
-                  className={INPUT_CLASS}
-                />
-                <p className="mt-1 text-[11px] text-[#64748B]">
-                  Securely stored and verified by platform admin only.
-                </p>
-                {fieldErrors.aadhaarNumber ? (
-                  <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.aadhaarNumber}</p>
-                ) : null}
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#172033]">
-                  PAN / Tax Credential
-                </label>
-                <input
-                  value={panNumber}
-                  onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
-                  placeholder="Optional (e.g. ABCDE1234F)"
-                  maxLength={10}
-                  className={INPUT_CLASS}
-                />
-                <p className="mt-1 text-[11px] text-[#64748B]">
-                  Optional tax credential for corporate or larger fundings.
-                </p>
-                {fieldErrors.panNumber ? (
-                  <p className="mt-1 text-xs font-medium text-[#DC2626]">{fieldErrors.panNumber}</p>
-                ) : null}
-              </div>
-            </div>
-
-            {/* Pitch Deck Upload */}
-            <div className="rounded-xl border border-[#E8EAF0] bg-[#F8FAFC] p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs font-semibold text-[#172033]">Pitch Deck Document</p>
-                  <p className="text-[11px] text-[#64748B]">PDF / PPT / PPTX / Image · Maximum size: 50MB</p>
-                </div>
-                {pitchDeckFileId ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPitchDeckFileId("");
-                      setPitchDeckFileName("");
-                      setPitchDeckMimeType("");
-                    }}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#DC2626] hover:underline"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" /> Remove
-                  </button>
-                ) : null}
-              </div>
-
-              {pitchDeckFileId ? (
-                <div className="flex items-center gap-3 rounded-xl border border-[#E8EAF0] bg-white p-3">
-                  <FileText className="h-5 w-5 shrink-0 text-[#E91E63]" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-semibold text-[#172033]">
-                      {pitchDeckFileName || "Pitch Deck"}
-                    </p>
-                    <a
-                      href={`/api/files/${pitchDeckFileId}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-[11px] font-semibold text-[#E91E63] hover:underline"
-                    >
-                      Open / Preview Document
-                    </a>
+                {/* Profile Photograph */}
+                <div className="flex flex-col gap-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 sm:flex-row sm:items-center">
+                  <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white grid place-items-center">
+                    {portraitFileId ? (
+                      <img
+                        src={`/api/files/${portraitFileId}`}
+                        alt="Profile photograph"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <UserRound className="h-8 w-8 text-[#94A3B8]" />
+                    )}
+                  </div>
+                  <div className="flex-1 space-y-2">
+                    <div>
+                      <p className="text-xs font-bold text-[#0F172A]">
+                        Profile Photograph <span className="text-[#F43F5E]">*</span>
+                      </p>
+                      <p className="text-[11px] text-[#64748B]">
+                        Upload a clear, recent photograph (JPG, PNG or WEBP, max 10 MB).
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#F43F5E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#E11D48] transition">
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>
+                          {uploadingKey === "portrait"
+                            ? "Uploading..."
+                            : portraitFileId
+                              ? "Replace Photo"
+                              : "Upload Photo"}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="hidden"
+                          disabled={uploadingKey === "portrait"}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) uploadFile(f, "portrait");
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      {portraitFileId ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewDoc({ fileId: portraitFileId, title: "Profile Photograph" })}
+                          className="inline-flex items-center gap-1 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-[#334155] hover:bg-slate-50"
+                        >
+                          <Eye className="h-3.5 w-3.5" /> Preview
+                        </button>
+                      ) : null}
+                    </div>
+                    {fieldErrors.portraitFileId ? (
+                      <p className="text-xs font-medium text-red-600">{fieldErrors.portraitFileId}</p>
+                    ) : null}
                   </div>
                 </div>
-              ) : null}
 
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-[#fecdd3] bg-white px-4 py-2.5 text-xs font-semibold text-[#E91E63] hover:bg-[#FFF1F5]">
-                <Upload className="h-4 w-4" />
-                {uploadingKey === "pitchDeck"
-                  ? "Uploading..."
-                  : pitchDeckFileId
-                    ? "Replace Pitch Deck"
-                    : "Upload Pitch Deck"}
-                <input
-                  type="file"
-                  accept=".pdf,.ppt,.pptx,image/jpeg,image/png,image/webp"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    setUploadingKey("pitchDeck");
-                    try {
-                      const uploaded = await uploadFile(file, "entrepreneur_pitch_deck", 50, [
-                        "application/pdf",
-                        "application/vnd.ms-powerpoint",
-                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                        "image/jpeg",
-                        "image/png",
-                        "image/webp",
-                      ]);
-                      setPitchDeckFileId(uploaded.id);
-                      setPitchDeckFileName(uploaded.fileName);
-                      setPitchDeckMimeType(uploaded.mimeType);
-                      push("Pitch deck uploaded.", "ok");
-                    } catch (err) {
-                      push(err instanceof Error ? err.message : "Upload failed.", "err");
-                    } finally {
-                      setUploadingKey(null);
-                    }
-                  }}
-                />
-              </label>
-            </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      Full Name <span className="text-[#F43F5E]">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Your full legal name"
+                      className={INPUT_CLASS}
+                    />
+                    {fieldErrors.fullName ? (
+                      <p className="mt-1 text-xs text-red-600">{fieldErrors.fullName}</p>
+                    ) : null}
+                  </div>
 
-            {/* Showcase Gallery Photos */}
-            <div className="rounded-xl border border-[#E8EAF0] bg-[#F8FAFC] p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      Date of Birth <span className="text-[#F43F5E]">*</span>
+                    </label>
+                    <input
+                      type="date"
+                      max={new Date().toISOString().split("T")[0]}
+                      value={dob}
+                      onChange={(e) => setDob(e.target.value)}
+                      className={INPUT_CLASS}
+                    />
+                    {fieldErrors.dob ? <p className="mt-1 text-xs text-red-600">{fieldErrors.dob}</p> : null}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      Gender <span className="text-[#F43F5E]">*</span>
+                    </label>
+                    <select value={gender} onChange={(e) => setGender(e.target.value)} className={INPUT_CLASS}>
+                      <option value="Female">Female</option>
+                      <option value="Non-binary">Non-binary</option>
+                      <option value="Prefer not to say">Prefer not to say</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      Current Professional Designation <span className="text-[#F43F5E]">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={designation}
+                      onChange={(e) => setDesignation(e.target.value)}
+                      placeholder="e.g. Founder, Independent Consultant, Artisanal Maker"
+                      className={INPUT_CLASS}
+                    />
+                    {fieldErrors.designation ? (
+                      <p className="mt-1 text-xs text-red-600">{fieldErrors.designation}</p>
+                    ) : null}
+                  </div>
+                </div>
+
                 <div>
-                  <p className="text-xs font-semibold text-[#172033]">Showcase Gallery Photos</p>
-                  <p className="text-[11px] text-[#64748B]">
-                    Maximum 5 images · Max 10MB per image (JPG, PNG, WEBP)
+                  <label className="block text-xs font-semibold text-[#334155]">
+                    Short Professional Introduction <span className="text-[#F43F5E]">*</span>
+                  </label>
+                  <textarea
+                    rows={4}
+                    maxLength={2000}
+                    value={introduction}
+                    onChange={(e) => setIntroduction(e.target.value)}
+                    placeholder="Introduce yourself, your professional journey, and areas of expertise..."
+                    className={TEXTAREA_CLASS}
+                  />
+                  <div className="mt-1 flex items-center justify-between text-[11px] text-[#64748B]">
+                    <span>{fieldErrors.introduction ? <span className="text-red-600">{fieldErrors.introduction}</span> : "Minimum 10 characters."}</span>
+                    <span>{introduction.length}/2000</span>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {/* STEP 2 — EDUCATION & PROFESSIONAL BACKGROUND */}
+            {step === 2 ? (
+              <div className="space-y-5">
+                <div className="border-b border-slate-100 pb-3">
+                  <h2 className="text-base font-bold text-[#0F172A]">2. Education &amp; Professional Background</h2>
+                  <p className="mt-0.5 text-xs text-[#64748B]">
+                    Share your educational background and professional skills. Formal degrees are not mandatory.
                   </p>
                 </div>
-                <span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold text-[#E91E63] border border-[#fecdd3]">
-                  {showcaseFileIds.length}/5
-                </span>
-              </div>
 
-              {showcaseFileIds.length > 0 ? (
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-                  {showcaseFileIds.map((fileId, idx) => (
-                    <div key={fileId} className="group relative overflow-hidden rounded-xl border border-[#E8EAF0] bg-white">
-                      <img
-                        src={`/api/files/${fileId}`}
-                        alt={`Showcase photo ${idx + 1}`}
-                        className="h-24 w-full object-cover"
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      Highest Educational Qualification <span className="text-[#F43F5E]">*</span>
+                    </label>
+                    <select
+                      value={highestQualification}
+                      onChange={(e) => setHighestQualification(e.target.value)}
+                      className={INPUT_CLASS}
+                    >
+                      <option value="">Select qualification</option>
+                      {ENTREPRENEUR_QUALIFICATIONS.map((q) => (
+                        <option key={q} value={q}>
+                          {q}
+                        </option>
+                      ))}
+                    </select>
+                    {fieldErrors.highestQualification ? (
+                      <p className="mt-1 text-xs text-red-600">{fieldErrors.highestQualification}</p>
+                    ) : null}
+                  </div>
+
+                  {highestQualification === "Other" ? (
+                    <div>
+                      <label className="block text-xs font-semibold text-[#334155]">
+                        Specify Qualification <span className="text-[#F43F5E]">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={customQualification}
+                        onChange={(e) => setCustomQualification(e.target.value)}
+                        placeholder="Enter your qualification"
+                        className={INPUT_CLASS}
                       />
-                      <button
-                        type="button"
-                        onClick={() => setShowcaseFileIds((prev) => prev.filter((id) => id !== fileId))}
-                        className="absolute right-1.5 top-1.5 rounded-full bg-white/90 p-1 text-[#DC2626] shadow-xs hover:bg-white"
-                        aria-label="Remove showcase photo"
+                      {fieldErrors.customQualification ? (
+                        <p className="mt-1 text-xs text-red-600">{fieldErrors.customQualification}</p>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-xs font-semibold text-[#334155]">
+                        Degree or Course Name <span className="text-[#94A3B8]">(Optional)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={degreeOrCourse}
+                        onChange={(e) => setDegreeOrCourse(e.target.value)}
+                        placeholder="e.g. B.Com, Culinary Arts Diploma"
+                        className={INPUT_CLASS}
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      College or Institution Name <span className="text-[#94A3B8]">(Optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={institutionName}
+                      onChange={(e) => setInstitutionName(e.target.value)}
+                      placeholder="University, college, or training institute"
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      Graduation Year <span className="text-[#94A3B8]">(Optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={graduationYear}
+                      onChange={(e) => setGraduationYear(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                      placeholder="e.g. 2019"
+                      className={INPUT_CLASS}
+                    />
+                    {fieldErrors.graduationYear ? (
+                      <p className="mt-1 text-xs text-red-600">{fieldErrors.graduationYear}</p>
+                    ) : null}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      Total Professional Experience (Years) <span className="text-[#F43F5E]">*</span>
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={60}
+                      value={experienceYears}
+                      onChange={(e) => setExperienceYears(e.target.value)}
+                      placeholder="e.g. 3"
+                      className={INPUT_CLASS}
+                    />
+                    {fieldErrors.experienceYears ? (
+                      <p className="mt-1 text-xs text-red-600">{fieldErrors.experienceYears}</p>
+                    ) : null}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      Professional Skills <span className="text-[#F43F5E]">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={skills}
+                      onChange={(e) => setSkills(e.target.value)}
+                      placeholder="e.g. Tailoring, Retail Management, Digital Marketing"
+                      className={INPUT_CLASS}
+                    />
+                    {fieldErrors.skills ? <p className="mt-1 text-xs text-red-600">{fieldErrors.skills}</p> : null}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#334155]">
+                    Relevant Industry Experience <span className="text-[#94A3B8]">(Optional)</span>
+                  </label>
+                  <textarea
+                    rows={3}
+                    maxLength={1000}
+                    value={industryExperience}
+                    onChange={(e) => setIndustryExperience(e.target.value)}
+                    placeholder="Describe your work or domain background..."
+                    className={TEXTAREA_CLASS}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#334155]">
+                    Previous Entrepreneurial Experience <span className="text-[#94A3B8]">(Optional)</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={1000}
+                    value={previousEntrepreneurialExperience}
+                    onChange={(e) => setPreviousEntrepreneurialExperience(e.target.value)}
+                    placeholder="Any prior ventures, freelance work, or community initiatives..."
+                    className={TEXTAREA_CLASS}
+                  />
+                </div>
+              </div>
+            ) : null}
+
+            {/* STEP 3 — CONTACT INFORMATION */}
+            {step === 3 ? (
+              <div className="space-y-5">
+                <div className="border-b border-slate-100 pb-3">
+                  <h2 className="text-base font-bold text-[#0F172A]">3. Contact Information</h2>
+                  <p className="mt-0.5 text-xs text-[#64748B]">
+                    Your verified contact details are kept private and used only for platform verification and admin coordination.
+                  </p>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      Registered Email Address <span className="text-[#F43F5E]">*</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="email"
+                        value={email}
+                        readOnly
+                        className={`${INPUT_CLASS} bg-slate-50 pr-24 text-[#64748B]`}
+                      />
+                      <span className="absolute right-2.5 top-[calc(50%+3px)] -translate-y-1/2 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 border border-emerald-200">
+                        <CheckCircle2 className="h-3 w-3" /> Verified
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      Primary Mobile Number <span className="text-[#F43F5E]">*</span>
+                    </label>
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={10}
+                      value={phone}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/\D/g, "").slice(0, 10);
+                        setPhone(digits);
+                        if (sameAsPrimaryPhone) setWhatsapp(digits);
+                      }}
+                      placeholder="10-digit mobile number"
+                      className={INPUT_CLASS}
+                    />
+                    {fieldErrors.phone ? <p className="mt-1 text-xs text-red-600">{fieldErrors.phone}</p> : null}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      Alternate Mobile Number <span className="text-[#94A3B8]">(Optional)</span>
+                    </label>
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={10}
+                      value={alternatePhone}
+                      onChange={(e) => setAlternatePhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                      placeholder="10-digit alternate number"
+                      className={INPUT_CLASS}
+                    />
+                    {fieldErrors.alternatePhone ? (
+                      <p className="mt-1 text-xs text-red-600">{fieldErrors.alternatePhone}</p>
+                    ) : null}
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-semibold text-[#334155]">
+                        WhatsApp Number <span className="text-[#94A3B8]">(Optional)</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 text-[11px] font-medium text-[#64748B] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={sameAsPrimaryPhone}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setSameAsPrimaryPhone(checked);
+                            if (checked) setWhatsapp(phone);
+                          }}
+                          className="h-3.5 w-3.5 accent-[#F43F5E]"
+                        />
+                        Same as primary
+                      </label>
+                    </div>
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={10}
+                      value={whatsapp}
+                      disabled={sameAsPrimaryPhone}
+                      onChange={(e) => setWhatsapp(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                      placeholder="10-digit WhatsApp number"
+                      className={INPUT_CLASS}
+                    />
+                    {fieldErrors.whatsapp ? <p className="mt-1 text-xs text-red-600">{fieldErrors.whatsapp}</p> : null}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {/* STEP 4 — LOCATION INFORMATION */}
+            {step === 4 ? (
+              <div className="space-y-5">
+                <div className="border-b border-slate-100 pb-3">
+                  <h2 className="text-base font-bold text-[#0F172A]">4. Location Information</h2>
+                  <p className="mt-0.5 text-xs text-[#64748B]">
+                    Enter your residential or primary operating address for regional verification.
+                  </p>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      Country <span className="text-[#F43F5E]">*</span>
+                    </label>
+                    <select
+                      value={country}
+                      onChange={(e) => {
+                        setCountry(e.target.value);
+                        setState("");
+                        setCity("");
+                      }}
+                      className={INPUT_CLASS}
+                    >
+                      {ENTREPRENEUR_COUNTRIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      State / Union Territory <span className="text-[#F43F5E]">*</span>
+                    </label>
+                    {country === "India" ? (
+                      <SearchableSelect
+                        options={ENTREPRENEUR_INDIAN_STATES.map((s) => ({ value: s, label: s }))}
+                        value={state}
+                        onChange={(val) => {
+                          setState(val);
+                          setCity("");
+                        }}
+                        placeholder="Select state or UT"
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        value={state}
+                        onChange={(e) => setState(e.target.value)}
+                        placeholder="State / Province"
+                        className={INPUT_CLASS}
+                      />
+                    )}
+                    {fieldErrors.state ? <p className="mt-1 text-xs text-red-600">{fieldErrors.state}</p> : null}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      City / District <span className="text-[#F43F5E]">*</span>
+                    </label>
+                    {country === "India" && cityOptions.length > 0 ? (
+                      <SearchableSelect
+                        options={cityOptions.map((c) => ({ value: c, label: c }))}
+                        value={city}
+                        onChange={(val) => setCity(val)}
+                        placeholder="Select city or district"
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        value={city}
+                        onChange={(e) => setCity(e.target.value)}
+                        placeholder="City or district"
+                        className={INPUT_CLASS}
+                      />
+                    )}
+                    {fieldErrors.city ? <p className="mt-1 text-xs text-red-600">{fieldErrors.city}</p> : null}
+                  </div>
+
+                  {city === "Other" ? (
+                    <div>
+                      <label className="block text-xs font-semibold text-[#334155]">
+                        Specify City / Town <span className="text-[#F43F5E]">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={customCity}
+                        onChange={(e) => setCustomCity(e.target.value)}
+                        placeholder="Enter city or town name"
+                        className={INPUT_CLASS}
+                      />
+                      {fieldErrors.customCity ? (
+                        <p className="mt-1 text-xs text-red-600">{fieldErrors.customCity}</p>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#334155]">
+                      Postal PIN / ZIP Code <span className="text-[#F43F5E]">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      inputMode={country === "India" ? "numeric" : "text"}
+                      maxLength={country === "India" ? 6 : 12}
+                      value={pincode}
+                      onChange={(e) => {
+                        const val =
+                          country === "India" ? e.target.value.replace(/\D/g, "").slice(0, 6) : e.target.value;
+                        setPincode(val);
+                      }}
+                      placeholder={country === "India" ? "6-digit PIN code" : "Postal code"}
+                      className={INPUT_CLASS}
+                    />
+                    {fieldErrors.pincode ? <p className="mt-1 text-xs text-red-600">{fieldErrors.pincode}</p> : null}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#334155]">
+                    Street Address <span className="text-[#F43F5E]">*</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={streetAddress}
+                    onChange={(e) => setStreetAddress(e.target.value)}
+                    placeholder="House/Flat no., Street, Locality"
+                    className={TEXTAREA_CLASS}
+                  />
+                  {fieldErrors.streetAddress ? (
+                    <p className="mt-1 text-xs text-red-600">{fieldErrors.streetAddress}</p>
+                  ) : null}
+                </div>
+
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-semibold text-[#334155]">
+                        Pin Location on Map <span className="text-[#94A3B8]">(Optional)</span>
+                      </p>
+                      <p className="text-[11px] text-[#64748B]">
+                        {latitude !== null && longitude !== null && !(latitude === 0 && longitude === 0)
+                          ? `Pinned: ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`
+                          : "Optional for personal profile verification."}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowMapPicker((v) => !v)}
+                      className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] hover:bg-slate-50"
+                    >
+                      {showMapPicker ? "Hide Map" : "Select on Map"}
+                    </button>
+                  </div>
+                  {showMapPicker ? (
+                    <div className="mt-3">
+                      <ClinicMapPicker
+                        latitude={latitude}
+                        longitude={longitude}
+                        mapAddress={streetAddress}
+                        googleMapsUrl={googleMapsUrl}
+                        onSelect={(loc) => {
+                          setLatitude(loc.latitude);
+                          setLongitude(loc.longitude);
+                          if (loc.googleMapsUrl) setGoogleMapsUrl(loc.googleMapsUrl);
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            {/* STEP 5 — IDENTITY & PROFESSIONAL VERIFICATION DOCUMENTS */}
+            {step === 5 ? (
+              <div className="space-y-5">
+                <div className="border-b border-slate-100 pb-3">
+                  <h2 className="text-base font-bold text-[#0F172A]">
+                    5. Identity &amp; Professional Verification Documents
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#64748B]">
+                    Upload one government-issued ID to verify your identity. Pitch decks and bank details are not collected here.
+                  </p>
+                </div>
+
+                {/* Required Government ID */}
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-[#0F172A]">
+                        Government-Issued Identity Proof <span className="text-[#F43F5E]">*</span>
+                      </p>
+                      <p className="text-[11px] text-[#64748B]">
+                        Accepted formats: PDF, JPG, PNG (max 5 MB). Stored in private encrypted storage.
+                      </p>
+                    </div>
+                    {identityProofFileId || hasLegacyIdentity ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                        <CheckCircle2 className="h-3 w-3" /> Uploaded
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#334155]">Document Type</label>
+                      <select
+                        value={identityProofType}
+                        onChange={(e) => setIdentityProofType(e.target.value)}
+                        className={INPUT_CLASS}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                        {ENTREPRENEUR_IDENTITY_PROOF_TYPES.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex items-end gap-2">
+                      <label className="inline-flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#F43F5E] px-4 text-xs font-semibold text-white hover:bg-[#E11D48] transition">
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>
+                          {uploadingKey === "identity"
+                            ? "Uploading..."
+                            : identityProofFileId
+                              ? "Replace Document"
+                              : "Upload ID Proof"}
+                        </span>
+                        <input
+                          type="file"
+                          accept="application/pdf,image/png,image/jpeg"
+                          className="hidden"
+                          disabled={uploadingKey === "identity"}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) uploadFile(f, "identity");
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      {identityProofFileId ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewDoc({
+                                fileId: identityProofFileId,
+                                title: `Identity Proof (${identityProofType})`,
+                              })
+                            }
+                            className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 text-xs font-semibold text-[#334155] hover:bg-slate-50"
+                          >
+                            <Eye className="h-3.5 w-3.5" /> Preview
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIdentityProofFileId("")}
+                            className="inline-flex h-11 items-center justify-center rounded-xl border border-red-200 bg-white px-3 text-red-600 hover:bg-red-50"
+                            aria-label="Remove identity document"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                  {hasLegacyIdentity && !identityProofFileId ? (
+                    <p className="text-[11px] text-emerald-700">
+                      Legacy verified identity record on file ({initialProfile.documents.aadhaarMasked}). You may also upload a document copy above.
+                    </p>
+                  ) : null}
+                  {fieldErrors.identityProofFileId ? (
+                    <p className="text-xs font-medium text-red-600">{fieldErrors.identityProofFileId}</p>
+                  ) : null}
+                </div>
+
+                {/* Optional Supporting Certificates */}
+                <div className="space-y-3">
+                  <p className="text-xs font-bold text-[#334155]">
+                    Optional Supporting Documents
+                  </p>
+                  {(
+                    [
+                      {
+                        key: "education" as const,
+                        label: "Educational Qualification Certificate",
+                        fileId: educationCertFileId,
+                        clear: () => setEducationCertFileId(""),
+                      },
+                      {
+                        key: "experience" as const,
+                        label: "Professional Experience Certificate",
+                        fileId: experienceCertFileId,
+                        clear: () => setExperienceCertFileId(""),
+                      },
+                      {
+                        key: "certification" as const,
+                        label: "Relevant Professional Certification",
+                        fileId: certificationFileId,
+                        clear: () => setCertificationFileId(""),
+                      },
+                    ] as const
+                  ).map((doc) => (
+                    <div
+                      key={doc.key}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-white p-3.5"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <FileText className="h-4 w-4 shrink-0 text-[#64748B]" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-[#0F172A]">{doc.label}</p>
+                          <p className="text-[11px] text-[#64748B]">
+                            {doc.fileId ? "Uploaded (PDF/Image)" : "Optional · Not uploaded"}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {doc.fileId ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setPreviewDoc({ fileId: doc.fileId, title: doc.label })}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#334155] hover:bg-slate-50"
+                            >
+                              <Eye className="h-3.5 w-3.5" /> Preview
+                            </button>
+                            <button
+                              type="button"
+                              onClick={doc.clear}
+                              className="inline-flex items-center rounded-lg border border-red-200 bg-white p-1.5 text-red-600 hover:bg-red-50"
+                              aria-label={`Remove ${doc.label}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        ) : null}
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-3 py-1.5 text-xs font-semibold text-[#E11D48] hover:bg-[#FFE4E6]">
+                          <Upload className="h-3.5 w-3.5" />
+                          <span>{uploadingKey === doc.key ? "Uploading..." : doc.fileId ? "Replace" : "Upload"}</span>
+                          <input
+                            type="file"
+                            accept="application/pdf,image/png,image/jpeg"
+                            className="hidden"
+                            disabled={uploadingKey === doc.key}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) uploadFile(f, doc.key);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                      </div>
                     </div>
                   ))}
                 </div>
-              ) : null}
+              </div>
+            ) : null}
 
-              {showcaseFileIds.length < 5 ? (
-                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-[#fecdd3] bg-white px-4 py-2.5 text-xs font-semibold text-[#E91E63] hover:bg-[#FFF1F5]">
-                  <Upload className="h-4 w-4" />
-                  {uploadingKey === "showcase" ? "Uploading..." : "Add Showcase Photo"}
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      if (showcaseFileIds.length >= 5) return;
-                      setUploadingKey("showcase");
-                      try {
-                        const uploaded = await uploadFile(file, "entrepreneur_showcase", 10, [
-                          "image/jpeg",
-                          "image/png",
-                          "image/webp",
-                        ]);
-                        setShowcaseFileIds((prev) => [...prev, uploaded.id].slice(0, 5));
-                        push("Showcase photo added.", "ok");
-                      } catch (err) {
-                        push(err instanceof Error ? err.message : "Upload failed.", "err");
-                      } finally {
-                        setUploadingKey(null);
-                      }
+            {/* STEP 6 — DECLARATIONS, REVIEW & SUBMIT */}
+            {step === 6 ? (
+              <div className="space-y-6">
+                <div className="border-b border-slate-100 pb-3">
+                  <h2 className="text-base font-bold text-[#0F172A]">6. Declarations, Review &amp; Submit</h2>
+                  <p className="mt-0.5 text-xs text-[#64748B]">
+                    Review your application dossier carefully and accept the mandatory declarations before submitting.
+                  </p>
+                </div>
+
+                {/* Application Dossier Preview */}
+                <div className="space-y-4">
+                  {/* Personal Summary Header */}
+                  <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3.5">
+                        {portraitFileId ? (
+                          <img
+                            src={`/api/files/${portraitFileId}`}
+                            alt={fullName}
+                            className="h-14 w-14 rounded-2xl border border-[#E2E8F0] object-cover"
+                          />
+                        ) : (
+                          <div className="grid h-14 w-14 place-items-center rounded-2xl bg-[#FFF1F2] text-base font-bold text-[#F43F5E]">
+                            {(fullName || "E").slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div>
+                          <h3 className="text-base font-bold text-[#0F172A]">{fullName || "Not Provided"}</h3>
+                          <p className="text-xs text-[#64748B]">
+                            {designation || "Entrepreneur"} · DOB: {dob || "Not Provided"} · {gender}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setStep(1)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#334155] hover:bg-slate-50"
+                      >
+                        <Pencil className="h-3 w-3" /> Edit
+                      </button>
+                    </div>
+                    {introduction ? (
+                      <div className="mt-3 border-t border-[#E2E8F0] pt-3">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                          Professional Introduction
+                        </p>
+                        <p className="mt-1 text-xs leading-relaxed text-[#334155] whitespace-pre-line">
+                          {introduction}
+                        </p>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {/* Education & Background Summary */}
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                      <h4 className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
+                        <GraduationCap className="h-4 w-4 text-[#F43F5E]" /> Education &amp; Background
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => setStep(2)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#F43F5E] hover:underline"
+                      >
+                        <Pencil className="h-3 w-3" /> Edit
+                      </button>
+                    </div>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-3 text-xs">
+                      <div>
+                        <p className="text-[11px] text-[#64748B]">Highest Qualification</p>
+                        <p className="font-semibold text-[#0F172A]">{resolvedQualification}</p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-[#64748B]">Degree / Course</p>
+                        <p className="font-semibold text-[#0F172A]">{degreeOrCourse || "Not Provided"}</p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-[#64748B]">Institution</p>
+                        <p className="font-semibold text-[#0F172A]">
+                          {institutionName ? `${institutionName}${graduationYear ? ` (${graduationYear})` : ""}` : "Not Provided"}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-[#64748B]">Professional Experience</p>
+                        <p className="font-semibold text-[#0F172A]">
+                          {experienceYears !== "" ? `${experienceYears} years` : "Not Provided"}
+                        </p>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <p className="text-[11px] text-[#64748B]">Skills</p>
+                        <p className="font-semibold text-[#0F172A]">{skills || "Not Provided"}</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Contact & Location Grids */}
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                        <h4 className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
+                          <Phone className="h-4 w-4 text-[#F43F5E]" /> Contact
+                        </h4>
+                        <button
+                          type="button"
+                          onClick={() => setStep(3)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#F43F5E] hover:underline"
+                        >
+                          <Pencil className="h-3 w-3" /> Edit
+                        </button>
+                      </div>
+                      <div className="mt-3 space-y-2 text-xs">
+                        <div>
+                          <p className="text-[11px] text-[#64748B]">Registered Email</p>
+                          <p className="font-semibold text-[#0F172A] break-all">{email}</p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-[#64748B]">Primary Mobile</p>
+                          <p className="font-semibold text-[#0F172A]">{phone || "Not Provided"}</p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-[#64748B]">WhatsApp / Alternate</p>
+                          <p className="font-semibold text-[#0F172A]">
+                            {whatsapp || alternatePhone || "Not Provided"}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                        <h4 className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
+                          <MapPin className="h-4 w-4 text-[#F43F5E]" /> Location
+                        </h4>
+                        <button
+                          type="button"
+                          onClick={() => setStep(4)}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#F43F5E] hover:underline"
+                        >
+                          <Pencil className="h-3 w-3" /> Edit
+                        </button>
+                      </div>
+                      <div className="mt-3 space-y-2 text-xs">
+                        <div>
+                          <p className="text-[11px] text-[#64748B]">City, State, Country</p>
+                          <p className="font-semibold text-[#0F172A]">
+                            {[resolvedCity, state, country].filter((v) => v && v !== "Not Provided").join(", ") || "Not Provided"}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-[#64748B]">PIN Code</p>
+                          <p className="font-semibold text-[#0F172A]">{pincode || "Not Provided"}</p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-[#64748B]">Street Address</p>
+                          <p className="font-semibold text-[#0F172A]">{streetAddress || "Not Provided"}</p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Documents Summary */}
+                  <div className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                      <h4 className="flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
+                        <FileText className="h-4 w-4 text-[#F43F5E]" /> Verification Documents
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => setStep(5)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#F43F5E] hover:underline"
+                      >
+                        <Pencil className="h-3 w-3" /> Edit
+                      </button>
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {identityProofFileId ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewDoc({
+                              fileId: identityProofFileId,
+                              title: `Identity Proof (${identityProofType})`,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-3 py-1.5 text-xs font-semibold text-[#E11D48]"
+                        >
+                          <Eye className="h-3.5 w-3.5" /> {identityProofType}
+                        </button>
+                      ) : hasLegacyIdentity ? (
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
+                          Legacy Identity On File
+                        </span>
+                      ) : (
+                        <span className="text-xs text-red-600">No Identity Proof Uploaded</span>
+                      )}
+                      {educationCertFileId ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewDoc({ fileId: educationCertFileId, title: "Education Certificate" })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#334155]"
+                        >
+                          <Eye className="h-3.5 w-3.5" /> Education Cert
+                        </button>
+                      ) : null}
+                      {experienceCertFileId ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewDoc({ fileId: experienceCertFileId, title: "Experience Certificate" })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#334155]"
+                        >
+                          <Eye className="h-3.5 w-3.5" /> Experience Cert
+                        </button>
+                      ) : null}
+                      {certificationFileId ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewDoc({ fileId: certificationFileId, title: "Professional Certification" })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-semibold text-[#334155]"
+                        >
+                          <Eye className="h-3.5 w-3.5" /> Certification
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Mandatory Declarations */}
+                <div className="space-y-2.5 rounded-xl border border-[#FECDD3] bg-[#FFF1F2]/60 p-4">
+                  <p className="text-xs font-bold text-[#0F172A]">Mandatory Declarations</p>
+                  {(
+                    [
+                      {
+                        checked: accuracyConfirmed,
+                        set: setAccuracyConfirmed,
+                        label: "I confirm that all personal, educational, and contact information submitted is true and accurate.",
+                      },
+                      {
+                        checked: documentsAuthentic,
+                        set: setDocumentsAuthentic,
+                        label: "I confirm that the uploaded identity and supporting documents are authentic and belong to me.",
+                      },
+                      {
+                        checked: termsAccepted,
+                        set: setTermsAccepted,
+                        label: "I agree to the Fight D Fear Entrepreneur Partner Terms.",
+                      },
+                      {
+                        checked: privacyAccepted,
+                        set: setPrivacyAccepted,
+                        label: "I agree to the Fight D Fear Privacy and Verification Policies.",
+                      },
+                    ] as const
+                  ).map((item, idx) => (
+                    <label key={idx} className="flex items-start gap-2.5 text-xs text-[#334155] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={item.checked}
+                        onChange={(e) => item.set(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 accent-[#F43F5E]"
+                      />
+                      <span>{item.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {/* Footer Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-4">
+              <div className="flex items-center gap-2">
+                {step > 1 ? (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => {
+                      setStep((s) => Math.max(1, s - 1));
+                      setStepError(null);
                     }}
-                  />
-                </label>
-              ) : null}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-4 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+                  >
+                    <ChevronLeft className="h-4 w-4" /> Previous
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleSaveDraft}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-4 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC]"
+                >
+                  <Save className="h-3.5 w-3.5" /> {saving ? "Saving..." : "Save Draft"}
+                </button>
+              </div>
+
+              <div>
+                {step < 6 ? (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleSaveAndContinue}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#F43F5E] px-5 text-xs font-semibold text-white hover:bg-[#E11D48] disabled:opacity-60"
+                  >
+                    {saving ? "Saving..." : "Save & Continue"} <ChevronRight className="h-4 w-4" />
+                  </button>
+                ) : isEditApprovedMode ? (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleApprovedEditSave}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#F43F5E] px-5 text-xs font-semibold text-white hover:bg-[#E11D48] disabled:opacity-60"
+                  >
+                    <Save className="h-4 w-4" /> {saving ? "Saving..." : "Save Profile Changes"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => {
+                      if (!validateStep(6)) return;
+                      setShowSubmitConfirm(true);
+                    }}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#F43F5E] px-5 text-xs font-semibold text-white hover:bg-[#E11D48] disabled:opacity-60"
+                  >
+                    <Send className="h-3.5 w-3.5" /> Submit Application
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        ) : null}
-
-        {/* STEP 7: PROFILE COMPLETION REVIEW */}
-        {step === 7 ? (
-          <EntrepreneurReviewSection
-            portraitFileId={portraitFileId}
-            fullName={fullName}
-            dob={dob}
-            designation={designation}
-            businessName={businessName}
-            category={category}
-            experienceYears={experienceYears}
-            description={description}
-            email={email}
-            phone={phone}
-            whatsapp={whatsapp}
-            country={country}
-            state={state}
-            city={city}
-            customCity={customCity}
-            pincode={pincode}
-            streetAddress={streetAddress}
-            latitude={latitude}
-            longitude={longitude}
-            googleMapsUrl={googleMapsUrl}
-            capitalRequiredInr={capitalRequiredInr}
-            expectedMonthlyRevenueInr={expectedMonthlyRevenueInr}
-            upiId={upiId}
-            bankName={bankName}
-            accountHolderName={accountHolderName}
-            savedAccountMasked={savedAccountMasked}
-            accountNumber={accountNumber}
-            ifscCode={ifscCode}
-            branchName={branchName}
-            savedAadhaarMasked={savedAadhaarMasked}
-            aadhaarNumber={aadhaarNumber}
-            panNumber={panNumber}
-            pitchDeckFileId={pitchDeckFileId}
-            pitchDeckFileName={pitchDeckFileName}
-            showcaseFileIds={showcaseFileIds}
-            verificationStatus={verification.status}
-            assessment={assessment}
-            isPendingReview={isPendingReview}
-            onNavigateStep={(targetStep) => {
-              setStepError(null);
-              setFieldErrors({});
-              setStep(targetStep);
-            }}
-          />
-        ) : null}
-
-        {/* Wizard Navigation Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E8EAF0] pt-5">
-          <button
-            type="button"
-            disabled={step === 1 || saving}
-            onClick={() => {
-              setStepError(null);
-              setFieldErrors({});
-              setStep((s) => Math.max(1, s - 1));
-            }}
-            className="inline-flex items-center gap-1 rounded-full border border-[#E8EAF0] bg-white px-4 py-2 text-xs font-semibold text-[#172033] hover:bg-[#F8FAFC] disabled:opacity-40"
-          >
-            <ChevronLeft className="h-4 w-4" /> Previous
-          </button>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {!isPendingReview ? (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => saveDraft(step, false)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#E8EAF0] bg-white px-4 py-2 text-xs font-semibold text-[#172033] hover:bg-[#F8FAFC]"
-              >
-                <Save className="h-4 w-4 text-[#64748B]" /> Save Draft
-              </button>
-            ) : null}
-
-            {step < 7 ? (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={handleNext}
-                className="inline-flex items-center gap-1 rounded-full bg-[#E91E63] px-5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#d81b60]"
-              >
-                {step === 6 ? "Review Profile" : "Next"} <ChevronRight className="h-4 w-4" />
-              </button>
-            ) : !isPendingReview ? (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => setShowSubmitConfirm(true)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#E91E63] px-5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#d81b60]"
-              >
-                <Send className="h-4 w-4" />
-                {isEditApprovedMode ? "Submit Changes for Re-Verification" : "Submit for Verification"}
-              </button>
-            ) : null}
           </div>
         </div>
       </div>
-      </div>
 
-      {/* Submit Confirmation Popup */}
+      {/* Document Preview Modal */}
+      {previewDoc ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/60 p-4 backdrop-blur-xs"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3.5">
+              <h3 className="text-sm font-bold text-[#0F172A]">{previewDoc.title}</h3>
+              <button
+                type="button"
+                onClick={() => setPreviewDoc(null)}
+                className="grid h-8 w-8 place-items-center rounded-lg text-[#64748B] hover:bg-slate-100"
+                aria-label="Close preview"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto bg-[#F8FAFC] p-4 text-center">
+              <iframe
+                src={`/api/files/${previewDoc.fileId}`}
+                title={previewDoc.title}
+                className="h-[65vh] w-full rounded-xl border border-[#E2E8F0] bg-white"
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Submit Confirmation Modal */}
       {showSubmitConfirm ? (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f172a]/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-4 backdrop-blur-xs"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[#E8EAF0] bg-white p-6 shadow-xl space-y-4">
-            <h2 className="text-lg font-bold text-[#172033]">Submit Profile for Verification?</h2>
-            <p className="text-xs leading-relaxed text-[#64748B]">
-              Please review your information carefully. Your entrepreneur profile will be sent to the admin team for verification.
-            </p>
-            <div className="flex justify-end gap-2.5 pt-2">
+          <div className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="grid h-10 w-10 place-items-center rounded-xl bg-[#FFF1F2] text-[#F43F5E]">
+                <ShieldCheck className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-[#0F172A]">Submit Profile for Verification?</h3>
+                <p className="text-xs text-[#64748B]">Our administration team will review your personal identity and credentials.</p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
               <button
                 type="button"
                 disabled={saving}
                 onClick={() => setShowSubmitConfirm(false)}
-                className="rounded-xl border border-[#E8EAF0] bg-white px-4 py-2 text-xs font-semibold text-[#172033] hover:bg-[#F8FAFC]"
+                className="rounded-xl border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-semibold text-[#334155] hover:bg-slate-50"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 disabled={saving}
-                onClick={handleSubmitForVerification}
-                className="rounded-xl bg-[#E91E63] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d81b60] disabled:opacity-60"
+                onClick={handleFinalSubmit}
+                className="rounded-xl bg-[#F43F5E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#E11D48] disabled:opacity-60"
               >
                 {saving ? "Submitting..." : "Confirm & Submit"}
               </button>
@@ -1680,21 +1811,21 @@ export function EntrepreneurProfileWizard({
         </div>
       ) : null}
 
-      {/* Post-Submission Success Popup */}
+      {/* Submission Success Popup */}
       {showSubmittedSuccess ? (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f172a]/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-4 backdrop-blur-xs"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[#E8EAF0] bg-white p-6 text-center shadow-xl space-y-4">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-[#16A36A]">
+          <div className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 text-center shadow-xl space-y-4">
+            <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-emerald-50 text-emerald-600">
               <CheckCircle2 className="h-6 w-6" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-[#172033]">Profile Submitted Successfully!</h2>
+              <h3 className="text-lg font-bold text-[#0F172A]">Application Submitted!</h3>
               <p className="mt-1.5 text-xs leading-relaxed text-[#64748B]">
-                Your profile status is now Pending Verification. You will be notified once the admin team reviews your submission.
+                Your Entrepreneur profile has been submitted for administrator verification. You will be notified once reviewed.
               </p>
             </div>
             <button
@@ -1702,11 +1833,41 @@ export function EntrepreneurProfileWizard({
               onClick={() => {
                 setShowSubmittedSuccess(false);
                 setShowSubmittedSummary(true);
-                router.refresh();
               }}
-              className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-[#E91E63] px-5 text-xs font-semibold text-white hover:bg-[#d81b60]"
+              className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-[#F43F5E] px-5 text-xs font-semibold text-white hover:bg-[#E11D48]"
             >
-              Done
+              View Verification Journey
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Approved Edit Success Popup */}
+      {showEditSavedSuccess ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 text-center shadow-xl space-y-4">
+            <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-emerald-50 text-emerald-600">
+              <CheckCircle2 className="h-6 w-6" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-[#0F172A]">Profile Updated!</h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#64748B]">
+                Your profile changes have been saved successfully.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setShowEditSavedSuccess(false);
+                router.push("/entrepreneur/profile");
+              }}
+              className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-[#F43F5E] px-5 text-xs font-semibold text-white hover:bg-[#E11D48]"
+            >
+              Return to My Profile
             </button>
           </div>
         </div>

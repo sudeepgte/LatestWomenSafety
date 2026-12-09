@@ -35,6 +35,17 @@ const MODULE_NAV_ICONS: Record<string, LucideIcon> = {
   INVESTORS: ChartNoAxesCombined,
 };
 
+const REGISTER_COPY: Record<string, string> = {
+  DOCTORS: "Register to offer consultations.",
+  LAWYERS: "Register to offer legal guidance.",
+  FITNESS: "Register as a fitness trainer.",
+  GLOW_SPACE: "Register a salon or stylist.",
+  MARTIAL_ARTS: "Register a training centre.",
+  EVENTS: "Register as an event organizer.",
+  ENTREPRENEURS: "Register to submit a business proposal.",
+  INVESTORS: "Private professional registration.",
+};
+
 export function PublicNavbar({
   user,
   dashboardHref,
@@ -44,6 +55,7 @@ export function PublicNavbar({
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [servicesOpen, setServicesOpen] = useState(false);
+  const [signInOpen, setSignInOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const pathname = usePathname();
 
@@ -60,6 +72,7 @@ export function PublicNavbar({
   useEffect(() => {
     setMobileOpen(false);
     setServicesOpen(false);
+    setSignInOpen(false);
   }, [pathname]);
 
   const dashboard = dashboardHref || (user ? dashboardHrefForRole(user.role) : "");
@@ -68,8 +81,8 @@ export function PublicNavbar({
     <header
       className={`sticky top-0 z-50 transition-all duration-200 border-b ${
         scrolled
-          ? "border-slate-200/90 bg-white/95 backdrop-blur-md shadow-xs py-1"
-          : "border-slate-200/60 bg-white/80 backdrop-blur-sm py-2"
+          ? "border-[rgba(94,27,60,0.10)] bg-white/95 backdrop-blur-md shadow-xs py-1"
+          : "border-[rgba(94,27,60,0.08)] bg-white/80 backdrop-blur-sm py-2"
       }`}
     >
       <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-6 px-4 md:px-8">
@@ -78,7 +91,7 @@ export function PublicNavbar({
 
         {/* Desktop Primary Navigation */}
         <nav
-          className="hidden items-center gap-7 text-xs font-bold text-slate-700 lg:flex"
+          className="hidden items-center gap-7 text-[13px] font-semibold text-[#5E1B3C] lg:flex"
           aria-label="Primary Platform Navigation"
         >
           <Link
@@ -118,14 +131,14 @@ export function PublicNavbar({
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-3">
                   <div>
                     <h4 className="text-xs font-black uppercase tracking-wider text-slate-900">
-                      Fight D Fear Ecosystem
+                      Professional registration
                     </h4>
                     <p className="text-[11px] text-slate-500">
-                      Explore all eight verified empowerment and specialized service verticals.
+                      Join as a professional partner. These links open registration, not member discovery.
                     </p>
                   </div>
                   <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-[var(--primary-button)] border border-rose-100">
-                    8 Verticals
+                    8 professions
                   </span>
                 </div>
 
@@ -135,7 +148,7 @@ export function PublicNavbar({
                     return (
                       <Link
                         key={module.key}
-                        href={module.href}
+                        href={module.registerHref}
                         role="menuitem"
                         className="group flex items-start gap-3 rounded-2xl p-2.5 transition hover:bg-rose-50/70 border border-transparent hover:border-rose-100"
                         onClick={() => setServicesOpen(false)}
@@ -148,7 +161,7 @@ export function PublicNavbar({
                             {module.title}
                           </span>
                           <span className="block text-[11px] text-slate-500 line-clamp-1 leading-snug">
-                            {module.short}
+                            {REGISTER_COPY[module.key] || module.short}
                           </span>
                         </div>
                       </Link>
@@ -190,23 +203,41 @@ export function PublicNavbar({
             </Link>
           ) : (
             <>
+              <div className="relative" onMouseEnter={() => setSignInOpen(true)} onMouseLeave={() => setSignInOpen(false)}>
+                <button
+                  type="button"
+                  className="rounded-full px-3 py-2 text-[13px] font-semibold text-[#5E1B3C] hover:text-[#E4506E] transition"
+                  aria-expanded={signInOpen}
+                  onClick={() => setSignInOpen((open) => !open)}
+                >
+                  Sign In
+                </button>
+                {signInOpen && (
+                  <div className="absolute right-0 top-full w-64 rounded-2xl border border-rose-100 bg-white p-2 shadow-xl" role="menu">
+                    <Link href="/login" role="menuitem" className="block rounded-xl px-3 py-2 text-xs font-bold text-slate-800 hover:bg-rose-50" onClick={() => setSignInOpen(false)}>
+                      Member sign in
+                    </Link>
+                    <p className="px-3 pb-1 pt-2 text-[10px] font-bold uppercase tracking-wide text-slate-400">Professional sign in</p>
+                    {MODULES.map((module) => (
+                      <Link key={module.key} href={module.loginHref} role="menuitem" className="block rounded-xl px-3 py-1.5 text-xs text-slate-700 hover:bg-rose-50" onClick={() => setSignInOpen(false)}>
+                        {module.title}
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
               <Link
-                href="/login"
-                className="rounded-xl px-3 py-2 text-xs font-bold text-slate-700 hover:text-[var(--primary-button)] hover:bg-slate-50 transition"
+                href="/register"
+                className="rounded-full border border-[rgba(228,80,110,0.45)] px-4 py-2 text-[13px] font-semibold text-[#E4506E] hover:bg-white transition"
               >
-                User Login
+                Sign Up
               </Link>
               <Link
                 href="/partner"
-                className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition shadow-2xs"
+                aria-current={pathname === "/partner" ? "page" : undefined}
+                className="rounded-full bg-gradient-to-r from-[#F2707A] to-[#E4506E] px-5 py-2 text-[13px] font-semibold !text-white shadow-[0_10px_24px_-12px_rgba(228,80,110,0.85)] transition"
               >
-                Join as Partner
-              </Link>
-              <Link
-                href="/register"
-                className="rounded-xl bg-[var(--primary-button)] px-4 py-2 text-xs font-bold !text-white shadow-xs hover:bg-[var(--primary-button-hover)] active:scale-95 transition"
-              >
-                <span className="!text-white">Register</span>
+                <span className="!text-white">Join as Partner</span>
               </Link>
             </>
           )}
@@ -238,7 +269,7 @@ export function PublicNavbar({
 
             <div className="pt-2 pb-1 border-t border-slate-100">
               <span className="text-[10px] uppercase font-bold text-slate-400 block px-2 mb-1.5">
-                Explore Services
+                Professional registration
               </span>
               <div className="grid grid-cols-2 gap-1.5">
                 {MODULES.map((m) => {
@@ -246,7 +277,7 @@ export function PublicNavbar({
                   return (
                     <Link
                       key={m.key}
-                      href={m.href}
+                      href={m.registerHref}
                       className="flex items-center gap-2 p-2 rounded-xl hover:bg-rose-50 text-slate-700"
                       onClick={() => setMobileOpen(false)}
                     >
@@ -291,22 +322,29 @@ export function PublicNavbar({
                   className="w-full text-center rounded-xl border border-slate-200 py-2.5 text-xs font-bold text-slate-700"
                   onClick={() => setMobileOpen(false)}
                 >
-                  User Login
+                  Sign In
+                </Link>
+                <Link
+                  href="/register"
+                  className="w-full text-center rounded-xl border border-slate-200 py-2.5 text-xs font-bold text-slate-700"
+                  onClick={() => setMobileOpen(false)}
+                >
+                  Sign Up
                 </Link>
                 <Link
                   href="/partner"
-                  className="w-full text-center rounded-xl border border-slate-200 py-2.5 text-xs font-bold text-slate-700"
+                  aria-current={pathname === "/partner" ? "page" : undefined}
+                  className="w-full text-center rounded-xl bg-[var(--primary-button)] py-2.5 text-xs font-bold text-white shadow-xs"
                   onClick={() => setMobileOpen(false)}
                 >
                   Join as Partner
                 </Link>
-                <Link
-                  href="/users/register"
-                  className="w-full text-center rounded-xl bg-[var(--primary-button)] py-2.5 text-xs font-bold text-white shadow-xs"
-                  onClick={() => setMobileOpen(false)}
-                >
-                  Register
-                </Link>
+                <p className="px-2 pt-2 text-[10px] font-bold uppercase tracking-wide text-slate-400">Professional sign in</p>
+                {MODULES.map((module) => (
+                  <Link key={module.key} href={module.loginHref} className="rounded-xl px-2 py-1.5 text-xs font-semibold text-slate-600" onClick={() => setMobileOpen(false)}>
+                    {module.title}
+                  </Link>
+                ))}
               </>
             )}
           </div>
