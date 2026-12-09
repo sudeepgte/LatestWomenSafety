@@ -17,15 +17,19 @@ export default async function PaymentsPage() {
     const fee = order.commission?.amountMinor || 0;
     return {
       id: order.id,
+      providerOrderId: order.providerOrderId,
       providerPaymentId: order.providerPaymentId,
       provider: order.provider,
       userName: order.user.name,
+      userEmail: order.user.email,
       itemName: order.packagePurchase?.package.name || order.booking?.resourceType || order.referenceType,
+      deliveryMode: order.packagePurchase?.package.deliveryMode || order.booking?.mode || null,
       grossMinor: order.amountMinor,
       feeMinor: fee,
       refundMinor: refund,
       netMinor: order.amountMinor - fee - refund,
       status: order.status,
+      paidAt: order.paidAt ? order.paidAt.toISOString() : null,
       createdAt: order.createdAt.toISOString(),
     };
   });
@@ -39,6 +43,8 @@ export default async function PaymentsPage() {
       rateSource={finance.rateSource}
       rateBps={finance.rateBps}
       settlement={finance.settlement}
+      trainerName={finance.trainerName}
+      trainerPayout={finance.trainerPayout}
       orders={orders}
     />
   );

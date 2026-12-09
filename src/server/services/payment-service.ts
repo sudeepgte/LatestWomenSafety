@@ -75,7 +75,7 @@ export async function createPaymentOrder(
           }
           return "RAZORPAY" as const;
         })()
-      : input.module === "DOCTORS"
+      : input.module === "DOCTORS" || input.module === "FITNESS"
         ? activePaymentProvider()
         : "SANDBOX";
   return tx.paymentOrder.create({

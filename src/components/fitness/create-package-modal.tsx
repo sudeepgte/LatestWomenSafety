@@ -11,6 +11,7 @@ import {
   Sparkles,
   ShieldCheck,
   AlertCircle,
+  Video,
 } from "lucide-react";
 import { useToasts } from "@/components/ui/toast";
 import { api } from "@/lib/api-client";
@@ -38,6 +39,12 @@ export const DELIVERY_MODES = [
   "Hybrid Coaching",
 ] as const;
 
+const MEETING_LINK_MODES = new Set<string>([
+  "Online 1-on-1",
+  "Online Group Coaching",
+  "Hybrid Coaching",
+]);
+
 export const CUSTOM_CATEGORY_OPTION = "Other / Custom Category";
 
 export interface SavedFitnessPackage {
@@ -46,6 +53,7 @@ export interface SavedFitnessPackage {
   category: string;
   description: string;
   deliveryMode: string;
+  meetingLink?: string | null;
   priceMinor: number;
   sessions: number;
   validityDays: number;
@@ -76,6 +84,7 @@ interface CreatePackageModalProps {
     validityDays: number;
     priceMinor: number;
     deliveryMode: string;
+    meetingLink?: string | null;
     reference: string;
     qrEnabled?: boolean;
     benefits?: string | null;
@@ -111,6 +120,7 @@ export function CreatePackageModal({
   const [validityDays, setValidityDays] = useState<number>(30);
   const [price, setPrice] = useState<string>("1999");
   const [deliveryMode, setDeliveryMode] = useState<string>(DELIVERY_MODES[0]);
+  const [meetingLink, setMeetingLink] = useState<string>("");
   const [packageCode, setPackageCode] = useState<string>("");
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [copied, setCopied] = useState(false);
@@ -127,6 +137,7 @@ export function CreatePackageModal({
         setValidityDays(initialPackage.validityDays ?? 30);
         setPrice(((initialPackage.priceMinor || 0) / 100).toString());
         setDeliveryMode(initialPackage.deliveryMode || DELIVERY_MODES[0]);
+        setMeetingLink(initialPackage.meetingLink || "");
         setPackageCode(initialPackage.reference || "");
         updateQrCode(initialPackage.reference || "");
 
@@ -151,6 +162,7 @@ export function CreatePackageModal({
         setValidityDays(30);
         setPrice("1999");
         setDeliveryMode(DELIVERY_MODES[0]);
+        setMeetingLink("");
         const code = generateRandomPackageCode();
         setPackageCode(code);
         updateQrCode(code);
@@ -206,6 +218,23 @@ export function CreatePackageModal({
       nextErrors.validityDays = "Validity days must be greater than 0.";
     }
 
+    const requiresMeetingLink = MEETING_LINK_MODES.has(deliveryMode);
+    if (requiresMeetingLink) {
+      const trimmedLink = meetingLink.trim();
+      if (!trimmedLink) {
+        nextErrors.meetingLink = "Meeting link is required for Online and Hybrid training modes.";
+      } else {
+        try {
+          const parsed = new URL(trimmedLink);
+          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            nextErrors.meetingLink = "Enter a valid URL starting with http:// or https://.";
+          }
+        } catch {
+          nextErrors.meetingLink = "Enter a valid URL starting with http:// or https://.";
+        }
+      }
+    }
+
     // Category resolution & validation
     let resolvedCategory = category;
     if (category === CUSTOM_CATEGORY_OPTION) {
@@ -244,6 +273,7 @@ export function CreatePackageModal({
           category: resolvedCategory,
           description: description.trim() || `${name.trim()} - Comprehensive coaching and training package.`,
           deliveryMode,
+          meetingLink: requiresMeetingLink ? meetingLink.trim() : null,
           price: price.trim(),
           sessions: Number(sessions),
           validityDays: Number(validityDays),
@@ -442,7 +472,18 @@ export function CreatePackageModal({
             </label>
             <select
               value={deliveryMode}
-              onChange={(e) => setDeliveryMode(e.target.value)}
+              onChange={(e) => {
+                const nextMode = e.target.value;
+                setDeliveryMode(nextMode);
+                if (!MEETING_LINK_MODES.has(nextMode)) {
+                  setMeetingLink("");
+                  setErrors((prev) => {
+                    const next = { ...prev };
+                    delete next.meetingLink;
+                    return next;
+                  });
+                }
+              }}
               className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs font-semibold text-slate-700 focus:border-[var(--primary-button)] focus:outline-none"
             >
               {DELIVERY_MODES.map((mode) => (
@@ -452,6 +493,34 @@ export function CreatePackageModal({
               ))}
             </select>
           </div>
+
+          {/* Conditional Meeting Link for Online & Hybrid Modes */}
+          {MEETING_LINK_MODES.has(deliveryMode) && (
+            <div className="rounded-xl border border-rose-200/80 bg-rose-50/40 p-3.5 space-y-1.5 animate-in fade-in slide-in-from-top-1 duration-150">
+              <label className="flex items-center gap-1.5 font-bold text-slate-800">
+                <Video className="h-3.5 w-3.5 text-[var(--primary-button)]" />
+                Meeting Link <span className="text-[var(--primary-button)]">*</span>
+              </label>
+              <input
+                type="url"
+                value={meetingLink}
+                onChange={(e) => setMeetingLink(e.target.value)}
+                placeholder="https://meet.google.com/... or https://zoom.us/j/..."
+                className={`w-full rounded-xl border bg-white p-2.5 text-xs font-medium focus:outline-none focus:ring-1 ${
+                  errors.meetingLink
+                    ? "border-rose-400 focus:ring-rose-400"
+                    : "border-slate-300 focus:border-[var(--primary-button)] focus:ring-[var(--primary-button)]"
+                }`}
+              />
+              {errors.meetingLink ? (
+                <p className="text-[11px] font-semibold text-rose-600">{errors.meetingLink}</p>
+              ) : (
+                <p className="text-[11px] text-slate-500">
+                  Required for {deliveryMode}. Enrolled members will use this link to join online sessions.
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Reference Design: Package Code & QR Code Box */}
           <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-br from-slate-50/80 to-slate-100/40 p-4 space-y-3">

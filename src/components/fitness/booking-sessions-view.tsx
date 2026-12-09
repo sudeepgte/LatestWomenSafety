@@ -323,7 +323,7 @@ export function BookingSessionsView({
 
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
-                        {b.status === "PENDING" && (
+                        {(b.status === "PENDING" || b.status === "PAID_PENDING_ACCEPTANCE") && (
                           <>
                             <button
                               onClick={() => handleAction(b.id, "approve")}

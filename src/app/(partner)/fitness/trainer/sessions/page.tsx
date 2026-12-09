@@ -23,6 +23,7 @@ export default async function SessionsPage() {
     endsAt: s.endsAt.toISOString(),
     capacity: s.capacity,
     bookedCount: s.bookedCount,
+    priceMinor: s.priceMinor,
     status: s.status,
     location: s.location,
     instructions: s.instructions,

@@ -712,6 +712,7 @@ model FitnessPackage {
   active       Boolean               @default(true)
   category     String                @default("General Fitness")
   deliveryMode String                @default("IN_STUDIO")
+  meetingLink  String?
   validityDays Int                   @default(30)
   reference    String?               @unique
   benefits     String                @default("")

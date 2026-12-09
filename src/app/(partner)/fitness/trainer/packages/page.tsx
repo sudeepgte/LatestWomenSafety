@@ -26,6 +26,7 @@ export default async function PackagesPage() {
     category: p.category,
     description: p.description,
     deliveryMode: p.deliveryMode,
+    meetingLink: p.meetingLink ?? null,
     priceMinor: p.priceMinor,
     sessions: p.sessions,
     validityDays: p.validityDays,

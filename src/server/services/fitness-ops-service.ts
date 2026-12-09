@@ -271,9 +271,13 @@ export async function trainerBookingAction(userId: string, bookingId: string, ac
     });
     if (!pkgPurchase) throw new AppError("Booking not found.", 404, "NOT_FOUND");
     if (action === "approve") {
+      const isPaid = pkgPurchase.paymentOrder?.status === "PAID" || pkgPurchase.status === "PAID_PENDING_ACCEPTANCE";
       const updated = await prisma.packagePurchase.update({
         where: { id: pkgPurchase.id },
-        data: { startsAt: pkgPurchase.startsAt || new Date() },
+        data: {
+          startsAt: pkgPurchase.startsAt || new Date(),
+          ...(isPaid ? { status: "ACTIVE" } : {}),
+        },
       });
       await notify({
         userId: pkgPurchase.memberId,
@@ -291,7 +295,13 @@ export async function trainerBookingAction(userId: string, bookingId: string, ac
       });
     }
     if (action === "delete") {
-      return prisma.packagePurchase.delete({ where: { id: pkgPurchase.id } });
+      return prisma.$transaction(async (tx) => {
+        await tx.paymentOrder.updateMany({
+          where: { packagePurchaseId: pkgPurchase.id },
+          data: { packagePurchaseId: null },
+        });
+        return tx.packagePurchase.delete({ where: { id: pkgPurchase.id } });
+      });
     }
     throw new AppError("Booking not found.", 404, "NOT_FOUND");
   }
@@ -299,7 +309,18 @@ export async function trainerBookingAction(userId: string, bookingId: string, ac
   const packagePurchaseId = await findLinkedPackagePurchaseId(booking);
 
   if (action === "delete") {
-    return prisma.booking.delete({ where: { id: booking.id } });
+    if (HOLDING.includes(booking.status as (typeof HOLDING)[number])) {
+      await releaseSeat(booking.resourceType, booking.resourceId);
+    }
+    const deleted = await prisma.$transaction(async (tx) => {
+      await tx.slotHold.deleteMany({ where: { bookingId: booking.id } });
+      await tx.paymentOrder.updateMany({ where: { bookingId: booking.id }, data: { bookingId: null } });
+      await tx.review.updateMany({ where: { bookingId: booking.id }, data: { bookingId: null } });
+      await tx.attendance.updateMany({ where: { bookingId: booking.id }, data: { bookingId: null } });
+      return tx.booking.delete({ where: { id: booking.id } });
+    });
+    await publishUserEvent(booking.memberId, { kind: "booking", module: "FITNESS", id: booking.id, status: "DELETED" });
+    return deleted;
   }
   if (action === "approve") {
     if (booking.status !== "PENDING") throw new AppError("Only pending requests can be approved.", 409, "INVALID_STATE");
@@ -554,6 +575,11 @@ export async function sessionAction(userId: string, sessionId: string, action: s
     await invalidateMarketplace("fitness", userId);
     return saved;
   }
+  if (action === "delete") {
+    await prisma.coachingSession.delete({ where: { id: session.id } });
+    await invalidateMarketplace("fitness", userId);
+    return { deleted: true };
+  }
   throw new AppError("Unknown session action.", 400, "VALIDATION_ERROR");
 }
 
@@ -667,6 +693,7 @@ type PackageInput = {
   category: string;
   description: string;
   deliveryMode: string;
+  meetingLink?: string | null;
   price: string;
   sessions: number;
   validityDays: number;
@@ -690,6 +717,23 @@ export async function saveFitnessPackage(userId: string, input: PackageInput) {
 
   assertDelivery(input.deliveryMode);
   if (!data.audience.delivery.includes(input.deliveryMode)) throw new AppError("Enable this delivery mode on your profile first.", 400, "DELIVERY_NOT_OFFERED");
+  const requiresMeetingLink = ["Online 1-on-1", "Online Group Coaching", "Hybrid Coaching"].includes(input.deliveryMode);
+  let resolvedMeetingLink: string | null = null;
+  if (requiresMeetingLink) {
+    const trimmedLink = input.meetingLink?.trim() || "";
+    if (!trimmedLink) {
+      throw new AppError("Meeting link is required for Online and Hybrid training modes.", 400, "MEETING_LINK_REQUIRED");
+    }
+    try {
+      const parsed = new URL(trimmedLink);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new Error("Invalid protocol");
+      }
+      resolvedMeetingLink = trimmedLink;
+    } catch {
+      throw new AppError("Enter a valid meeting URL starting with http:// or https://.", 400, "INVALID_MEETING_LINK");
+    }
+  }
   if (input.sessions < 0 || input.validityDays < 1) throw new AppError("Sessions must be 0 or more and validity must be positive.", 400, "VALIDATION_ERROR");
   if (input.cancellationPolicy.trim().length < 8 || input.refundPolicy.trim().length < 8) {
     throw new AppError("Add a cancellation policy and a refund policy. The platform does not invent these terms.", 400, "POLICY_REQUIRED");
@@ -702,6 +746,7 @@ export async function saveFitnessPackage(userId: string, input: PackageInput) {
     priceMinor,
     category: normalizedCategory,
     deliveryMode: input.deliveryMode,
+    meetingLink: resolvedMeetingLink,
     validityDays: input.validityDays,
     benefits: input.benefits?.trim() || "",
     qrEnabled: Boolean(input.qrEnabled),
@@ -745,6 +790,29 @@ export async function archivePackage(userId: string, packageId: string) {
     return saved;
   }
   await prisma.fitnessPackage.delete({ where: { id: pack.id } });
+  await invalidateMarketplace("fitness", userId);
+  return { deleted: true };
+}
+
+export async function deletePackage(userId: string, packageId: string) {
+  const { profile } = await trainerOrThrow(userId);
+  const pack = await prisma.fitnessPackage.findFirst({ where: { id: packageId, trainerId: profile.id } });
+  if (!pack) throw new AppError("Package not found.", 404, "NOT_FOUND");
+  await prisma.$transaction(async (tx) => {
+    const purchases = await tx.packagePurchase.findMany({
+      where: { packageId: pack.id },
+      select: { id: true },
+    });
+    const purchaseIds = purchases.map((p) => p.id);
+    if (purchaseIds.length > 0) {
+      await tx.paymentOrder.updateMany({
+        where: { packagePurchaseId: { in: purchaseIds } },
+        data: { packagePurchaseId: null },
+      });
+      await tx.packagePurchase.deleteMany({ where: { id: { in: purchaseIds } } });
+    }
+    await tx.fitnessPackage.delete({ where: { id: pack.id } });
+  });
   await invalidateMarketplace("fitness", userId);
   return { deleted: true };
 }
@@ -987,7 +1055,10 @@ async function bookClassSeat(member: { id: string; role: string; status: string 
 async function bookPublishedSession(member: { id: string }, trainer: { id: string; userId: string }, sessionId: string, membershipId?: string, idempotencyKey?: string, requirements?: string) {
   const created = await prisma.$transaction(async (tx) => {
     const session = await tx.coachingSession.findFirst({ where: { id: sessionId, trainerId: trainer.id, status: "SCHEDULED", bookable: true } });
-    if (!session || session.startsAt.getTime() < Date.now()) throw new AppError("This session is not open.", 404, "NOT_FOUND");
+    if (!session || session.endsAt.getTime() < Date.now()) throw new AppError("This session is not open.", 404, "NOT_FOUND");
+    if (Date.now() < session.startsAt.getTime() - 30 * 60 * 1000) {
+      throw new AppError("Booking opens 30 minutes before the session starts.", 409, "BOOKING_NOT_OPEN");
+    }
     const updated = await tx.coachingSession.updateMany({ where: { id: session.id, bookedCount: { lt: session.capacity } }, data: { bookedCount: { increment: 1 } } });
     if (updated.count !== 1) throw new AppError("This session is full.", 409, "SOLD_OUT");
     const amount = membershipId ? 0 : session.priceMinor;
@@ -1000,7 +1071,7 @@ async function bookPublishedSession(member: { id: string }, trainer: { id: strin
         resourceId: session.id,
         startsAt: session.startsAt,
         endsAt: session.endsAt,
-        status: amount > 0 ? "PENDING_PAYMENT" : "PENDING",
+        status: "PENDING",
         amountMinor: amount,
         mode: session.deliveryMode,
         idempotencyKey,
@@ -1015,6 +1086,104 @@ async function bookPublishedSession(member: { id: string }, trainer: { id: strin
   if (created.payment) created.payment = await attachProviderOrder(created.payment);
   await notify({ userId: trainer.userId, type: "BOOKING_CREATED", title: "New session booking", body: "A member booked an upcoming session.", href: "/fitness/trainer/bookings" });
   return created;
+}
+
+export async function ensureFitnessBookingPaymentOrder(memberId: string, bookingId: string) {
+  const booking = await prisma.booking.findFirst({
+    where: { id: bookingId, memberId, module: "FITNESS" },
+    include: { paymentOrder: { select: { id: true, status: true } } },
+  });
+  if (!booking) throw new AppError("Booking not found.", 404, "NOT_FOUND");
+  if (booking.paymentOrder?.id) {
+    return { orderId: booking.paymentOrder.id };
+  }
+  let amountMinor = booking.amountMinor;
+  if (amountMinor <= 0 && booking.resourceType === "COACHING_SESSION") {
+    const ses = await prisma.coachingSession.findUnique({
+      where: { id: booking.resourceId },
+      select: { priceMinor: true },
+    });
+    if (ses && ses.priceMinor > 0) {
+      amountMinor = ses.priceMinor;
+      await prisma.booking.update({ where: { id: booking.id }, data: { amountMinor } });
+    }
+  }
+  if (amountMinor <= 0) {
+    throw new AppError("This booking has no payable amount.", 400, "INVALID_AMOUNT");
+  }
+  const order = await prisma.$transaction((tx) =>
+    createPaymentOrder(tx, {
+      userId: memberId,
+      module: "FITNESS",
+      referenceType: booking.resourceType || "COACHING_SESSION",
+      amountMinor,
+      bookingId: booking.id,
+    }),
+  );
+  const attached = await attachProviderOrder(order);
+  return { orderId: attached.id };
+}
+
+export async function saveMemberMetric(
+  memberId: string,
+  input: {
+    trainerUserId?: string;
+    weightKg?: number;
+    heightCm?: number;
+    bodyFatPercent?: number;
+    chestCm?: number;
+    waistCm?: number;
+    hipCm?: number;
+    muscleMassKg?: number;
+    notes?: string;
+  },
+) {
+  let trainerUserId = input.trainerUserId?.trim() || "";
+  if (!trainerUserId) {
+    const latestPurchase = await prisma.packagePurchase.findFirst({
+      where: { memberId },
+      orderBy: { createdAt: "desc" },
+      select: { trainerUserId: true },
+    });
+    if (latestPurchase?.trainerUserId) {
+      trainerUserId = latestPurchase.trainerUserId;
+    } else {
+      const latestBooking = await prisma.booking.findFirst({
+        where: { memberId, module: "FITNESS" },
+        orderBy: { createdAt: "desc" },
+        select: { providerId: true },
+      });
+      if (latestBooking) trainerUserId = latestBooking.providerId;
+    }
+  }
+  if (!trainerUserId) {
+    throw new AppError("Please select or enroll with a fitness trainer first.", 400, "TRAINER_REQUIRED");
+  }
+
+  const noteParts: string[] = [];
+  if (typeof input.heightCm === "number" && input.heightCm > 0) {
+    noteParts.push(`Height: ${input.heightCm} cm`);
+  }
+  if (input.notes?.trim()) {
+    noteParts.push(input.notes.trim());
+  }
+
+  const metric = await prisma.fitnessMetric.create({
+    data: {
+      trainerUserId,
+      memberId,
+      assessedAt: new Date(),
+      weightGrams: typeof input.weightKg === "number" && input.weightKg > 0 ? Math.round(input.weightKg * 1000) : null,
+      bodyFatBps: typeof input.bodyFatPercent === "number" && input.bodyFatPercent > 0 ? Math.round(input.bodyFatPercent * 100) : null,
+      chestMm: typeof input.chestCm === "number" && input.chestCm > 0 ? Math.round(input.chestCm * 10) : null,
+      waistMm: typeof input.waistCm === "number" && input.waistCm > 0 ? Math.round(input.waistCm * 10) : null,
+      hipMm: typeof input.hipCm === "number" && input.hipCm > 0 ? Math.round(input.hipCm * 10) : null,
+      muscleMassGrams: typeof input.muscleMassKg === "number" && input.muscleMassKg > 0 ? Math.round(input.muscleMassKg * 1000) : null,
+      notes: noteParts.join(" · "),
+    },
+  });
+  await invalidateMarketplace("fitness", trainerUserId);
+  return metric;
 }
 
 export async function memberFitnessHome(memberId: string) {
@@ -1533,11 +1702,11 @@ export async function listClientMetrics(userId: string, memberId?: string) {
 }
 
 export async function trainerFinance(userId: string) {
-  await trainerOrThrow(userId);
+  const { user, data } = await trainerOrThrow(userId);
   const orders = await prisma.paymentOrder.findMany({
     where: { module: "FITNESS", OR: [{ booking: { providerId: userId } }, { packagePurchase: { trainerUserId: userId } }] },
     include: {
-      user: { select: { name: true } },
+      user: { select: { name: true, email: true } },
       commission: true,
       refunds: true,
       booking: true,
@@ -1570,6 +1739,14 @@ export async function trainerFinance(userId: string) {
         ? "platform default used by the existing payment service"
         : `CommissionRule v${resolvedFitnessCommission.version ?? 1} (${resolvedFitnessCommission.serviceType})`,
     rateBps: resolvedFitnessCommission.rateBps,
+    trainerName: user.name,
+    trainerPayout: {
+      accountHolder: data.payout?.accountHolder || user.name,
+      bankName: data.payout?.bankName || "",
+      accountLast4: data.payout?.accountLast4 || "",
+      ifsc: data.payout?.ifsc || "",
+      upiId: data.payout?.upiId || "",
+    },
     orders,
     rateKnown: true,
   };

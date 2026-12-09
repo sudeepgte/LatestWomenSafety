@@ -46,8 +46,15 @@ function repairTornCheckpointIfNeeded(dir) {
     const walBuf = fs.readFileSync(walPath);
     const segOffset = Number(currentCpLsn & 0xFFFFFFn);
 
-    // If offset points past file or at invalid length (< 24), a checkpoint tear occurred.
-    const hasTear = segOffset + 24 > walBuf.length || walBuf.readUInt32LE(segOffset) < 24;
+    // If offset points past file or does not point to a valid 122-byte RM_XLOG checkpoint record, a tear occurred.
+    const cpTotLen = segOffset + 24 <= walBuf.length ? walBuf.readUInt32LE(segOffset) : 0;
+    const cpRmid = segOffset + 24 <= walBuf.length ? walBuf.readUInt8(segOffset + 17) : 255;
+    const cpInfo = segOffset + 24 <= walBuf.length ? walBuf.readUInt8(segOffset + 16) : 255;
+    const hasTear =
+      segOffset + 122 > walBuf.length ||
+      cpTotLen !== 122 ||
+      cpRmid !== 0 ||
+      (cpInfo !== 0x00 && cpInfo !== 0x10);
     if (!hasTear) return;
 
     console.warn(`[dev-db] Detected ungraceful shutdown with torn checkpoint pointer at 0x${currentCpLsn.toString(16)}. Self-healing...`);
@@ -58,7 +65,8 @@ function repairTornCheckpointIfNeeded(dir) {
       if (off + 122 <= walBuf.length) {
         const totLen = walBuf.readUInt32LE(off);
         const rmid = walBuf.readUInt8(off + 17);
-        if (totLen === 122 && rmid === 0) {
+        const info = walBuf.readUInt8(off + 16);
+        if (totLen === 122 && rmid === 0 && (info === 0x00 || info === 0x10)) {
           latestValidOff = off;
           break;
         }

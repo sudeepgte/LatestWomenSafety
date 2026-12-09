@@ -209,56 +209,62 @@ export function ClientProgressView({ initialMetrics, clients }: ClientProgressVi
           )}
         </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredMetrics.map((m) => (
-            <div
-              key={m.id}
-              className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs transition hover:shadow-sm"
-            >
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <span className="font-bold text-slate-900 text-sm">{m.member.name}</span>
-                <span className="text-[11px] font-semibold text-slate-400">
-                  {new Date(m.assessedAt).toLocaleDateString()}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="rounded-xl bg-slate-50 p-2 border border-slate-100">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Weight</span>
-                  <span className="font-bold text-slate-800">
-                    {m.weightGrams ? `${(m.weightGrams / 1000).toFixed(1)} kg` : "—"}
-                  </span>
-                </div>
-
-                <div className="rounded-xl bg-slate-50 p-2 border border-slate-100">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Body Fat</span>
-                  <span className="font-bold text-slate-800">
-                    {m.bodyFatBps ? `${(m.bodyFatBps / 100).toFixed(1)}%` : "—"}
-                  </span>
-                </div>
-
-                <div className="rounded-xl bg-slate-50 p-2 border border-slate-100">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Chest</span>
-                  <span className="font-bold text-slate-800">
-                    {m.chestMm ? `${(m.chestMm / 10).toFixed(1)} cm` : "—"}
-                  </span>
-                </div>
-
-                <div className="rounded-xl bg-slate-50 p-2 border border-slate-100">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Waist</span>
-                  <span className="font-bold text-slate-800">
-                    {m.waistMm ? `${(m.waistMm / 10).toFixed(1)} cm` : "—"}
-                  </span>
-                </div>
-              </div>
-
-              {m.notes && (
-                <div className="mt-3 pt-2.5 border-t border-slate-100 text-xs text-slate-500 italic">
-                  &ldquo;{m.notes}&rdquo;
-                </div>
-              )}
-            </div>
-          ))}
+        <div className="overflow-x-auto rounded-2xl border border-slate-200/90 bg-white shadow-xs">
+          <table className="w-full min-w-[920px] text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <th className="px-4 py-3">Client</th>
+                <th className="px-3 py-3">Date</th>
+                <th className="px-3 py-3">Weight</th>
+                <th className="px-3 py-3">Height</th>
+                <th className="px-3 py-3">Body Fat</th>
+                <th className="px-3 py-3">Muscle</th>
+                <th className="px-3 py-3">Chest</th>
+                <th className="px-3 py-3">Waist</th>
+                <th className="px-3 py-3">Hip</th>
+                <th className="px-4 py-3">Description / Notes</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredMetrics.map((m) => {
+                const heightMatch = m.notes?.match(/Height:\s*([\d.]+)\s*cm/i);
+                const heightText = heightMatch ? `${heightMatch[1]} cm` : "—";
+                const cleanNotes = m.notes
+                  ? m.notes.replace(/Height:\s*[\d.]+\s*cm\s*·?\s*/i, "").trim()
+                  : "";
+                return (
+                  <tr key={m.id} className="hover:bg-slate-50/60 transition">
+                    <td className="px-4 py-3 font-bold text-slate-900 whitespace-nowrap">{m.member.name}</td>
+                    <td className="px-3 py-3 text-slate-500 whitespace-nowrap">
+                      {new Date(m.assessedAt).toLocaleDateString()}
+                    </td>
+                    <td className="px-3 py-3 font-semibold text-slate-800 whitespace-nowrap">
+                      {m.weightGrams ? `${(m.weightGrams / 1000).toFixed(1)} kg` : "—"}
+                    </td>
+                    <td className="px-3 py-3 font-semibold text-slate-800 whitespace-nowrap">{heightText}</td>
+                    <td className="px-3 py-3 font-semibold text-slate-800 whitespace-nowrap">
+                      {m.bodyFatBps ? `${(m.bodyFatBps / 100).toFixed(1)}%` : "—"}
+                    </td>
+                    <td className="px-3 py-3 font-semibold text-slate-800 whitespace-nowrap">
+                      {m.muscleMassGrams ? `${(m.muscleMassGrams / 1000).toFixed(1)} kg` : "—"}
+                    </td>
+                    <td className="px-3 py-3 font-semibold text-slate-800 whitespace-nowrap">
+                      {m.chestMm ? `${(m.chestMm / 10).toFixed(1)} cm` : "—"}
+                    </td>
+                    <td className="px-3 py-3 font-semibold text-slate-800 whitespace-nowrap">
+                      {m.waistMm ? `${(m.waistMm / 10).toFixed(1)} cm` : "—"}
+                    </td>
+                    <td className="px-3 py-3 font-semibold text-slate-800 whitespace-nowrap">
+                      {m.hipMm ? `${(m.hipMm / 10).toFixed(1)} cm` : "—"}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600 max-w-[260px] truncate" title={cleanNotes || undefined}>
+                      {cleanNotes || "—"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
 

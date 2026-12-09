@@ -162,20 +162,63 @@ export async function ensureFitnessPackageInvoice(orderId: string): Promise<Invo
 export async function getAuthorizedInvoicePdf(orderId: string, actorUserId: string, isAdmin: boolean) {
   const order = await prisma.paymentOrder.findUnique({
     where: { id: orderId },
-    include: { packagePurchase: true, enrollment: true, booking: true },
+    include: {
+      packagePurchase: true,
+      enrollment: true,
+      booking: true,
+      user: { select: { name: true, email: true } },
+    },
   });
-  const isFitness = Boolean(order && order.module === "FITNESS" && order.packagePurchase);
+  const isFitnessPackage = Boolean(order && order.module === "FITNESS" && order.packagePurchase);
+  const isFitnessBooking = Boolean(order && order.module === "FITNESS" && order.booking);
   const isMartial = Boolean(order && order.module === "MARTIAL_ARTS" && order.enrollment);
   const isDoctor = Boolean(order && order.module === "DOCTORS" && order.booking);
   const isGlow = Boolean(order && order.module === "GLOW_SPACE" && order.booking);
-  if (!order || (!isFitness && !isMartial && !isDoctor && !isGlow)) {
+  if (!order || (!isFitnessPackage && !isFitnessBooking && !isMartial && !isDoctor && !isGlow)) {
     throw new AppError("Invoice not found.", 404, "NOT_FOUND");
   }
-  if (order.userId !== actorUserId && !isAdmin) {
+  const isTrainerOwner =
+    (order.packagePurchase && order.packagePurchase.trainerUserId === actorUserId) ||
+    (order.booking && order.booking.providerId === actorUserId);
+  if (order.userId !== actorUserId && !isTrainerOwner && !isAdmin) {
     throw new AppError("You do not have permission to access this invoice.", 403, "FORBIDDEN");
   }
   if (!["PAID", "PARTIALLY_REFUNDED", "REFUNDED"].includes(order.status)) {
     throw new AppError("An invoice is only available for paid orders.", 409, "NOT_PAID");
+  }
+
+  if (isFitnessBooking && !isFitnessPackage) {
+    const invoiceNumber = buildInvoiceNumber(order.id, order.paidAt || new Date());
+    const bytes = generateInvoicePdfBuffer({
+      invoiceNumber,
+      issuedAt: order.paidAt || new Date(),
+      paidAt: order.paidAt || new Date(),
+      documentTitle: "Fitness Session Payment Receipt",
+      isSandbox: order.provider === "SANDBOX",
+      providerLabel: order.provider === "RAZORPAY" ? "Razorpay" : "Sandbox",
+      provider: order.provider,
+      paymentStatus: order.status,
+      orderId: order.id,
+      purchaseId: order.booking?.id || order.id,
+      providerPaymentId: order.providerPaymentId || null,
+      memberName: order.user?.name || "Member",
+      memberEmail: order.user?.email || "",
+      trainerName: "Fitness Coach",
+      packageName: order.referenceType.replaceAll("_", " "),
+      category: "Fitness Session",
+      deliveryMode: order.booking?.mode || "STUDIO",
+      sessionsLabel: "1 Session",
+      validityDays: 1,
+      bookingId: order.booking?.id || order.id,
+      acceptanceStatus: order.booking?.status || "CONFIRMED",
+      amountMinor: order.amountMinor,
+      currency: order.currency,
+    });
+    return {
+      invoice: { invoiceNumber, invoiceFileId: "" } as unknown as InvoiceSnapshotRecord,
+      bytes,
+      fileName: `${invoiceNumber}.pdf`,
+    };
   }
 
   const invoice = isMartial

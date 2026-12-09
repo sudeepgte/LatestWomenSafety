@@ -24,6 +24,8 @@ import {
   QrCode as QrIcon,
   Copy,
   Check,
+  Edit3,
+  Trash2,
 } from "lucide-react";
 import { formatWhen } from "@/lib/time";
 import { api } from "@/lib/api-client";
@@ -40,6 +42,7 @@ interface SessionItem {
   endsAt: string;
   capacity: number;
   bookedCount: number;
+  priceMinor?: number;
   status: string;
   location?: string | null;
   instructions?: string | null;
@@ -58,6 +61,7 @@ export function UpcomingSessionsView({ initialSessions }: UpcomingSessionsViewPr
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   // New session modal form state
   const [title, setTitle] = useState("");
@@ -97,13 +101,18 @@ export function UpcomingSessionsView({ initialSessions }: UpcomingSessionsViewPr
     return true;
   });
 
-  const handleAction = (sessionId: string, action: "start" | "complete" | "cancel") => {
+  const handleAction = (sessionId: string, action: "start" | "complete" | "cancel" | "delete") => {
     startTransition(async () => {
       try {
         await api(`/api/fitness/trainer/sessions/${sessionId}`, {
           method: "POST",
           body: JSON.stringify({ action, reason: action === "cancel" ? "Trainer cancelled session" : undefined }),
         });
+        if (action === "delete") {
+          setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+          push("Session deleted.", "ok");
+          return;
+        }
         setSessions((prev) =>
           prev.map((s) =>
             s.id === sessionId
@@ -119,6 +128,32 @@ export function UpcomingSessionsView({ initialSessions }: UpcomingSessionsViewPr
         push((err instanceof Error ? err.message : null) || `Failed to ${action} session.`, "err");
       }
     });
+  };
+
+  const openEditModal = (s: SessionItem) => {
+    const startDt = new Date(s.startsAt);
+    const endDt = new Date(s.endsAt);
+    const istDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(startDt);
+    const istTime = (dt: Date) =>
+      new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(dt);
+    setEditingId(s.id);
+    setTitle(s.title);
+    setCategory(s.category);
+    setDescription(s.description);
+    setDeliveryMode(s.deliveryMode);
+    setDate(istDate);
+    setStartTime(istTime(startDt));
+    setEndTime(istTime(endDt));
+    setCapacity(s.capacity);
+    setPrice(s.priceMinor && s.priceMinor > 0 ? String(s.priceMinor / 100) : "");
+    setLocation(s.location || "");
+    setFormError("");
+    setIsModalOpen(true);
   };
 
   const handleCreateSession = async (e: React.FormEvent) => {
@@ -149,6 +184,7 @@ export function UpcomingSessionsView({ initialSessions }: UpcomingSessionsViewPr
         const created = await api<SessionItem>("/api/fitness/trainer/sessions", {
           method: "POST",
           body: JSON.stringify({
+            id: editingId || undefined,
             title: title.trim(),
             category,
             description: description.trim() || `${title.trim()} personal training slot.`,
@@ -158,14 +194,21 @@ export function UpcomingSessionsView({ initialSessions }: UpcomingSessionsViewPr
             startTime,
             endTime,
             capacity: Number(capacity),
+            price: price.trim() || "0",
             location: location.trim() || undefined,
             bookable: true,
           }),
         });
 
-        setSessions((prev) => [created, ...prev]);
+        setSessions((prev) =>
+          editingId ? prev.map((item) => (item.id === editingId ? created : item)) : [created, ...prev]
+        );
+        setEditingId(null);
         setIsModalOpen(false);
-        push("Coaching session scheduled successfully!", "ok");
+        push(
+          editingId ? "Coaching session updated successfully!" : "Coaching session scheduled successfully!",
+          "ok"
+        );
       } catch (err: unknown) {
         setFormError((err instanceof Error ? err.message : null) || "Failed to schedule session.");
       }
@@ -310,44 +353,72 @@ export function UpcomingSessionsView({ initialSessions }: UpcomingSessionsViewPr
                       {s.bookedCount} / {s.capacity} booked
                     </span>
                   </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Price</span>
+                    <span className="font-bold text-slate-900">
+                      {s.priceMinor && s.priceMinor > 0 ? `₹${(s.priceMinor / 100).toFixed(0)}` : "Free"}
+                    </span>
+                  </div>
                 </div>
               </div>
 
-              <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                {s.status === "SCHEDULED" && (
-                  <>
-                    <button
-                      onClick={() => handleAction(s.id, "start")}
-                      disabled={isPending}
-                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 transition"
-                    >
-                      <Play className="h-3 w-3" />
-                      Start
-                    </button>
-                    <button
-                      onClick={() => handleAction(s.id, "cancel")}
-                      disabled={isPending}
-                      className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-500 hover:bg-rose-50 hover:text-rose-600 transition"
-                    >
-                      Cancel
-                    </button>
-                  </>
-                )}
+              <div className="mt-5 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  {s.status === "SCHEDULED" && (
+                    <>
+                      <button
+                        onClick={() => handleAction(s.id, "start")}
+                        disabled={isPending}
+                        className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 transition"
+                      >
+                        <Play className="h-3 w-3" />
+                        Start
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(s)}
+                        disabled={isPending}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                      >
+                        <Edit3 className="h-3 w-3" />
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => handleAction(s.id, "cancel")}
+                        disabled={isPending}
+                        className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-500 hover:bg-rose-50 hover:text-rose-600 transition"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  )}
 
-                {s.status === "IN_PROGRESS" && (
-                  <button
-                    onClick={() => handleAction(s.id, "complete")}
-                    disabled={isPending}
-                    className="w-full inline-flex items-center justify-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 transition"
-                  >
-                    <CheckSquare className="h-3.5 w-3.5" />
-                    Complete Session
-                  </button>
-                )}
+                  {s.status === "IN_PROGRESS" && (
+                    <button
+                      onClick={() => handleAction(s.id, "complete")}
+                      disabled={isPending}
+                      className="inline-flex items-center justify-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 transition"
+                    >
+                      <CheckSquare className="h-3.5 w-3.5" />
+                      Complete Session
+                    </button>
+                  )}
 
-                {s.status === "COMPLETED" && (
-                  <span className="text-xs text-slate-400 italic">Session marked complete</span>
-                )}
+                  {s.status === "COMPLETED" && (
+                    <span className="text-xs text-slate-400 italic">Session marked complete</span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleAction(s.id, "delete")}
+                  disabled={isPending}
+                  className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-100 transition"
+                  title="Delete Session"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
+                </button>
               </div>
             </div>
           ))}
@@ -360,7 +431,9 @@ export function UpcomingSessionsView({ initialSessions }: UpcomingSessionsViewPr
           <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
-                <h3 className="text-base font-bold text-slate-900">Schedule Coaching Session</h3>
+                <h3 className="text-base font-bold text-slate-900">
+                  {editingId ? "Edit Coaching Session" : "Schedule Coaching Session"}
+                </h3>
                 <p className="text-xs text-slate-500 mt-0.5">Create a bookable personal training slot or session batch.</p>
               </div>
               <button

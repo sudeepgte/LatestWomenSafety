@@ -14,6 +14,7 @@ import {
   RefreshCw,
   FileText,
   AlertCircle,
+  Download,
   Eye,
   X,
 } from "lucide-react";
@@ -21,16 +22,28 @@ import { formatPaise } from "@/lib/money";
 
 interface OrderItem {
   id: string;
+  providerOrderId?: string | null;
   providerPaymentId?: string | null;
   provider: string;
   userName: string;
+  userEmail?: string | null;
   itemName: string;
+  deliveryMode?: string | null;
   grossMinor: number;
   feeMinor: number;
   refundMinor: number;
   netMinor: number;
   status: string;
+  paidAt?: string | null;
   createdAt?: string;
+}
+
+interface TrainerPayoutInfo {
+  accountHolder: string;
+  bankName: string;
+  accountLast4: string;
+  ifsc: string;
+  upiId: string;
 }
 
 interface PaymentHistoryViewProps {
@@ -41,7 +54,18 @@ interface PaymentHistoryViewProps {
   rateSource: string;
   rateBps: number;
   settlement: string;
+  trainerName?: string;
+  trainerPayout?: TrainerPayoutInfo;
   orders: OrderItem[];
+}
+
+function formatIstDateTime(iso?: string | null): string {
+  if (!iso) return "—";
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    dateStyle: "medium",
+    timeStyle: "medium",
+  }).format(new Date(iso));
 }
 
 export function PaymentHistoryView({
@@ -52,10 +76,13 @@ export function PaymentHistoryView({
   rateSource,
   rateBps,
   settlement,
+  trainerName,
+  trainerPayout,
   orders,
 }: PaymentHistoryViewProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [selectedInvoiceOrder, setSelectedInvoiceOrder] = useState<OrderItem | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<OrderItem | null>(null);
 
   const filteredOrders = orders.filter((o) => {
@@ -176,6 +203,7 @@ export function PaymentHistoryView({
                   <th className="py-3 px-4">Refund</th>
                   <th className="py-3 px-4">Trainer Share</th>
                   <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right">Invoice</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
@@ -204,6 +232,30 @@ export function PaymentHistoryView({
                         {o.status}
                       </span>
                     </td>
+                    <td className="py-3.5 px-4 text-right">
+                      {o.status === "PAID" || o.status === "REFUNDED" ? (
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedInvoiceOrder(o)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-[#0F172A] hover:border-[#FECDD3] hover:bg-[#FFF1F2] hover:text-[#E11D48] transition"
+                          >
+                            <FileText className="h-3.5 w-3.5 text-[#F43F5E]" />
+                            <span>Invoice</span>
+                          </button>
+                          <a
+                            href={`/api/payments/orders/${o.id}/invoice`}
+                            download={`invoice-${o.id.slice(0, 8)}.pdf`}
+                            title="Download Receipt PDF"
+                            className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:border-[#FECDD3] hover:bg-[#FFF1F2] hover:text-[#E11D48] transition"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                          </a>
+                        </div>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -211,6 +263,177 @@ export function PaymentHistoryView({
           </div>
         )}
       </div>
+      {/* Professional Invoice Preview Modal */}
+      {selectedInvoiceOrder ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelectedInvoiceOrder(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-4 backdrop-blur-[2px]"
+        >
+          <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl">
+            <div className="flex items-start justify-between border-b border-[#E2E8F0] bg-[#0F172A] px-6 py-4 text-white">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#FDA4AF]">
+                  Fight D Fear · Payment Receipt &amp; Invoice
+                </p>
+                <div className="mt-1 flex items-center gap-2.5">
+                  <h2 className="text-base font-extrabold tracking-tight">
+                    FDF-INV-{selectedInvoiceOrder.id.slice(-8).toUpperCase()}
+                  </h2>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      selectedInvoiceOrder.status === "PAID"
+                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
+                        : "bg-rose-500/20 text-rose-200 border border-rose-400/30"
+                    }`}
+                  >
+                    {selectedInvoiceOrder.status}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedInvoiceOrder(null)}
+                aria-label="Close invoice modal"
+                className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-4 p-5 text-xs">
+              {/* Transaction & Razorpay Details */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Transaction &amp; Gateway Details
+                </p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase text-slate-400">Payment Gateway</p>
+                    <p className="mt-0.5 font-bold text-[#0F172A]">{selectedInvoiceOrder.provider}</p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase text-slate-400">Date &amp; Time (IST)</p>
+                    <p className="mt-0.5 font-bold text-[#0F172A]">
+                      {formatIstDateTime(selectedInvoiceOrder.paidAt || selectedInvoiceOrder.createdAt)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase text-slate-400">Razorpay Payment / Transfer ID</p>
+                    <p className="mt-0.5 font-mono text-[11px] font-bold text-[#0F172A] break-all">
+                      {selectedInvoiceOrder.providerPaymentId || "—"}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase text-slate-400">Razorpay Order ID</p>
+                    <p className="mt-0.5 font-mono text-[11px] font-semibold text-slate-700 break-all">
+                      {selectedInvoiceOrder.providerOrderId || "—"}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Client, Service & Bank Settlement Details */}
+              <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Client &amp; Settlement Details
+                </p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase text-slate-400">Client Name</p>
+                    <p className="mt-0.5 font-bold text-[#0F172A]">{selectedInvoiceOrder.userName}</p>
+                    {selectedInvoiceOrder.userEmail ? (
+                      <p className="text-[11px] text-slate-500 truncate">{selectedInvoiceOrder.userEmail}</p>
+                    ) : null}
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase text-slate-400">Service / Package</p>
+                    <p className="mt-0.5 font-bold text-[#0F172A]">{selectedInvoiceOrder.itemName}</p>
+                    {selectedInvoiceOrder.deliveryMode ? (
+                      <p className="text-[11px] text-slate-500">{selectedInvoiceOrder.deliveryMode}</p>
+                    ) : null}
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase text-slate-400">Trainer / Payee</p>
+                    <p className="mt-0.5 font-bold text-[#0F172A]">
+                      {trainerPayout?.accountHolder || trainerName || "Fitness Coach"}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase text-slate-400">Settlement Bank / UPI</p>
+                    {trainerPayout?.bankName || trainerPayout?.upiId ? (
+                      <div className="mt-0.5 space-y-0.5">
+                        {trainerPayout.bankName ? (
+                          <p className="font-bold text-[#0F172A]">
+                            {trainerPayout.bankName}
+                            {trainerPayout.accountLast4 ? ` (•••• ${trainerPayout.accountLast4})` : ""}
+                          </p>
+                        ) : null}
+                        {trainerPayout.ifsc ? (
+                          <p className="font-mono text-[10.5px] text-slate-500">IFSC: {trainerPayout.ifsc}</p>
+                        ) : null}
+                        {trainerPayout.upiId ? (
+                          <p className="font-mono text-[10.5px] text-slate-600">UPI: {trainerPayout.upiId}</p>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <p className="mt-0.5 text-[11px] text-slate-500">Configured in Profile → Payout</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Financial Breakdown */}
+              <div className="space-y-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600">Gross Amount Paid</span>
+                  <span className="font-bold text-[#0F172A]">{formatPaise(selectedInvoiceOrder.grossMinor)}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600">Platform Commission ({(rateBps / 100).toFixed(1)}%)</span>
+                  <span className="font-semibold text-rose-600">-{formatPaise(selectedInvoiceOrder.feeMinor)}</span>
+                </div>
+                {selectedInvoiceOrder.refundMinor > 0 ? (
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-600">Refunded</span>
+                    <span className="font-semibold text-rose-600">-{formatPaise(selectedInvoiceOrder.refundMinor)}</span>
+                  </div>
+                ) : null}
+                <div className="flex items-center justify-between border-t border-slate-200 pt-2.5">
+                  <span className="font-bold text-[#0F172A]">Net Trainer Earnings</span>
+                  <span className="text-base font-extrabold text-emerald-700">
+                    {formatPaise(selectedInvoiceOrder.netMinor)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3.5">
+              <span className="font-mono text-[10px] text-slate-400">Ref: {selectedInvoiceOrder.id}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedInvoiceOrder(null)}
+                  className="h-9 rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  Close
+                </button>
+                <a
+                  href={`/api/payments/orders/${selectedInvoiceOrder.id}/invoice`}
+                  download={`receipt-${selectedInvoiceOrder.id.slice(0, 8)}.pdf`}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#F43F5E] px-4 text-xs font-bold text-white shadow-xs hover:bg-[#E11D48] transition"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Download Receipt</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -6,6 +6,8 @@ import {
   bookWithOptions,
   cancelClass,
   closeQrWindow,
+  deletePackage,
+  ensureFitnessBookingPaymentOrder,
   listClientMetrics,
   listTrainerBookings,
   listTrainerClasses,
@@ -22,6 +24,7 @@ import {
   saveCoachingSession,
   saveFitnessPackage,
   saveGroupClass,
+  saveMemberMetric,
   saveRoster,
   sessionAction,
   setPackageActive,
@@ -76,7 +79,7 @@ export async function handleFitnessApi(request: Request, path: string[], method:
   if (a === "fitness" && b === "trainer" && c === "bookings" && d && method === "POST") {
     const user = await requireUser(["FITNESS_TRAINER"]);
     const body = await readJson(request, z.object({
-      action: z.enum(["approve", "reject", "cancel", "reschedule", "start", "complete", "terminate", "noshow"]),
+      action: z.enum(["approve", "reject", "cancel", "reschedule", "start", "complete", "terminate", "noshow", "delete"]),
       reason: z.string().max(500).optional(),
       date: z.string().optional(),
       time: z.string().optional(),
@@ -87,7 +90,7 @@ export async function handleFitnessApi(request: Request, path: string[], method:
   if (key === "POST fitness/trainer/sessions") return saveCoachingSession((await requireUser(["FITNESS_TRAINER"])).id, await readJson(request, sessionSchema));
   if (a === "fitness" && b === "trainer" && c === "sessions" && d && method === "POST") {
     const user = await requireUser(["FITNESS_TRAINER"]);
-    const body = await readJson(request, z.object({ action: z.enum(["cancel", "start", "complete"]), reason: z.string().optional() }));
+    const body = await readJson(request, z.object({ action: z.enum(["cancel", "start", "complete", "delete"]), reason: z.string().optional() }));
     return sessionAction(user.id, d, body.action, body.reason);
   }
   if (key === "GET fitness/trainer/classes") return listTrainerClasses((await requireUser(["FITNESS_TRAINER"])).id);
@@ -129,6 +132,7 @@ export async function handleFitnessApi(request: Request, path: string[], method:
       category: z.string().min(2).max(100),
       description: z.string().min(10).max(2000),
       deliveryMode: z.string(),
+      meetingLink: z.string().max(500).nullable().optional(),
       price: z.string(),
       sessions: z.number().int().min(0),
       validityDays: z.number().int().positive().max(730),
@@ -143,7 +147,8 @@ export async function handleFitnessApi(request: Request, path: string[], method:
   }
   if (a === "fitness" && b === "trainer" && c === "packages" && d && method === "POST") {
     const user = await requireUser(["FITNESS_TRAINER"]);
-    const body = await readJson(request, z.object({ action: z.enum(["activate", "deactivate", "archive"]) }));
+    const body = await readJson(request, z.object({ action: z.enum(["activate", "deactivate", "archive", "delete"]) }));
+    if (body.action === "delete") return deletePackage(user.id, d);
     if (body.action === "archive") return archivePackage(user.id, d);
     return setPackageActive(user.id, d, body.action === "activate");
   }
@@ -197,6 +202,26 @@ export async function handleFitnessApi(request: Request, path: string[], method:
     return replyToFitnessReview(user.id, d, body.response);
   }
   if (key === "GET fitness/member/home") return memberFitnessHome((await requireUser(["MEMBER"])).id);
+  if (key === "POST fitness/member/metrics") {
+    const user = await requireUser(["MEMBER"]);
+    return saveMemberMetric(
+      user.id,
+      await readJson(
+        request,
+        z.object({
+          trainerUserId: z.string().optional(),
+          weightKg: z.number().positive().optional(),
+          heightCm: z.number().positive().optional(),
+          bodyFatPercent: z.number().positive().optional(),
+          chestCm: z.number().positive().optional(),
+          waistCm: z.number().positive().optional(),
+          hipCm: z.number().positive().optional(),
+          muscleMassKg: z.number().positive().optional(),
+          notes: z.string().max(1000).optional(),
+        }),
+      ),
+    );
+  }
   if (key === "POST fitness/member/book") {
     const user = await requireUser(["MEMBER"]);
     const body = await readJson(request, z.object({
@@ -214,6 +239,10 @@ export async function handleFitnessApi(request: Request, path: string[], method:
       acknowledgements: z.boolean(),
     }));
     return bookWithOptions(user, { ...body, idempotencyKey: request.headers.get("idempotency-key") || undefined });
+  }
+  if (a === "fitness" && b === "member" && c === "bookings" && d && path[4] === "checkout" && method === "POST") {
+    const user = await requireUser(["MEMBER"]);
+    return ensureFitnessBookingPaymentOrder(user.id, d);
   }
   if (a === "fitness" && b === "member" && c === "bookings" && d && path[4] === "reschedule" && method === "POST") {
     const user = await requireUser(["MEMBER"]);

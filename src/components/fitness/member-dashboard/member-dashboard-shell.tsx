@@ -526,7 +526,7 @@ export function MemberDashboardShell({
           </div>
         </nav>
 
-        {(() => {
+        {activeTab === "overview" && (() => {
               const activeTrainer = trainers.find((t) => t.userId === selectedTrainerId);
               if (!activeTrainer) return null;
               const now = new Date();
@@ -643,7 +643,12 @@ export function MemberDashboardShell({
                     {activeTrainer.upcomingSessions && activeTrainer.upcomingSessions.length > 0 ? (
                       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                         {activeTrainer.upcomingSessions.map((ses) => {
-                          const isLockedByDate = new Date(ses.startsAt) > now;
+                          const startsAtMs = new Date(ses.startsAt).getTime();
+                          const endsAtMs = ses.endsAt ? new Date(ses.endsAt).getTime() : startsAtMs;
+                          const opensAtMs = startsAtMs - 30 * 60 * 1000;
+                          const isBeforeOpenWindow = now.getTime() < opensAtMs;
+                          const isSessionEnded = now.getTime() >= endsAtMs;
+                          const isFull = ses.bookedCount >= ses.capacity;
                           return (
                             <div
                               key={ses.id}
@@ -689,15 +694,7 @@ export function MemberDashboardShell({
                                 >
                                   View
                                 </button>
-                                {isLockedByDate ? (
-                                  <button
-                                    type="button"
-                                    disabled
-                                    className="flex flex-1 cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-400"
-                                  >
-                                    Opens on {new Date(ses.startsAt).toLocaleDateString()}
-                                  </button>
-                                ) : (() => {
+                                {(() => {
                                   const sesBooking = initialData.bookings.find(
                                     (b) => b.resourceId === ses.id || b.startsAt === ses.startsAt
                                   );
@@ -707,9 +704,26 @@ export function MemberDashboardShell({
                                     return (
                                       <button
                                         type="button"
-                                        onClick={() => {
+                                        onClick={async () => {
                                           if (sesBooking?.paymentOrder?.id) {
                                             router.push(`/payments/checkout?orderId=${sesBooking.paymentOrder.id}`);
+                                            return;
+                                          }
+                                          if (!sesBooking?.id) {
+                                            push("Booking record not found. Please refresh.", "err");
+                                            return;
+                                          }
+                                          try {
+                                            const res = await api<{ orderId: string }>(
+                                              `/api/fitness/member/bookings/${sesBooking.id}/checkout`,
+                                              { method: "POST" },
+                                            );
+                                            router.push(`/payments/checkout?orderId=${res.orderId}`);
+                                          } catch (err) {
+                                            push(
+                                              err instanceof Error ? err.message : "Could not open Razorpay checkout.",
+                                              "err",
+                                            );
                                           }
                                         }}
                                         className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition"
@@ -742,16 +756,51 @@ export function MemberDashboardShell({
                                       </button>
                                     );
                                   }
+                                  if (isFull) {
+                                    return (
+                                      <button
+                                        type="button"
+                                        disabled
+                                        className="flex flex-1 cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700"
+                                      >
+                                        Booking Full
+                                      </button>
+                                    );
+                                  }
+                                  if (isBeforeOpenWindow) {
+                                    return (
+                                      <button
+                                        type="button"
+                                        disabled
+                                        className="flex flex-1 cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-400"
+                                      >
+                                        Opens 30m before
+                                      </button>
+                                    );
+                                  }
+                                  if (isSessionEnded) {
+                                    return (
+                                      <button
+                                        type="button"
+                                        disabled
+                                        className="flex flex-1 cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-bold text-slate-400"
+                                      >
+                                        Booking Closed
+                                      </button>
+                                    );
+                                  }
                                   return (
                                     <button
                                       type="button"
                                       onClick={async () => {
                                         try {
-                                          await api(`/api/fitness/trainers/${selectedTrainerId}/bookings`, {
+                                          await api("/api/fitness/member/book", {
                                             method: "POST",
                                             body: JSON.stringify({
-                                              startsAt: ses.startsAt,
-                                              mode: ses.deliveryMode.toLowerCase().includes("online") ? "ONLINE" : "IN_PERSON",
+                                              trainerUserId: selectedTrainerId,
+                                              kind: "SESSION",
+                                              sessionId: ses.id,
+                                              acknowledgements: true,
                                             }),
                                           });
                                           push("Booking request sent to trainer.", "ok");
@@ -790,7 +839,9 @@ export function MemberDashboardShell({
           ) : null}
           {activeTab === "bookings" ? <BookingsTab data={initialData} onSelectTab={selectTab} /> : null}
           {activeTab === "attendance" ? <QrAttendanceTab data={initialData} /> : null}
-          {activeTab === "progress" ? <ProgressTab data={initialData} /> : null}
+          {activeTab === "progress" ? (
+            <ProgressTab data={initialData} trainerUserId={selectedTrainerId} />
+          ) : null}
           {activeTab === "reviews" ? <ReviewsTab data={initialData} /> : null}
         </div>
 

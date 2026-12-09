@@ -25,6 +25,7 @@ import {
   Clock,
   IndianRupee,
   Edit3,
+  Trash2,
 } from "lucide-react";
 import { formatPaise } from "@/lib/money";
 import { api } from "@/lib/api-client";
@@ -37,6 +38,7 @@ interface PackageItem {
   category: string;
   description: string;
   deliveryMode: string;
+  meetingLink?: string | null;
   priceMinor: number;
   sessions: number;
   validityDays: number;
@@ -154,6 +156,21 @@ export function PackagesClientView({ initialPackages, trainerModes }: PackagesCl
         push("Package archived.", "ok");
       } catch (err: unknown) {
         push((err instanceof Error ? err.message : null) || "Failed to archive package.", "err");
+      }
+    });
+  };
+
+  const handleDeletePackage = (pack: PackageItem) => {
+    startTransition(async () => {
+      try {
+        await api(`/api/fitness/trainer/packages/${pack.id}`, {
+          method: "POST",
+          body: JSON.stringify({ action: "delete" }),
+        });
+        setPackages((prev) => prev.filter((p) => p.id !== pack.id));
+        push(`Package "${pack.name}" deleted.`, "ok");
+      } catch (err: unknown) {
+        push((err instanceof Error ? err.message : null) || "Failed to delete package.", "err");
       }
     });
   };
@@ -480,17 +497,41 @@ export function PackagesClientView({ initialPackages, trainerModes }: PackagesCl
                         </button>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => handleArchive(pack)}
-                        disabled={isPending}
-                        className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-500 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition"
-                      >
-                        Archive
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleArchive(pack)}
+                          disabled={isPending}
+                          className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-500 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition"
+                        >
+                          Archive
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePackage(pack)}
+                          disabled={isPending}
+                          className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-100 transition"
+                          title="Delete Package"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete
+                        </button>
+                      </div>
                     </>
                   ) : (
-                    <span className="text-xs text-slate-400 font-medium">Archived on {new Date(pack.archivedAt).toLocaleDateString()}</span>
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <span className="text-xs text-slate-400 font-medium">Archived on {new Date(pack.archivedAt).toLocaleDateString()}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePackage(pack)}
+                        disabled={isPending}
+                        className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-100 transition"
+                        title="Delete Package"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>

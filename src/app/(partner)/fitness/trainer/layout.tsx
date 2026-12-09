@@ -9,7 +9,6 @@ import { assessTrainerProfile, mergeTrainerProfile } from "@/lib/fitness-profile
 const OPERATIONAL = [
   "/fitness/trainer/bookings",
   "/fitness/trainer/sessions",
-  "/fitness/trainer/classes",
   "/fitness/trainer/packages",
   "/fitness/trainer/attendance",
   "/fitness/trainer/progress",
@@ -39,7 +38,6 @@ export default async function TrainerStudioLayout({ children }: { children: Reac
       items: [
         { href: "/fitness/trainer/bookings", label: "Booking Sessions", icon: "appointments", badge: counts.bookings },
         { href: "/fitness/trainer/sessions", label: "Upcoming Sessions", icon: "sessions", badge: counts.upcoming },
-        { href: "/fitness/trainer/classes", label: "Manage Classes", icon: "classes" },
         { href: "/fitness/trainer/packages", label: "Packages & Plans", icon: "packages", badge: counts.packages },
         { href: "/fitness/trainer/attendance", label: "Attendance & Roster", icon: "attendance" },
       ],

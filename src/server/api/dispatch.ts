@@ -1359,6 +1359,19 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       }
     }
     if (
+      order.module === "FITNESS" &&
+      order.status !== "PAID" &&
+      order.status !== "REFUNDED" &&
+      activePaymentProvider() === "RAZORPAY" &&
+      resolvedOrder.provider !== "RAZORPAY"
+    ) {
+      const upgraded = await prisma.paymentOrder.update({
+        where: { id: order.id },
+        data: { provider: "RAZORPAY" },
+      });
+      resolvedOrder = { ...resolvedOrder, provider: upgraded.provider };
+    }
+    if (
       resolvedOrder.provider === "RAZORPAY" &&
       !resolvedOrder.providerOrderId &&
       resolvedOrder.amountMinor > 0 &&
