@@ -4,6 +4,7 @@ import {
   ageOn,
   assessCentre,
   centreFieldErrors,
+  computeBatchUpcomingSlots,
   emptyProfileData,
   indianMobile,
   isMinorAgeGroup,
@@ -180,5 +181,51 @@ describe("martial arts rules", () => {
     expect(split.grossMinor).toBe(300000);
     expect(split.commissionMinor).toBe(30000);
     expect(split.providerShareMinor).toBe(270000);
+  });
+
+  it("computes upcoming bookable batch slots respecting days, endTime, startDate, and blockedDates", () => {
+    // 2026-12-09 is a Wednesday in IST. 04:00 UTC = 09:30 IST.
+    const morningIst = new Date("2026-12-09T04:00:00.000Z");
+    const eveningIst = new Date("2026-12-09T14:30:00.000Z"); // 20:00 IST
+
+    const openToday = computeBatchUpcomingSlots({
+      days: ["Wednesday", "Thursday", "Saturday"],
+      startTime: "11:00",
+      endTime: "12:00",
+      startDate: "2026-12-09",
+      blockedDates: ["2026-12-10"], // block Thursday
+      timeZone: "Asia/Kolkata",
+      maxDays: 7,
+      maxSlots: 3,
+      now: morningIst,
+    });
+    expect(openToday.map((s) => s.date)).toEqual(["2026-12-09", "2026-12-12", "2026-12-16"]);
+    expect(openToday[0]?.isToday).toBe(true);
+
+    // At 20:00 IST, 11:00-12:00 on 2026-12-09 has ended, so it skips today.
+    const afterSlotEnded = computeBatchUpcomingSlots({
+      days: ["Wednesday", "Thursday"],
+      startTime: "11:00",
+      endTime: "12:00",
+      startDate: "2026-12-09",
+      timeZone: "Asia/Kolkata",
+      maxDays: 7,
+      maxSlots: 2,
+      now: eveningIst,
+    });
+    expect(afterSlotEnded.map((s) => s.date)).toEqual(["2026-12-10", "2026-12-16"]);
+
+    // Future startDate filters earlier dates
+    const futureStart = computeBatchUpcomingSlots({
+      days: ["Wednesday", "Thursday", "Saturday"],
+      startTime: "11:00",
+      endTime: "12:00",
+      startDate: "2026-12-12",
+      timeZone: "Asia/Kolkata",
+      maxDays: 7,
+      maxSlots: 2,
+      now: morningIst,
+    });
+    expect(futureStart.map((s) => s.date)).toEqual(["2026-12-12", "2026-12-16"]);
   });
 });

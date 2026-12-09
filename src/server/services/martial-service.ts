@@ -26,7 +26,14 @@ export async function listCentres(search: URLSearchParams) {
     prisma.martialCentre.count({ where }),
     prisma.martialCentre.findMany({
       where,
-      include: { programs: { where: { active: true }, take: 3 }, owner: { select: { isDemo: true } } },
+      include: {
+        programs: {
+          where: { active: true },
+          take: 3,
+          include: { batches: { where: { active: true }, select: { id: true, monthlyFeeMinor: true } } },
+        },
+        owner: { select: { isDemo: true } },
+      },
       skip: paging.skip,
       take: paging.take,
     }),

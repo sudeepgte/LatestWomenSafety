@@ -14,19 +14,25 @@ import {
   createEnrollmentPayment,
   createMartialReview,
   decideApplication,
+  deleteBatch,
   endQr,
   getCentreStudent,
   getCentreWorkspace,
   getPublicCentre,
+  listBatchAttendanceOverview,
   listCentreBatches,
+  listCentreReviewsAndRequests,
   listCentreStudents,
   listExams,
   listInstructors,
+  listMemberAvailableMartialCentres,
   listPublicCentres,
   myMartialEnrollments,
+  myMartialMemberReviewsData,
   openQr,
   pastSessions,
   promoteExam,
+  replyMartialReview,
   roster,
   saveBatch,
   saveCentreProfile,
@@ -103,6 +109,7 @@ const batchSchema = z.object({
   status: z.string(),
   startDate: z.string().nullable().optional(),
   meetingLink: z.string().optional(),
+  sessionCode: z.string().optional(),
 });
 
 export async function handleMartialApi(request: Request, path: string[], method: string): Promise<unknown | undefined> {
@@ -114,6 +121,10 @@ export async function handleMartialApi(request: Request, path: string[], method:
   if (key === "GET martial-arts/centres") {
     await requireUser(["MEMBER", "ADMIN", "SUPER_ADMIN"]);
     return listPublicCentres(search);
+  }
+  if (key === "GET martial-arts/centres/available") {
+    await requireUser(["MEMBER", "ADMIN", "SUPER_ADMIN"]);
+    return listMemberAvailableMartialCentres();
   }
   if (a === "martial-arts" && b === "centres" && c && !d && method === "GET") {
     await requireUser(["MEMBER", "ADMIN", "SUPER_ADMIN"]);
@@ -136,6 +147,18 @@ export async function handleMartialApi(request: Request, path: string[], method:
     await assertCentreOperational(user.id);
     const body = await readJson(request, z.object({ status: z.string() }));
     return setBatchStatus(user.id, d, body.status);
+  }
+  if (a === "martial-arts" && b === "centre" && c === "batches" && d && method === "DELETE") {
+    const user = await requireUser(["MARTIAL_ARTS_CENTRE"]);
+    return deleteBatch(user.id, d);
+  }
+  if (key === "GET martial-arts/centre/reviews") {
+    return listCentreReviewsAndRequests((await requireUser(["MARTIAL_ARTS_CENTRE"])).id);
+  }
+  if (a === "martial-arts" && b === "centre" && c === "reviews" && d && method === "POST") {
+    const user = await requireUser(["MARTIAL_ARTS_CENTRE"]);
+    const body = await readJson(request, z.object({ response: z.string().min(2).max(1000) }));
+    return replyMartialReview(user.id, d, body.response);
   }
   if (key === "GET martial-arts/centre/instructors") return listInstructors((await requireUser(["MARTIAL_ARTS_CENTRE"])).id);
   if (key === "POST martial-arts/centre/instructors") {
@@ -165,6 +188,12 @@ export async function handleMartialApi(request: Request, path: string[], method:
     await assertCentreOperational(user.id);
     const body = await readJson(request, z.object({ decision: z.enum(["approve", "reject"]), reason: z.string().optional() }));
     return decideApplication(user.id, d, body.decision, body.reason);
+  }
+  if (key === "GET martial-arts/centre/attendance/overview") {
+    const user = await requireUser(["MARTIAL_ARTS_CENTRE"]);
+    const batchId = search.get("batchId");
+    if (!batchId) throw new AppError("Choose a batch first.", 400, "VALIDATION_ERROR");
+    return listBatchAttendanceOverview(user.id, batchId);
   }
   if (key === "GET martial-arts/centre/attendance") {
     const user = await requireUser(["MARTIAL_ARTS_CENTRE"]);
@@ -240,6 +269,7 @@ export async function handleMartialApi(request: Request, path: string[], method:
     })));
   }
   if (key === "GET martial-arts/my-enrollments") return myMartialEnrollments((await requireUser(["MEMBER"])).id);
+  if (key === "GET martial-arts/my-reviews") return myMartialMemberReviewsData((await requireUser(["MEMBER"])).id);
   if (a === "martial-arts" && b === "applications" && c && d === "pay" && method === "POST") {
     return createEnrollmentPayment((await requireUser(["MEMBER"])).id, c);
   }

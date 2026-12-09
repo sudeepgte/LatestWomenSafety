@@ -86,6 +86,22 @@ function signDoctorEmailToken(email: string, otpId: string): string {
   return `${otpId}.${exp}.${sig}`;
 }
 
+export async function consumedRegistrationToken(email: string, purpose: string) {
+  const clean = email.toLowerCase().trim();
+  const otp = await prisma.otpCode.findFirst({
+    where: { target: clean, purpose, consumedAt: { not: null } },
+    orderBy: { consumedAt: "desc" },
+  });
+  if (!otp?.consumedAt || otp.consumedAt.getTime() < Date.now() - DOCTOR_VERIFICATION_TOKEN_TTL_MS) {
+    throw new AppError(
+      "Please verify your email address with OTP before completing registration.",
+      400,
+      "EMAIL_NOT_VERIFIED",
+    );
+  }
+  return signDoctorEmailToken(clean, otp.id);
+}
+
 function parseDoctorEmailToken(email: string, token: string): { otpId: string } | null {
   const parts = token.split(".");
   if (parts.length !== 3) return null;
@@ -1819,7 +1835,7 @@ export async function verifyOtp(email: string, code: string, purpose: string) {
   return { user: toPublicUser(updated) };
 }
 
-export async function loginAccount(identifier: string, password: string, ip: string) {
+export async function authenticateCredentials(identifier: string, password: string, ip: string) {
   const cleanId = identifier.trim();
   await rateLimit(`login:${cleanId.toLowerCase()}:${ip}`, 10, 15 * 60 * 1000);
   const user = await prisma.user.findFirst({
@@ -1837,8 +1853,13 @@ export async function loginAccount(identifier: string, password: string, ip: str
   }
   if (!user.emailVerified) throw new AppError("Verify your email before signing in.", 403, "EMAIL_UNVERIFIED");
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-  await createSession(user.id);
   await audit({ actorId: user.id, action: "LOGIN", resourceType: "User", resourceId: user.id });
+  return user;
+}
+
+export async function loginAccount(identifier: string, password: string, ip: string) {
+  const user = await authenticateCredentials(identifier, password, ip);
+  await createSession(user.id);
   return { user: toPublicUser(user) };
 }
 

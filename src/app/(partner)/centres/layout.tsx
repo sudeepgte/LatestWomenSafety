@@ -6,6 +6,7 @@ const OPERATIONAL = [
   "/centres/batches",
   "/centres/students",
   "/centres/attendance",
+  "/centres/reviews",
   "/centres/grading",
   "/centres/instructors",
   "/centres/past-sessions",

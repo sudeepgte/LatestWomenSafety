@@ -10,7 +10,7 @@ export default function UserRegisterPage() {
           Create your Fight D Fear account
         </h1>
         <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-gray)]">
-          Registration collects only what you need to sign in safely. Email OTP verification is required to verify identity and enable emergency safety alerts.
+          Email OTP verification is required before this account can be used.
         </p>
       </div>
 

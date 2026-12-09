@@ -24,11 +24,11 @@ const PHONE_10_REGEX = /^\d{10}$/;
 const INTL_PHONE_REGEX = /^\d{7,15}$/;
 
 const COUNTRY_CODES = [
-  { code: "+91", label: "India (+91)" },
-  { code: "+1", label: "US/Canada (+1)" },
-  { code: "+44", label: "UK (+44)" },
-  { code: "+61", label: "Australia (+61)" },
-  { code: "+971", label: "UAE (+971)" },
+  { code: "+91", label: "+91 (IN)" },
+  { code: "+1", label: "+1 (US)" },
+  { code: "+44", label: "+44 (UK)" },
+  { code: "+61", label: "+61 (AU)" },
+  { code: "+971", label: "+971 (AE)" },
 ];
 
 function getPasswordStrength(password: string): { score: number; label: string; color: string } {
@@ -217,10 +217,7 @@ export function InvestorRegisterForm() {
       });
       setShowConfirmModal(false);
       setCreatedSuccess(true);
-      push("Investor account created! Redirecting to login...");
-      setTimeout(() => {
-        router.push(`/investor/login?email=${encodeURIComponent(values.email.trim().toLowerCase())}`);
-      }, 1400);
+      push("Investor account created successfully!");
     } catch (error) {
       const message = error instanceof Error ? error.message : "Registration failed.";
       setFormError(message);
@@ -234,45 +231,49 @@ export function InvestorRegisterForm() {
   const strength = getPasswordStrength(values.password);
   const fullMobilePreview = `${values.countryCode} ${values.phone.trim().replace(/[\s()-]/g, "")}`;
 
-  if (createdSuccess) {
-    return (
-      <div className="rounded-2xl border border-[#bbf7d0] bg-[#f0fdf4] p-6 text-center">
-        <CheckCircle2 className="mx-auto h-10 w-10 text-[#16A36A]" />
-        <h2 className="mt-3 text-lg font-bold text-[#172033]">Registration Successful</h2>
-        <p className="mt-1 text-sm text-[#64748B]">
-          Your investor account has been created. Redirecting to sign in...
-        </p>
-      </div>
-    );
-  }
-
   return (
     <>
-      <form onSubmit={handlePreSubmit} className="space-y-4">
+      <form onSubmit={handlePreSubmit} className="space-y-4 w-full min-w-0" noValidate>
         {formError && (
-          <div className="rounded-xl border border-[#fecaca] bg-[#fef2f2] px-4 py-3 text-xs font-medium text-[#DC2626]">
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
             {formError}
           </div>
         )}
 
         <div>
-          <label className="mb-1 block text-xs font-semibold text-[#172033]">Full Name *</label>
+          <label htmlFor="inv-reg-name" className="block text-[13px] font-semibold text-[#0F172A]">
+            Full Name <span className="text-[#DC2626]">*</span>
+          </label>
           <input
+            id="inv-reg-name"
             value={values.name}
-            onChange={(e) => setValues({ ...values, name: e.target.value })}
+            onChange={(e) => {
+              setValues({ ...values, name: e.target.value });
+              setErrors((prev) => ({ ...prev, name: undefined }));
+            }}
             placeholder="Enter your full name"
-            className="w-full rounded-xl border border-[#E8EAF0] px-3.5 py-2.5 text-sm"
+            className="mt-1.5 h-11 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#F43F5E] focus:outline-none focus:ring-2 focus:ring-[#F43F5E]/15"
           />
-          {errors.name && <p className="mt-1 text-xs text-[#DC2626]">{errors.name}</p>}
+          {errors.name && <p className="mt-1 text-xs font-medium text-[#DC2626]">{errors.name}</p>}
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-semibold text-[#172033]">Mobile Number *</label>
-          <div className="grid grid-cols-[120px_1fr] gap-2">
+          <label htmlFor="inv-reg-phone" className="block text-[13px] font-semibold text-[#0F172A]">
+            Mobile Number <span className="text-[#DC2626]">*</span>
+          </label>
+          <div className="mt-1.5 grid grid-cols-[108px_1fr] gap-2">
             <select
+              aria-label="Country code"
               value={values.countryCode}
-              onChange={(e) => setValues({ ...values, countryCode: e.target.value })}
-              className="rounded-xl border border-[#E8EAF0] bg-white px-2.5 py-2.5 text-xs font-medium"
+              onChange={(e) => {
+                const nextCode = e.target.value;
+                setValues({
+                  ...values,
+                  countryCode: nextCode,
+                  phone: nextCode === "+91" ? values.phone.slice(0, 10) : values.phone,
+                });
+              }}
+              className="!h-11 !min-h-0 !py-0 rounded-xl border border-[#E2E8F0] bg-white px-2.5 text-xs font-semibold text-[#0F172A] focus:border-[#F43F5E] focus:outline-none"
             >
               {COUNTRY_CODES.map((c) => (
                 <option key={c.code} value={c.code}>
@@ -281,86 +282,114 @@ export function InvestorRegisterForm() {
               ))}
             </select>
             <input
+              id="inv-reg-phone"
+              type="tel"
+              inputMode="numeric"
+              maxLength={values.countryCode === "+91" ? 10 : 15}
               value={values.phone}
-              onChange={(e) => setValues({ ...values, phone: e.target.value })}
+              onChange={(e) => {
+                const digits = e.target.value
+                  .replace(/\D/g, "")
+                  .slice(0, values.countryCode === "+91" ? 10 : 15);
+                setValues({ ...values, phone: digits });
+                setErrors((prev) => ({ ...prev, phone: undefined }));
+              }}
               placeholder={values.countryCode === "+91" ? "10-digit mobile number" : "Mobile number"}
-              className="w-full rounded-xl border border-[#E8EAF0] px-3.5 py-2.5 text-sm"
+              className="h-11 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#F43F5E] focus:outline-none focus:ring-2 focus:ring-[#F43F5E]/15"
             />
           </div>
-          {errors.phone && <p className="mt-1 text-xs text-[#DC2626]">{errors.phone}</p>}
+          {errors.phone && <p className="mt-1 text-xs font-medium text-[#DC2626]">{errors.phone}</p>}
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-semibold text-[#172033]">Email Address *</label>
-          <div className="flex gap-2">
+          <label htmlFor="inv-reg-email" className="block text-[13px] font-semibold text-[#0F172A]">
+            Email Address <span className="text-[#DC2626]">*</span>
+          </label>
+          <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
             <input
+              id="inv-reg-email"
               type="email"
               value={values.email}
               onChange={(e) => {
                 setValues({ ...values, email: e.target.value });
+                setErrors((prev) => ({ ...prev, email: undefined }));
                 if (emailVerified && e.target.value.trim().toLowerCase() !== verifiedEmail) {
                   setEmailVerified(false);
                   setEmailVerificationToken(null);
                 }
               }}
               placeholder="name@company.com"
-              className="flex-1 rounded-xl border border-[#E8EAF0] px-3.5 py-2.5 text-sm"
+              className="h-11 flex-1 rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#F43F5E] focus:outline-none focus:ring-2 focus:ring-[#F43F5E]/15"
             />
             <button
               type="button"
               onClick={handleSendOtp}
               disabled={otpSending || cooldown > 0}
-              className="shrink-0 rounded-xl border border-[#fecdd3] bg-[#FFF1F5] px-3.5 py-2 text-xs font-semibold text-[#E91E63] hover:bg-[#ffe4e6] disabled:opacity-50"
+              className="inline-flex h-11 shrink-0 items-center justify-center rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-4 text-xs font-semibold text-[#E11D48] transition hover:bg-[#FFE4E6] disabled:opacity-50"
             >
               {otpSending ? "Sending..." : cooldown > 0 ? `Resend (${cooldown}s)` : otpSent ? "Resend OTP" : "Send Email OTP"}
             </button>
           </div>
-          {errors.email && <p className="mt-1 text-xs text-[#DC2626]">{errors.email}</p>}
-          {otpNotice && <p className="mt-1 text-xs text-[#16A36A]">{otpNotice}</p>}
+          {errors.email && <p className="mt-1 text-xs font-medium text-[#DC2626]">{errors.email}</p>}
+          {otpNotice && <p className="mt-1 text-xs text-emerald-600">{otpNotice}</p>}
           {devOtpHint && (
-            <p className="mt-1 rounded-lg bg-[#FFF1F5] px-2.5 py-1 text-xs font-medium text-[#E91E63]">
+            <p className="mt-1 rounded-lg bg-[#FFF1F2] px-2.5 py-1 text-xs font-medium text-[#E11D48]">
               Development OTP: <strong>{devOtpHint}</strong>
             </p>
           )}
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-semibold text-[#172033]">Email OTP *</label>
-          <div className="flex gap-2">
+          <label htmlFor="inv-reg-otp" className="block text-[13px] font-semibold text-[#0F172A]">
+            Email OTP <span className="text-[#DC2626]">*</span>
+          </label>
+          <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
             <input
+              id="inv-reg-otp"
+              inputMode="numeric"
+              maxLength={6}
               value={otpCode}
-              onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              onChange={(e) => {
+                setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6));
+                setErrors((prev) => ({ ...prev, otp: undefined }));
+              }}
               placeholder="6-digit OTP"
               disabled={emailVerified}
-              className="flex-1 rounded-xl border border-[#E8EAF0] px-3.5 py-2.5 text-sm tracking-widest"
+              className="h-11 flex-1 rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-sm tracking-widest text-[#0F172A] focus:border-[#F43F5E] focus:outline-none focus:ring-2 focus:ring-[#F43F5E]/15 disabled:bg-slate-50"
             />
             <button
               type="button"
               onClick={handleVerifyOtp}
               disabled={otpVerifying || emailVerified || otpCode.length !== 6}
-              className="shrink-0 rounded-xl bg-[#172033] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              className="inline-flex h-11 shrink-0 items-center justify-center rounded-xl bg-[#0F172A] px-4 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
             >
               {emailVerified ? "Verified ✓" : otpVerifying ? "Verifying..." : "Verify OTP"}
             </button>
           </div>
-          {errors.otp && <p className="mt-1 text-xs text-[#DC2626]">{errors.otp}</p>}
+          {errors.otp && <p className="mt-1 text-xs font-medium text-[#DC2626]">{errors.otp}</p>}
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-semibold text-[#172033]">Password *</label>
-          <div className="relative">
+          <label htmlFor="inv-reg-password" className="block text-[13px] font-semibold text-[#0F172A]">
+            Password <span className="text-[#DC2626]">*</span>
+          </label>
+          <div className="relative mt-1.5">
             <input
+              id="inv-reg-password"
               type={showPassword ? "text" : "password"}
               value={values.password}
-              onChange={(e) => setValues({ ...values, password: e.target.value })}
+              onChange={(e) => {
+                setValues({ ...values, password: e.target.value });
+                setErrors((prev) => ({ ...prev, password: undefined }));
+              }}
               placeholder="8-64 chars (A-Z, a-z, 0-9, symbol)"
-              className="w-full rounded-xl border border-[#E8EAF0] px-3.5 py-2.5 pr-10 text-sm"
+              className="h-11 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 pr-10 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#F43F5E] focus:outline-none focus:ring-2 focus:ring-[#F43F5E]/15"
             />
             <button
               type="button"
               onClick={() => setShowPassword((p) => !p)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B]"
-              aria-label="Toggle password"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A]"
+              aria-label={showPassword ? "Hide password" : "Show password"}
             >
               {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
@@ -373,101 +402,120 @@ export function InvestorRegisterForm() {
               <span className="text-[11px] font-semibold text-[#64748B]">{strength.label}</span>
             </div>
           )}
-          {errors.password && <p className="mt-1 text-xs text-[#DC2626]">{errors.password}</p>}
+          {errors.password && <p className="mt-1 text-xs font-medium text-[#DC2626]">{errors.password}</p>}
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-semibold text-[#172033]">Confirm Password *</label>
-          <div className="relative">
+          <label htmlFor="inv-reg-confirm-password" className="block text-[13px] font-semibold text-[#0F172A]">
+            Confirm Password <span className="text-[#DC2626]">*</span>
+          </label>
+          <div className="relative mt-1.5">
             <input
+              id="inv-reg-confirm-password"
               type={showConfirmPassword ? "text" : "password"}
               value={values.confirmPassword}
-              onChange={(e) => setValues({ ...values, confirmPassword: e.target.value })}
+              onChange={(e) => {
+                setValues({ ...values, confirmPassword: e.target.value });
+                setErrors((prev) => ({ ...prev, confirmPassword: undefined }));
+              }}
               placeholder="Re-enter password"
-              className="w-full rounded-xl border border-[#E8EAF0] px-3.5 py-2.5 pr-10 text-sm"
+              className="h-11 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 pr-10 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#F43F5E] focus:outline-none focus:ring-2 focus:ring-[#F43F5E]/15"
             />
             <button
               type="button"
               onClick={() => setShowConfirmPassword((p) => !p)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B]"
-              aria-label="Toggle confirm password"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A]"
+              aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
             >
               {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
-          {errors.confirmPassword && <p className="mt-1 text-xs text-[#DC2626]">{errors.confirmPassword}</p>}
+          {errors.confirmPassword && <p className="mt-1 text-xs font-medium text-[#DC2626]">{errors.confirmPassword}</p>}
         </div>
 
-        <div className="space-y-2 rounded-xl border border-[#E8EAF0] bg-[#FFF1F5]/40 p-3 text-xs text-[#172033]">
-          <label className="flex items-start gap-2 font-normal">
+        <div className="space-y-2 rounded-xl border border-[#FECDD3] bg-[#FFF1F2]/70 p-3.5 text-xs text-[#0F172A]">
+          <label className="flex items-start gap-2.5 font-normal cursor-pointer">
             <input
               type="checkbox"
               checked={acceptTerms}
-              onChange={(e) => setAcceptTerms(e.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-[#E91E63]"
+              onChange={(e) => {
+                setAcceptTerms(e.target.checked);
+                setErrors((prev) => ({ ...prev, acceptTerms: undefined }));
+              }}
+              className="mt-0.5 h-4 w-4 accent-[#F43F5E]"
             />
             <span>
               I accept the{" "}
-              <Link href="/terms" className="font-semibold text-[#E91E63] underline">
-                Terms and Conditions
+              <Link href="/terms" className="font-semibold text-[#F43F5E] underline">
+                Terms &amp; Conditions
               </Link>{" "}
-              *
+              <span className="text-[#DC2626]">*</span>
             </span>
           </label>
-          {errors.acceptTerms && <p className="text-xs text-[#DC2626]">{errors.acceptTerms}</p>}
+          {errors.acceptTerms && <p className="text-xs font-medium text-[#DC2626]">{errors.acceptTerms}</p>}
 
-          <label className="flex items-start gap-2 font-normal">
+          <label className="flex items-start gap-2.5 font-normal cursor-pointer">
             <input
               type="checkbox"
               checked={acceptPrivacy}
-              onChange={(e) => setAcceptPrivacy(e.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-[#E91E63]"
+              onChange={(e) => {
+                setAcceptPrivacy(e.target.checked);
+                setErrors((prev) => ({ ...prev, acceptPrivacy: undefined }));
+              }}
+              className="mt-0.5 h-4 w-4 accent-[#F43F5E]"
             />
             <span>
               I accept the{" "}
-              <Link href="/privacy" className="font-semibold text-[#E91E63] underline">
+              <Link href="/privacy" className="font-semibold text-[#F43F5E] underline">
                 Privacy Policy
               </Link>{" "}
-              *
+              <span className="text-[#DC2626]">*</span>
             </span>
           </label>
-          {errors.acceptPrivacy && <p className="text-xs text-[#DC2626]">{errors.acceptPrivacy}</p>}
+          {errors.acceptPrivacy && <p className="text-xs font-medium text-[#DC2626]">{errors.acceptPrivacy}</p>}
         </div>
 
         <button
           type="submit"
-          className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#E91E63] px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#d81b60]"
+          className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#F43F5E] px-5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#E11D48]"
         >
-          Review & Register <ArrowRight className="h-4 w-4" />
+          Review &amp; Register <ArrowRight className="h-4 w-4" />
         </button>
 
-        <p className="text-center text-xs text-[#64748B]">
-          Already registered as an Investor?{" "}
-          <Link href="/investor/login" className="font-semibold text-[#E91E63] hover:underline">
-            Sign In
-          </Link>
-        </p>
+        <div className="space-y-2 pt-1 text-center text-xs text-[#64748B]">
+          <p>
+            Already registered?{" "}
+            <Link href="/investor/login" className="font-semibold text-[#F43F5E] hover:underline">
+              Sign In
+            </Link>
+          </p>
+          <p>
+            <Link href="/" className="font-medium text-[#64748B] hover:text-[#0F172A] hover:underline">
+              ← Back to Home
+            </Link>
+          </p>
+        </div>
       </form>
 
       {showConfirmModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-[#E8EAF0] bg-white p-6 shadow-xl">
-            <h3 className="text-lg font-bold text-[#172033]">Confirm Investor Registration</h3>
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-xl">
+            <h3 className="text-lg font-bold text-[#0F172A]">Confirm Investor Registration</h3>
             <p className="mt-1 text-xs text-[#64748B]">
               Please verify your details before creating your Fight D Fear Investor account.
             </p>
-            <div className="mt-4 space-y-2 rounded-xl border border-[#E8EAF0] bg-[#F8FAFC] p-4 text-sm">
+            <div className="mt-4 space-y-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 text-xs">
               <div className="flex justify-between gap-2">
                 <span className="text-[#64748B]">Full Name</span>
-                <span className="font-semibold text-[#172033]">{values.name.trim()}</span>
+                <span className="font-semibold text-[#0F172A]">{values.name.trim()}</span>
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-[#64748B]">Mobile Number</span>
-                <span className="font-semibold text-[#172033]">{fullMobilePreview}</span>
+                <span className="font-semibold text-[#0F172A]">{fullMobilePreview}</span>
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-[#64748B]">Email Address</span>
-                <span className="font-semibold text-[#172033]">{values.email.trim().toLowerCase()}</span>
+                <span className="font-semibold text-[#0F172A]">{values.email.trim().toLowerCase()}</span>
               </div>
             </div>
             <div className="mt-5 flex gap-3">
@@ -475,7 +523,7 @@ export function InvestorRegisterForm() {
                 type="button"
                 onClick={() => setShowConfirmModal(false)}
                 disabled={pending}
-                className="flex-1 rounded-full border border-[#E8EAF0] bg-white px-4 py-2.5 text-xs font-semibold text-[#172033] hover:bg-slate-50"
+                className="flex-1 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-semibold text-[#0F172A] hover:bg-slate-50"
               >
                 Back / Edit
               </button>
@@ -483,12 +531,37 @@ export function InvestorRegisterForm() {
                 type="button"
                 onClick={handleConfirmRegister}
                 disabled={pending}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[#E91E63] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#d81b60] disabled:opacity-50"
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#F43F5E] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#E11D48] disabled:opacity-50"
               >
                 {pending ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : null}
                 {pending ? "Registering..." : "Confirm & Register"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {createdSuccess && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 text-center shadow-xl space-y-4">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+              <CheckCircle2 className="h-6 w-6" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-[#0F172A]">Registration Successful!</h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#64748B]">
+                Your Investor account has been created successfully. Complete your professional profile to proceed with verification.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                router.push(`/investor/login?email=${encodeURIComponent(values.email.trim().toLowerCase())}&registered=1`)
+              }
+              className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-[#F43F5E] px-5 text-xs font-semibold text-white hover:bg-[#E11D48]"
+            >
+              Complete My Profile
+            </button>
           </div>
         </div>
       )}

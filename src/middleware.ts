@@ -63,6 +63,7 @@ const PUBLIC_PREFIXES = [
   "/api/files/",
   "/api/contact",
   "/api/payments/razorpay/webhook",
+  "/api/media/",
   "/_next/",
   "/favicon.ico",
   "/static/",
@@ -111,6 +112,17 @@ export function middleware(request: NextRequest) {
     );
   } else {
     hasSession = ALL_SESSION_COOKIES.some((name) => Boolean(request.cookies.get(name)?.value));
+  }
+
+  // The mobile app authenticates with a bearer token, which the route handler
+  // checks. The cookie gate below is for the website. Public catalogs stay
+  // public inside the mobile handler.
+  if (
+    isApi &&
+    (request.headers.get("x-fdf-client") || "").toLowerCase() === "mobile" &&
+    (request.headers.get("x-fdf-requested-with") || "").toLowerCase() === "fdf"
+  ) {
+    return NextResponse.next();
   }
 
   // Unauthenticated access

@@ -7,6 +7,7 @@ import {
   asProfileData,
   assessCentre,
   centreFieldErrors,
+  computeBatchUpcomingSlots,
   formatClock,
   indianMobile,
   isMinorAgeGroup,
@@ -26,7 +27,7 @@ import { audit } from "@/server/services/audit-service";
 import { sendEmail } from "@/server/services/email-service";
 import { generateCertificatePdf } from "@/server/services/martial-certificate-pdf";
 import { notify, notifyAdmins } from "@/server/services/notification-service";
-import { attachProviderOrder, createPaymentOrder } from "@/server/services/payment-service";
+import { activePaymentProvider, attachProviderOrder, createPaymentOrder } from "@/server/services/payment-service";
 import { savePrivateFile } from "@/server/services/file-service";
 import { submitForReview } from "@/server/services/verification-service";
 import { publishUserEvent } from "@/server/redis/pubsub";
@@ -250,6 +251,61 @@ function batchMoney(batch: { monthlyFeeMinor: number | null; admissionFeeMinor: 
   return { monthly, admission: batch.admissionFeeMinor, total: monthly + batch.admissionFeeMinor };
 }
 
+async function ensureBatchSessionCode(
+  batch: { id: string; program: { centreId: string } },
+  preferredCode?: string,
+) {
+  const cleanPreferred = preferredCode?.trim();
+  const existing = await prisma.martialQrSession.findFirst({
+    where: {
+      batchId: batch.id,
+      occurrenceDate: "BATCH",
+      revokedAt: null,
+      expiresAt: { gt: new Date() },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (cleanPreferred && cleanPreferred.length >= 6) {
+    if (existing?.token === cleanPreferred) return existing.token;
+    const collision = await prisma.martialQrSession.findUnique({
+      where: { tokenHash: hashToken(cleanPreferred) },
+      select: { batchId: true },
+    });
+    if (!collision) {
+      await prisma.martialQrSession.updateMany({
+        where: { batchId: batch.id, occurrenceDate: "BATCH", revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      await prisma.martialQrSession.create({
+        data: {
+          centreId: batch.program.centreId,
+          batchId: batch.id,
+          occurrenceDate: "BATCH",
+          tokenHash: hashToken(cleanPreferred),
+          token: cleanPreferred,
+          expiresAt: new Date(Date.now() + 365 * 86_400_000),
+        },
+      });
+      return cleanPreferred;
+    }
+  }
+
+  if (existing) return existing.token;
+  const autoToken = `MA-${randomBytes(4).toString("hex").toUpperCase()}`;
+  await prisma.martialQrSession.create({
+    data: {
+      centreId: batch.program.centreId,
+      batchId: batch.id,
+      occurrenceDate: "BATCH",
+      tokenHash: hashToken(autoToken),
+      token: autoToken,
+      expiresAt: new Date(Date.now() + 365 * 86_400_000),
+    },
+  });
+  return autoToken;
+}
+
 export async function listCentreBatches(ownerId: string) {
   const centre = await ownerCentre(ownerId);
   const batches = await prisma.batch.findMany({
@@ -257,7 +313,25 @@ export async function listCentreBatches(ownerId: string) {
     include: { program: true, instructor: true, enrollments: true },
     orderBy: { name: "asc" },
   });
-  return batches.map((batch) => serializeBatch(batch));
+  const activeBatchPasses = await prisma.martialQrSession.findMany({
+    where: {
+      centreId: centre.id,
+      occurrenceDate: "BATCH",
+      revokedAt: null,
+      expiresAt: { gt: new Date() },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  const codeByBatch = new Map<string, string>();
+  for (const pass of activeBatchPasses) {
+    if (!codeByBatch.has(pass.batchId)) codeByBatch.set(pass.batchId, pass.token);
+  }
+  const results = [];
+  for (const batch of batches) {
+    const code = codeByBatch.get(batch.id) || (await ensureBatchSessionCode({ id: batch.id, program: { centreId: centre.id } }));
+    results.push({ ...serializeBatch(batch), sessionCode: code });
+  }
+  return results;
 }
 
 function serializeBatch(batch: {
@@ -340,6 +414,7 @@ export async function saveBatch(ownerId: string, input: {
   status: string;
   startDate?: string | null;
   meetingLink?: string;
+  sessionCode?: string;
 }) {
   await assertCentreOperational(ownerId);
   const centre = await ownerCentre(ownerId);
@@ -491,8 +566,50 @@ export async function saveBatch(ownerId: string, input: {
       }
     }
   }
+  const sessionCode = await ensureBatchSessionCode(
+    { id: saved.id, program: { centreId: centre.id } },
+    input.sessionCode,
+  );
   await audit({ actorId: ownerId, action: existing ? "BATCH_UPDATED" : "BATCH_CREATED", resourceType: "Batch", resourceId: saved.id });
-  return serializeBatch(saved);
+  return { ...serializeBatch(saved), sessionCode };
+}
+
+export async function deleteBatch(ownerId: string, batchId: string) {
+  await assertCentreOperational(ownerId);
+  const batch = await ownedBatch(ownerId, batchId);
+  const committed = await prisma.enrollment.count({
+    where: {
+      batchId: batch.id,
+      OR: [
+        { status: { in: [...ACTIVE_ENROLLMENT] } },
+        { applicationStatus: "APPROVED", status: "PENDING_PAYMENT" },
+        { paidAt: { not: null } },
+      ],
+    },
+  });
+  if (committed > 0) {
+    throw new AppError(
+      "Cannot delete a batch with active, paid, or payment-pending students. Close the batch instead.",
+      409,
+      "HAS_ENROLLMENTS",
+    );
+  }
+  await prisma.$transaction(async (tx) => {
+    const marks = await tx.martialAttendanceMark.findMany({ where: { batchId: batch.id }, select: { id: true } });
+    if (marks.length > 0) {
+      await tx.martialAttendanceAudit.deleteMany({ where: { markId: { in: marks.map((m) => m.id) } } });
+      await tx.martialAttendanceMark.deleteMany({ where: { batchId: batch.id } });
+    }
+    await tx.martialQrSession.deleteMany({ where: { batchId: batch.id } });
+    await tx.martialExam.deleteMany({ where: { enrollment: { batchId: batch.id } } });
+    await tx.martialCertificate.deleteMany({ where: { enrollment: { batchId: batch.id } } });
+    await tx.beltProgress.deleteMany({ where: { enrollment: { batchId: batch.id } } });
+    await tx.paymentOrder.deleteMany({ where: { enrollment: { batchId: batch.id } } });
+    await tx.enrollment.deleteMany({ where: { batchId: batch.id } });
+    await tx.batch.delete({ where: { id: batch.id } });
+  });
+  await audit({ actorId: ownerId, action: "BATCH_DELETED", resourceType: "Batch", resourceId: batch.id, metadata: { name: batch.name } });
+  return { deleted: true, id: batch.id };
 }
 
 export async function setBatchStatus(ownerId: string, batchId: string, status: string) {
@@ -650,6 +767,83 @@ export async function listPublicCentres(search: URLSearchParams) {
   return { items: items.slice((page - 1) * pageSize, page * pageSize), page, pageSize, total, pageCount: Math.max(1, Math.ceil(total / pageSize)) };
 }
 
+export async function listMemberAvailableMartialCentres() {
+  const centres = await prisma.martialCentre.findMany({
+    where: {
+      owner: {
+        status: "ACTIVE",
+        isDemo: false,
+        verificationRequests: { some: { module: "MARTIAL_ARTS", status: "APPROVED" } },
+      },
+    },
+    include: {
+      programs: {
+        where: { active: true },
+        include: {
+          batches: {
+            include: { instructor: true, enrollments: true },
+          },
+        },
+      },
+      blockedDates: true,
+      owner: { select: { id: true, name: true, isDemo: true } },
+    },
+  });
+  const ratings = await ratingFor(centres.map((item) => item.ownerId));
+
+  const serializeForMember = (
+    centre: (typeof centres)[number],
+    batch: (typeof centres)[number]["programs"][number]["batches"][number],
+    program: (typeof centres)[number]["programs"][number],
+  ) => {
+    const blockedDates = centre.blockedDates.map((item) => item.date);
+    const ratingInfo = ratings.get(centre.ownerId);
+    const serialized = serializeBatch({ ...batch, program });
+    const upcomingSlots = computeBatchUpcomingSlots({
+      days: serialized.days,
+      startTime: serialized.startTime,
+      endTime: serialized.endTime,
+      startDate: serialized.startDate,
+      blockedDates,
+      timeZone: centre.timezone,
+      maxDays: 14,
+      maxSlots: 8,
+    });
+    return {
+      ...serialized,
+      meetingLink: undefined,
+      qrUnlocked: false,
+      centreId: centre.id,
+      centreName: centre.name,
+      centreCity: centre.city,
+      womenOnly: centre.womenOnly,
+      femaleInstructor: centre.femaleInstructor,
+      isDemo: centre.owner.isDemo,
+      timezone: centre.timezone,
+      rating: ratingInfo?.rating ?? null,
+      reviewCount: ratingInfo?.count ?? 0,
+      blockedDates,
+      isMinorRestricted: isMinorAgeGroup(batch.ageGroup),
+      upcomingSlots,
+    };
+  };
+
+  const all = centres.flatMap((centre) =>
+    centre.programs.flatMap((program) => program.batches.map((batch) => serializeForMember(centre, batch, program))),
+  );
+
+  const batches = all.filter((b) => b.active && ["ACTIVE", "UPCOMING", "FULL"].includes(b.status));
+  const closedBatches = all.filter((b) => !b.active || b.status === "CLOSED");
+
+  batches.sort((a, b) => {
+    if (a.status !== b.status) return a.status === "ACTIVE" ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+  closedBatches.sort((a, b) => a.name.localeCompare(b.name));
+
+  return { batches, closedBatches };
+}
+
 export async function getPublicCentre(id: string) {
   const centre = await prisma.martialCentre.findFirst({
     where: { id, owner: { status: "ACTIVE", verificationRequests: { some: { module: "MARTIAL_ARTS", status: "APPROVED" } } } },
@@ -672,6 +866,16 @@ export async function getPublicCentre(id: string) {
   return {
     id: centre.id,
     name: centre.name,
+    ownerName: centre.owner.name,
+    centreType: centre.centreType || "",
+    designation: centre.designation || "",
+    yearStarted: centre.yearStarted,
+    affiliation: centre.affiliation || "",
+    phone: centre.phone || "",
+    whatsapp: centre.whatsapp || "",
+    facilities: centre.facilities || "",
+    country: centre.country || "India",
+    district: centre.district || "",
     city: centre.city,
     state: centre.state,
     address: centre.address,
@@ -689,7 +893,9 @@ export async function getPublicCentre(id: string) {
     logoFileId: centre.logoFileId,
     coverFileId: centre.coverFileId,
     galleryFileIds: profile.galleryFileIds,
-    disciplines: profile.disciplines,
+    disciplines: profile.disciplines.filter((d) => d !== "Other").concat(profile.customDiscipline ? [profile.customDiscipline] : []),
+    audience: profile.audience,
+    ageGroups: profile.ageGroups,
     amenities: profile.amenities.filter((item) => item !== "Other").concat(profile.customAmenity ? [profile.customAmenity] : []),
     offerings: profile.offerings,
     openDays: profile.openDays,
@@ -703,7 +909,17 @@ export async function getPublicCentre(id: string) {
     instructors: centre.instructors.map((item) => ({ id: item.id, name: item.name, designation: item.designation, specialization: item.specialization, experience: item.experience })),
     batches: centre.programs.flatMap((program) => program.batches.map((batch) => {
       const card = serializeBatch({ ...batch, program });
-      return { ...card, meetingLink: undefined };
+      const upcomingSlots = computeBatchUpcomingSlots({
+        days: card.days,
+        startTime: card.startTime,
+        endTime: card.endTime,
+        startDate: card.startDate,
+        blockedDates: centre.blockedDates.map((item) => item.date),
+        timeZone: centre.timezone,
+        maxDays: 14,
+        maxSlots: 8,
+      });
+      return { ...card, meetingLink: undefined, upcomingSlots };
     })),
     reviews: reviews.map((review) => ({ id: review.id, rating: review.rating, comment: review.comment, author: review.author.name, createdAt: review.createdAt, reply: review.doctorReply })),
   };
@@ -748,6 +964,10 @@ export async function submitApplication(memberId: string, input: {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.proposedStart) || input.proposedStart < today) {
     throw new AppError("Choose a future start date from the calendar.", 400, "VALIDATION_ERROR");
   }
+  const batchStartStr = batch.startDate ? batch.startDate.toISOString().slice(0, 10) : null;
+  if (batchStartStr && batchStartStr > today && input.proposedStart < batchStartStr) {
+    throw new AppError(`This batch starts on ${batchStartStr}. Choose a slot on or after that date.`, 400, "VALIDATION_ERROR");
+  }
   if (batch.program.centre.blockedDates.some((item) => item.date === input.proposedStart)) {
     throw new AppError("The centre is not training on that date.", 400, "BLOCKED_DATE");
   }
@@ -761,6 +981,7 @@ export async function submitApplication(memberId: string, input: {
   const held = batch.enrollments.filter((item) => ACTIVE_ENROLLMENT.includes(item.status as (typeof ACTIVE_ENROLLMENT)[number]) || (item.applicationStatus === "APPROVED" && item.status === "PENDING_PAYMENT")).length;
   if (held >= batch.capacity) throw new AppError("This batch is full.", 409, "SOLD_OUT");
   const fees = batchMoney(batch);
+  const slotTime = `${formatClock(batch.startMinute)}–${formatClock(batch.endMinute)}`;
   const snapshot = {
     experience: input.experience || "",
     skillLevel: input.skillLevel || batch.skillLevel,
@@ -774,6 +995,7 @@ export async function submitApplication(memberId: string, input: {
     monthlyFeeMinor: fees.monthly,
     admissionFeeMinor: input.trial && batch.freeTrial ? 0 : fees.admission,
     trial: Boolean(input.trial && batch.freeTrial),
+    slotTime,
   };
   const amount = snapshot.trial ? 0 : fees.total;
   const saved = existing
@@ -803,8 +1025,15 @@ export async function submitApplication(memberId: string, input: {
           reference: reference("MA"),
         },
       });
-  await notify({ userId: batch.program.centre.ownerId, type: "BOOKING_CREATED", title: "New enrollment application", body: `${member.name} applied for ${batch.name}.`, href: "/centres/students" });
-  await notify({ userId: memberId, type: "BOOKING_CREATED", title: "Application submitted", body: `Your application ${saved.reference} for ${batch.name} is pending centre review. Payment is collected only after approval.`, href: "/centres/my-enrollments" });
+  await notify({ userId: batch.program.centre.ownerId, type: "BOOKING_CREATED", title: "New slot & enrollment request", body: `${member.name} requested a slot (${input.proposedStart}, ${slotTime}) for ${batch.name}.`, href: "/centres/students" });
+  await notify({ userId: memberId, type: "BOOKING_CREATED", title: "Slot request sent", body: `Your request ${saved.reference} for ${batch.name} (${input.proposedStart}, ${slotTime}) was sent to ${batch.program.centre.name}. Payment unlocks after trainer approval.`, href: "/centres/my-enrollments" });
+  await publishUserEvent(batch.program.centre.ownerId, {
+    kind: "booking",
+    module: "MARTIAL_ARTS",
+    id: saved.id,
+    status: "PENDING_REVIEW",
+    payload: { batchId: batch.id },
+  }).catch(() => {});
   await audit({ actorId: memberId, action: "ENROLLMENT_APPLIED", resourceType: "Enrollment", resourceId: saved.id });
   return { id: saved.id, reference: saved.reference, status: saved.applicationStatus };
 }
@@ -822,28 +1051,46 @@ export async function myMartialEnrollments(memberId: string) {
     },
     orderBy: { createdAt: "desc" },
   });
-  return rows.map((row) => {
+  const mapped = [];
+  for (const row of rows) {
     const isActiveEnrollment = ACTIVE_ENROLLMENT.includes(row.status as (typeof ACTIVE_ENROLLMENT)[number]);
     const serializedBatch = serializeBatch({ ...row.batch, program: row.batch.program, enrollments: [] });
     if (!isActiveEnrollment) serializedBatch.meetingLink = null;
+    const sessionCode = isActiveEnrollment
+      ? await ensureBatchSessionCode({ id: row.batch.id, program: { centreId: row.batch.program.centreId } })
+      : null;
     const totalMarks = row.attendanceMarks.length;
     const presentCount = row.attendanceMarks.filter((m) => m.status === "PRESENT").length;
     const lateCount = row.attendanceMarks.filter((m) => m.status === "LATE").length;
     const absentCount = row.attendanceMarks.filter((m) => m.status === "ABSENT").length;
     const excusedCount = row.attendanceMarks.filter((m) => m.status === "EXCUSED").length;
     const rate = totalMarks ? Math.round(((presentCount + lateCount) / totalMarks) * 100) : null;
-    return {
+    const snap = (row.snapshot && typeof row.snapshot === "object" ? row.snapshot : {}) as {
+      slotTime?: string;
+      monthlyFeeMinor?: number;
+      admissionFeeMinor?: number;
+      invoice?: { invoiceFileId?: string; invoiceNumber?: string };
+    };
+    mapped.push({
       id: row.id,
       reference: row.reference,
       applicationStatus: row.applicationStatus,
       enrollmentStatus: row.status,
       paymentStatus: row.paymentOrder?.status || (row.trial ? "TRIAL" : row.paidAt ? "PAID" : "UNPAID"),
+      paymentOrderId: row.paymentOrder?.id ?? null,
+      paymentProvider: row.paymentOrder?.provider ?? null,
+      providerPaymentId: row.paymentOrder?.providerPaymentId ?? null,
+      monthlyFeeMinor: snap.monthlyFeeMinor ?? serializedBatch.monthlyFeeMinor,
+      admissionFeeMinor: snap.admissionFeeMinor ?? serializedBatch.admissionFeeMinor,
       amountMinor: row.amountMinor,
       paidAt: row.paidAt,
       trial: row.trial,
       proposedStart: row.proposedStart,
+      slotTime: snap.slotTime || `${serializedBatch.startTime}–${serializedBatch.endTime}`,
       currentRank: row.currentRank,
       rejectionReason: row.rejectionReason,
+      qrUnlocked: isActiveEnrollment,
+      sessionCode,
       batch: serializedBatch,
       centre: { id: row.batch.program.centre.id, name: row.batch.program.centre.name, logoFileId: row.batch.program.centre.logoFileId, city: row.batch.program.centre.city },
       attendanceCount: totalMarks,
@@ -867,9 +1114,11 @@ export async function myMartialEnrollments(memberId: string) {
       beltProgress: row.beltProgress,
       canPay: row.applicationStatus === "APPROVED" && row.status === "PENDING_PAYMENT" && !row.trial,
       canReview: row.attendanceMarks.some((mark) => mark.status === "PRESENT" || mark.status === "LATE"),
-      invoiceFileId: invoiceFile(row.snapshot),
-    };
-  });
+      invoiceFileId: snap.invoice?.invoiceFileId || null,
+      invoiceNumber: snap.invoice?.invoiceNumber || null,
+    });
+  }
+  return mapped;
 }
 
 function invoiceFile(snapshot: Prisma.JsonValue) {
@@ -896,17 +1145,28 @@ export async function listCentreStudents(ownerId: string, search: URLSearchParam
     orderBy: { createdAt: "desc" },
     take: 100,
   });
-  return rows.map((row) => ({
-    id: row.id,
-    reference: row.reference,
-    member: row.member,
-    batchName: row.batch.name,
-    discipline: row.batch.program.discipline,
-    applicationStatus: row.applicationStatus,
-    enrollmentStatus: row.status,
-    paymentStatus: row.paymentOrder?.status || (row.paidAt ? "PAID" : "UNPAID"),
-    createdAt: row.createdAt,
-  }));
+  return rows.map((row) => {
+    const snap = (row.snapshot && typeof row.snapshot === "object" ? row.snapshot : {}) as {
+      slotTime?: string;
+      goal?: string;
+    };
+    return {
+      id: row.id,
+      reference: row.reference,
+      member: row.member,
+      batchName: row.batch.name,
+      discipline: row.batch.program.discipline,
+      proposedStart: row.proposedStart ? row.proposedStart.toISOString().slice(0, 10) : null,
+      slotTime: snap.slotTime || `${formatClock(row.batch.startMinute)}–${formatClock(row.batch.endMinute)}`,
+      amountMinor: row.amountMinor,
+      trial: row.trial,
+      goal: snap.goal || "",
+      applicationStatus: row.applicationStatus,
+      enrollmentStatus: row.status,
+      paymentStatus: row.paymentOrder?.status || (row.paidAt ? "PAID" : "UNPAID"),
+      createdAt: row.createdAt,
+    };
+  });
 }
 
 export async function getCentreStudent(ownerId: string, enrollmentId: string) {
@@ -1013,6 +1273,7 @@ export async function decideApplication(ownerId: string, enrollmentId: string, d
     });
     await sendEmail({ to: full.member.email, subject: email.subject, body: email.text, html: email.html, attachments: [email.attachment] }).catch(() => {});
     await notify({ userId: full.memberId, type: "REJECTED", title: "Application not approved", body: full.rejectionReason || "The centre did not approve this application.", href: "/centres/my-enrollments", email: false });
+    await publishUserEvent(full.memberId, { kind: "booking", module: "MARTIAL_ARTS", id: full.id, status: result.status, payload: { applicationStatus: result.applicationStatus } }).catch(() => {});
   }
   if (full && result.applicationStatus === "APPROVED" && result.status === "PENDING_PAYMENT") {
     const email = renderBrandedEmail({
@@ -1025,13 +1286,14 @@ export async function decideApplication(ownerId: string, enrollmentId: string, d
       statusTone: "success",
       paragraphs: [
         `Great news! Your application (${full.reference}) for ${full.batch.name} has been approved by ${full.batch.program.centre.name}.`,
-        "Complete sandbox checkout from My Enrollments to activate your seat and generate your receipt.",
+        "Complete checkout from My Enrollments to activate your seat and generate your receipt.",
       ],
-      ctaLabel: "Complete Sandbox Payment",
+      ctaLabel: "Complete Payment",
       ctaUrl: `${origin}/centres/my-enrollments`,
     });
     await sendEmail({ to: full.member.email, subject: email.subject, body: email.text, html: email.html, attachments: [email.attachment] }).catch(() => {});
-    await notify({ userId: full.memberId, type: "APPROVED", title: "Application approved", body: `${full.batch.program.centre.name} approved ${full.batch.name}. Complete payment to activate enrollment.`, href: "/centres/my-enrollments", email: false });
+    await notify({ userId: full.memberId, type: "APPROVED", title: "Application approved — pay to confirm slot", body: `${full.batch.program.centre.name} approved ${full.batch.name}. Complete payment to confirm your slot.`, href: "/centres/my-enrollments", email: false });
+    await publishUserEvent(full.memberId, { kind: "booking", module: "MARTIAL_ARTS", id: full.id, status: result.status, payload: { applicationStatus: result.applicationStatus } }).catch(() => {});
   }
   if (full && result.status === "CONFIRMED" && (full.trial || full.amountMinor === 0)) {
     const email = renderBrandedEmail({
@@ -1052,6 +1314,7 @@ export async function decideApplication(ownerId: string, enrollmentId: string, d
     });
     await sendEmail({ to: full.member.email, subject: email.subject, body: email.text, html: email.html, attachments: [email.attachment] }).catch(() => {});
     await notify({ userId: full.memberId, type: "BOOKING_CONFIRMED", title: "Enrollment confirmed", body: full.trial ? "Your free trial session was approved. It does not start a paid membership." : "Your zero-fee enrollment is active.", href: "/centres/my-enrollments", email: false });
+    await publishUserEvent(full.memberId, { kind: "booking", module: "MARTIAL_ARTS", id: full.id, status: result.status, payload: { applicationStatus: result.applicationStatus } }).catch(() => {});
   }
   await audit({ actorId: ownerId, action: decision === "approve" ? "ENROLLMENT_APPROVED" : "ENROLLMENT_REJECTED", resourceType: "Enrollment", resourceId: enrollmentId, reason });
   return result;
@@ -1079,7 +1342,14 @@ export async function createEnrollmentPayment(memberId: string, enrollmentId: st
       idempotencyKey: `martial-enroll-${row.id}`,
     });
   });
-  return attachProviderOrder(created);
+  const readyOrder =
+    created.status !== "PAID" &&
+    created.status !== "REFUNDED" &&
+    activePaymentProvider() === "RAZORPAY" &&
+    created.provider !== "RAZORPAY"
+      ? await prisma.paymentOrder.update({ where: { id: created.id }, data: { provider: "RAZORPAY" } })
+      : created;
+  return attachProviderOrder(readyOrder);
 }
 
 export async function withdrawApplication(memberId: string, enrollmentId: string) {
@@ -1153,9 +1423,9 @@ export async function centreSummary(ownerId: string) {
     }),
     prisma.review.findMany({
       where: { module: "MARTIAL_ARTS", subjectUserId: ownerId, isDemo: false },
-      select: { id: true, rating: true, title: true, comment: true, createdAt: true, author: { select: { name: true } } },
+      select: { id: true, rating: true, title: true, comment: true, doctorReply: true, createdAt: true, author: { select: { name: true } } },
       orderBy: { createdAt: "desc" },
-      take: 4,
+      take: 8,
     }),
   ]);
 
@@ -1364,6 +1634,7 @@ export async function centreSummary(ownerId: string) {
       rating: r.rating,
       title: r.title,
       comment: r.comment,
+      reply: r.doctorReply || null,
       authorName: r.author.name,
       createdAt: r.createdAt.toISOString(),
     })),
@@ -1377,20 +1648,119 @@ export async function centreSummary(ownerId: string) {
   };
 }
 
+export async function listBatchAttendanceOverview(ownerId: string, batchId: string) {
+  await assertCentreOperational(ownerId);
+  const batch = await ownedBatch(ownerId, batchId);
+  const today = zonedToday(batch.program.centre.timezone);
+  const blocked = new Set(batch.program.centre.blockedDates.map((item) => item.date));
+  const batchDays = batch.days.split(",").filter(Boolean);
+
+  const [enrollments, batchPassToken] = await Promise.all([
+    prisma.enrollment.findMany({
+      where: {
+        batchId: batch.id,
+        applicationStatus: { notIn: ["WITHDRAWN", "REJECTED"] },
+        status: { notIn: ["CANCELLED", "REJECTED"] },
+      },
+      include: {
+        member: { select: { id: true, name: true, email: true, phone: true } },
+        attendanceMarks: { orderBy: { occurrenceDate: "desc" } },
+        paymentOrder: { select: { status: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    ensureBatchSessionCode({ id: batch.id, program: { centreId: batch.program.centreId } }),
+  ]);
+
+  const markDates = new Set<string>();
+  for (const enr of enrollments) {
+    for (const mark of enr.attendanceMarks) {
+      if (mark.occurrenceDate <= today) markDates.add(mark.occurrenceDate);
+    }
+  }
+
+  // Suggest dates with existing check-ins or the latest valid operating days
+  const suggestedDates = new Set<string>(markDates);
+  const [yr, mo, dy] = today.split("-").map(Number);
+  for (let offset = 0; offset <= 14 && suggestedDates.size < 5; offset += 1) {
+    const d = new Date(Date.UTC(yr, mo - 1, dy - offset, 12)).toISOString().slice(0, 10);
+    if (blocked.has(d)) continue;
+    if (batchDays.includes(weekdayOf(d))) suggestedDates.add(d);
+  }
+
+  return {
+    today,
+    batchPassToken,
+    batch: serializeBatch(batch),
+    suggestedDates: Array.from(suggestedDates).sort((a, b) => b.localeCompare(a)).slice(0, 6),
+    bookedStudents: enrollments.map((row) => {
+      const snap = (row.snapshot && typeof row.snapshot === "object" ? row.snapshot : {}) as { slotTime?: string };
+      const recorded = row.attendanceMarks.filter((m) => m.status);
+      const present = recorded.filter((m) => m.status === "PRESENT" || m.status === "LATE").length;
+      const eligibleForAttendance =
+        ACTIVE_ENROLLMENT.includes(row.status as (typeof ACTIVE_ENROLLMENT)[number]) ||
+        (row.trial && row.status === "CONFIRMED");
+      return {
+        enrollmentId: row.id,
+        memberId: row.memberId,
+        name: row.member.name,
+        email: row.member.email,
+        phone: row.member.phone,
+        reference: row.reference,
+        applicationStatus: row.applicationStatus,
+        enrollmentStatus: row.status,
+        paymentStatus: row.paymentOrder?.status || (row.trial ? "TRIAL" : row.paidAt ? "PAID" : "UNPAID"),
+        trial: row.trial,
+        proposedStart: row.proposedStart ? row.proposedStart.toISOString().slice(0, 10) : null,
+        slotTime: snap.slotTime || `${formatClock(batch.startMinute)}–${formatClock(batch.endMinute)}`,
+        eligibleForAttendance,
+        totalMarks: recorded.length,
+        presentCount: present,
+        rate: recorded.length ? Math.round((present / recorded.length) * 100) : null,
+        todayMark: row.attendanceMarks.find((m) => m.occurrenceDate === today) || null,
+        recentMarks: row.attendanceMarks.slice(0, 5).map((m) => ({
+          id: m.id,
+          occurrenceDate: m.occurrenceDate,
+          status: m.status,
+          method: m.method,
+          notes: m.notes,
+        })),
+      };
+    }),
+  };
+}
+
 export async function roster(ownerId: string, batchId: string, date: string) {
   await assertCentreOperational(ownerId);
   const batch = await ownedBatch(ownerId, batchId);
   const today = zonedToday(batch.program.centre.timezone);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today) throw new AppError("Attendance cannot be marked for a future date.", 400, "VALIDATION_ERROR");
-  if (!batch.days.split(",").includes(weekdayOf(date))) throw new AppError("This batch does not train on that day.", 400, "VALIDATION_ERROR");
+  const [marksForDateCount, qrForDateCount] = await Promise.all([
+    prisma.martialAttendanceMark.count({ where: { batchId: batch.id, occurrenceDate: date } }),
+    prisma.martialQrSession.count({ where: { batchId: batch.id, occurrenceDate: date } }),
+  ]);
+  const isTrainingDay = batch.days.split(",").includes(weekdayOf(date));
+  if (!isTrainingDay && marksForDateCount === 0 && qrForDateCount === 0) {
+    throw new AppError("This batch does not train on that day.", 400, "VALIDATION_ERROR");
+  }
   if (batch.program.centre.blockedDates.some((item) => item.date === date)) throw new AppError("The centre blocked this date.", 400, "BLOCKED_DATE");
   const enrollments = await prisma.enrollment.findMany({
     where: { batchId, OR: [{ status: { in: [...ACTIVE_ENROLLMENT] } }, { trial: true, status: "CONFIRMED" }] },
     include: { member: { select: { id: true, name: true, email: true } }, attendanceMarks: true },
   });
+  const activeBatchPass = await prisma.martialQrSession.findFirst({
+    where: {
+      batchId: batch.id,
+      revokedAt: null,
+      expiresAt: { gt: new Date() },
+      OR: [{ occurrenceDate: date }, { occurrenceDate: "BATCH" }],
+    },
+    orderBy: [{ occurrenceDate: "desc" }, { createdAt: "desc" }],
+  });
   return {
     batch: { id: batch.id, name: batch.name, discipline: batch.program.discipline },
     date,
+    batchPassToken: activeBatchPass?.token || null,
     trainees: enrollments.map((enrollment) => {
       const recorded = enrollment.attendanceMarks.filter((mark) => mark.status);
       const present = recorded.filter((mark) => mark.status === "PRESENT" || mark.status === "LATE").length;
@@ -1402,6 +1772,7 @@ export async function roster(ownerId: string, batchId: string, date: string) {
         email: enrollment.member.email,
         rate: recorded.length ? Math.round((present / recorded.length) * 100) : null,
         status: todayMark?.status || "",
+        method: todayMark?.method || null,
         notes: todayMark?.notes || "",
       };
     }),
@@ -1410,8 +1781,22 @@ export async function roster(ownerId: string, batchId: string, date: string) {
 
 export async function saveRoster(ownerId: string, input: { batchId: string; date: string; marks: { enrollmentId: string; status: string; notes?: string }[] }) {
   await assertCentreOperational(ownerId);
-  const view = await roster(ownerId, input.batchId, input.date);
-  const allowed = new Set(view.trainees.map((item) => item.enrollmentId));
+  const batch = await ownedBatch(ownerId, input.batchId);
+  const today = zonedToday(batch.program.centre.timezone);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date) || input.date > today) {
+    throw new AppError("Attendance cannot be marked for a future date.", 400, "VALIDATION_ERROR");
+  }
+  if (batch.program.centre.blockedDates.some((item) => item.date === input.date)) {
+    throw new AppError("The centre blocked this date.", 400, "BLOCKED_DATE");
+  }
+  const enrollments = await prisma.enrollment.findMany({
+    where: {
+      batchId: batch.id,
+      OR: [{ status: { in: [...ACTIVE_ENROLLMENT] } }, { trial: true, status: "CONFIRMED" }],
+    },
+    select: { id: true, memberId: true },
+  });
+  const allowed = new Set(enrollments.map((item) => item.id));
   const centre = await ownerCentre(ownerId);
   await prisma.$transaction(async (tx) => {
     for (const mark of input.marks) {
@@ -1424,7 +1809,15 @@ export async function saveRoster(ownerId: string, input: { batchId: string; date
         if (existing.status !== mark.status) {
           await tx.martialAttendanceAudit.create({ data: { markId: existing.id, actorId: ownerId, fromStatus: existing.status, toStatus: mark.status } });
         }
-        await tx.martialAttendanceMark.update({ where: { id: existing.id }, data: { status: mark.status, notes: mark.notes || null, method: "MANUAL", recordedBy: ownerId } });
+        await tx.martialAttendanceMark.update({
+          where: { id: existing.id },
+          data: {
+            status: mark.status,
+            notes: mark.notes || null,
+            method: existing.status === mark.status ? existing.method : "MANUAL",
+            recordedBy: ownerId,
+          },
+        });
       } else {
         await tx.martialAttendanceMark.create({
           data: {
@@ -1443,6 +1836,10 @@ export async function saveRoster(ownerId: string, input: { batchId: string; date
     }
   });
   await audit({ actorId: ownerId, action: "ATTENDANCE_SAVED", resourceType: "Batch", resourceId: input.batchId, metadata: { date: input.date, count: input.marks.length } });
+  const affectedMembers = [...new Set(enrollments.map((t) => t.memberId))];
+  for (const mId of affectedMembers) {
+    await publishUserEvent(mId, { kind: "attendance", module: "MARTIAL_ARTS", id: input.batchId }).catch(() => {});
+  }
   return roster(ownerId, input.batchId, input.date);
 }
 
@@ -1481,13 +1878,35 @@ export async function endQr(ownerId: string, sessionId: string) {
 
 export async function checkInWithToken(memberId: string, token: string) {
   const clean = token.replace(/^fdf-ma:/, "").trim();
-  const session = await prisma.martialQrSession.findUnique({ where: { tokenHash: hashToken(clean) }, include: { batch: true } });
-  if (!session || session.revokedAt || session.expiresAt.getTime() < Date.now()) throw new AppError("This attendance code is invalid or expired.", 400, "INVALID_TOKEN");
+  const session = await prisma.martialQrSession.findUnique({
+    where: { tokenHash: hashToken(clean) },
+    include: { batch: { include: { program: { include: { centre: true } } } } },
+  });
+  if (!session || session.revokedAt || session.expiresAt.getTime() < Date.now()) {
+    throw new AppError("This attendance code is invalid or expired.", 400, "INVALID_TOKEN");
+  }
+  const effectiveDate =
+    session.occurrenceDate === "BATCH"
+      ? zonedToday(session.batch.program.centre.timezone)
+      : session.occurrenceDate;
+  if (session.occurrenceDate === "BATCH") {
+    if (!session.batch.active || session.batch.status === "CLOSED") {
+      throw new AppError("This batch is closed and not accepting attendance check-ins.", 400, "INVALID_TOKEN");
+    }
+    const blocked = await prisma.martialBlockedDate.findFirst({
+      where: { centreId: session.centreId, date: effectiveDate },
+    });
+    if (blocked) {
+      throw new AppError("The centre is closed today.", 400, "BLOCKED_DATE");
+    }
+  }
   const enrollment = await prisma.enrollment.findFirst({
     where: { memberId, batchId: session.batchId, status: { in: [...ACTIVE_ENROLLMENT] } },
   });
   if (!enrollment) throw new AppError("Only a paid or approved trial enrollment can check in to this session.", 403, "NOT_ENROLLED");
-  const existing = await prisma.martialAttendanceMark.findUnique({ where: { enrollmentId_occurrenceDate: { enrollmentId: enrollment.id, occurrenceDate: session.occurrenceDate } } });
+  const existing = await prisma.martialAttendanceMark.findUnique({
+    where: { enrollmentId_occurrenceDate: { enrollmentId: enrollment.id, occurrenceDate: effectiveDate } },
+  });
   if (existing) throw new AppError("Attendance has already been recorded for this session.", 409, "ALREADY_CHECKED_IN");
   const mark = await prisma.martialAttendanceMark.create({
     data: {
@@ -1495,19 +1914,19 @@ export async function checkInWithToken(memberId: string, token: string) {
       batchId: session.batchId,
       enrollmentId: enrollment.id,
       memberId,
-      occurrenceDate: session.occurrenceDate,
+      occurrenceDate: effectiveDate,
       status: "PRESENT",
       method: "QR",
       recordedBy: memberId,
     },
   });
-  const centre = await prisma.martialCentre.findUnique({ where: { id: session.centreId } });
+  const centre = session.batch.program.centre;
   if (centre) {
     await notify({ userId: centre.ownerId, type: "GENERAL", title: "Trainee checked in", body: "A trainee checked in with the session code.", href: "/centres/attendance", email: false });
     await publishUserEvent(centre.ownerId, { kind: "attendance", module: "MARTIAL_ARTS", id: mark.id });
   }
   await publishUserEvent(memberId, { kind: "attendance", module: "MARTIAL_ARTS", id: mark.id });
-  return { recorded: true, date: session.occurrenceDate, batch: session.batch.name };
+  return { recorded: true, date: effectiveDate, batch: session.batch.name };
 }
 
 export async function scheduleExam(ownerId: string, input: { enrollmentId: string; discipline: string; targetRank: string; examDate: string; examinerName?: string }) {
@@ -1669,13 +2088,16 @@ export async function centreFinance(ownerId: string) {
     centreShareMinor: Math.max(0, gross - commission),
     refundMinor: refunds,
     payout: asProfileData(centre.profileData).payout,
-    sandbox: true,
+    sandbox: activePaymentProvider() !== "RAZORPAY",
+    centreName: centre.name,
     rows: orders.map((order) => ({
       id: order.id,
       student: order.user.name,
       email: order.user.email,
       phone: order.user.phone,
       batch: order.enrollment?.batch.name,
+      discipline: order.enrollment?.batch.program.discipline || "Martial Arts",
+      trainingMode: order.enrollment?.batch.trainingMode || "OFFLINE",
       monthlyFeeMinor: order.enrollment?.batch.monthlyFeeMinor ?? order.enrollment?.batch.program.feeMinor,
       admissionFeeMinor: order.enrollment?.batch.admissionFeeMinor,
       totalMinor: order.amountMinor,
@@ -1683,8 +2105,12 @@ export async function centreFinance(ownerId: string) {
       commissionMinor: order.appliedCommissionMinor ?? 0,
       centreShareMinor: order.appliedProviderShareMinor ?? 0,
       status: order.status,
+      provider: order.provider,
+      providerOrderId: order.providerOrderId,
       providerPaymentId: order.providerPaymentId,
+      paidAt: order.paidAt,
       reference: order.enrollment?.reference,
+      invoiceFileId: invoiceFile(order.enrollment?.snapshot ?? null),
       createdAt: order.createdAt,
     })),
   };
@@ -1889,8 +2315,160 @@ export async function createMartialReview(memberId: string, centreId: string, ra
     data: { module: "MARTIAL_ARTS", authorId: memberId, subjectUserId: centre.ownerId, rating, comment: comment.trim() },
   });
   await notify({ userId: centre.ownerId, type: "GENERAL", title: "New centre review", body: `A trainee left a ${rating}/5 review.`, href: "/centres/dashboard" });
+  await publishUserEvent(centre.ownerId, { kind: "notification", module: "MARTIAL_ARTS", id: review.id }).catch(() => {});
   await audit({ actorId: memberId, action: "REVIEW_CREATED", resourceType: "Review", resourceId: review.id });
   return review;
+}
+
+export async function myMartialMemberReviewsData(memberId: string) {
+  const [reviews, attendedMarks] = await Promise.all([
+    prisma.review.findMany({
+      where: { module: "MARTIAL_ARTS", authorId: memberId },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.martialAttendanceMark.findMany({
+      where: {
+        memberId,
+        status: { in: ["PRESENT", "LATE"] },
+        enrollment: { status: { in: [...ACTIVE_ENROLLMENT] } },
+      },
+      include: {
+        centre: { select: { id: true, name: true, ownerId: true } },
+        batch: { select: { name: true } },
+      },
+    }),
+  ]);
+  const ownerIds = [...new Set(reviews.map((r) => r.subjectUserId))];
+  const centresByOwner = ownerIds.length
+    ? await prisma.martialCentre.findMany({
+        where: { ownerId: { in: ownerIds } },
+        select: { id: true, name: true, ownerId: true },
+      })
+    : [];
+  const centreMap = new Map(centresByOwner.map((c) => [c.ownerId, c]));
+  const reviewedOwners = new Set(ownerIds);
+
+  const eligibleMap = new Map<string, { centreId: string; centreName: string; batches: string[] }>();
+  for (const mark of attendedMarks) {
+    if (reviewedOwners.has(mark.centre.ownerId)) continue;
+    const entry = eligibleMap.get(mark.centre.id) || {
+      centreId: mark.centre.id,
+      centreName: mark.centre.name,
+      batches: [],
+    };
+    if (!entry.batches.includes(mark.batch.name)) entry.batches.push(mark.batch.name);
+    eligibleMap.set(mark.centre.id, entry);
+  }
+
+  return {
+    eligibleCentres: Array.from(eligibleMap.values()),
+    reviews: reviews.map((r) => {
+      const c = centreMap.get(r.subjectUserId);
+      return {
+        id: r.id,
+        centreId: c?.id || null,
+        centreName: c?.name || "Martial Arts Centre",
+        rating: r.rating,
+        comment: r.comment,
+        reply: r.doctorReply || null,
+        createdAt: r.createdAt.toISOString(),
+        updatedAt: r.updatedAt.toISOString(),
+      };
+    }),
+  };
+}
+
+export async function listCentreReviewsAndRequests(ownerId: string) {
+  const centre = await ownerCentre(ownerId);
+  const [reviews, ratings, requests] = await Promise.all([
+    prisma.review.findMany({
+      where: { module: "MARTIAL_ARTS", subjectUserId: ownerId, isDemo: false },
+      select: {
+        id: true,
+        rating: true,
+        title: true,
+        comment: true,
+        doctorReply: true,
+        createdAt: true,
+        author: { select: { name: true, email: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+    }),
+    ratingFor([ownerId]),
+    prisma.enrollment.findMany({
+      where: {
+        batch: { program: { centreId: centre.id } },
+        applicationStatus: "PENDING_REVIEW",
+      },
+      include: {
+        member: { select: { name: true, email: true } },
+        batch: { include: { program: { select: { discipline: true } } } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 30,
+    }),
+  ]);
+  const ratingInfo = ratings.get(ownerId);
+  return {
+    rating: ratingInfo?.rating ?? null,
+    reviewCount: ratingInfo?.count ?? reviews.length,
+    reviews: reviews.map((r) => ({
+      id: r.id,
+      rating: r.rating,
+      title: r.title,
+      comment: r.comment,
+      reply: r.doctorReply || null,
+      authorName: r.author.name,
+      authorEmail: r.author.email,
+      createdAt: r.createdAt.toISOString(),
+    })),
+    pendingRequests: requests.map((row) => {
+      const snap = (row.snapshot && typeof row.snapshot === "object" ? row.snapshot : {}) as {
+        slotTime?: string;
+        goal?: string;
+      };
+      return {
+        id: row.id,
+        reference: row.reference,
+        studentName: row.member.name,
+        studentEmail: row.member.email,
+        batchName: row.batch.name,
+        discipline: row.batch.program.discipline,
+        proposedStart: row.proposedStart ? row.proposedStart.toISOString().slice(0, 10) : null,
+        slotTime: snap.slotTime || `${formatClock(row.batch.startMinute)}–${formatClock(row.batch.endMinute)}`,
+        trial: row.trial,
+        amountMinor: row.amountMinor,
+        goal: snap.goal || "",
+        createdAt: row.createdAt.toISOString(),
+      };
+    }),
+  };
+}
+
+export async function replyMartialReview(ownerId: string, reviewId: string, response: string) {
+  await assertCentreOperational(ownerId);
+  const text = response.trim();
+  if (text.length < 2) throw new AppError("Please enter at least 2 characters in your reply.", 400, "VALIDATION_ERROR");
+  const review = await prisma.review.findFirst({
+    where: { id: reviewId, module: "MARTIAL_ARTS", subjectUserId: ownerId },
+  });
+  if (!review) throw new AppError("Review not found.", 404, "NOT_FOUND");
+  const updated = await prisma.review.update({
+    where: { id: review.id },
+    data: { doctorReply: text },
+  });
+  await notify({
+    userId: review.authorId,
+    type: "GENERAL",
+    title: "Trainer replied to your review",
+    body: text.slice(0, 140),
+    href: "/centres/my-enrollments",
+    email: false,
+  });
+  await publishUserEvent(review.authorId, { kind: "notification", module: "MARTIAL_ARTS", id: review.id }).catch(() => {});
+  await audit({ actorId: ownerId, action: "REVIEW_REPLIED", resourceType: "Review", resourceId: review.id });
+  return { id: updated.id, reply: updated.doctorReply };
 }
 
 export async function attendanceHistory(memberId: string, enrollmentId: string) {

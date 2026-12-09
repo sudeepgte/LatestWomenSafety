@@ -50,28 +50,44 @@ export async function saveEntrepreneurProposal(
   if (!profile) throw new AppError("Complete your entrepreneur profile first.", 400, "INCOMPLETE");
 
   const status: ProposalStatus = input.submit ? "SUBMITTED" : "DRAFT";
+  const overviewParts = [
+    input.overview?.trim(),
+    input.businessLocation ? `Location: ${input.businessLocation.trim()}` : "",
+    input.yearEstablished ? `Established: ${input.yearEstablished.trim()}` : "",
+    input.website ? `Website: ${input.website.trim()}` : "",
+  ].filter(Boolean);
+
+  const purposesText =
+    Array.isArray(input.fundingPurposes) && input.fundingPurposes.length > 0
+      ? `Purposes: ${input.fundingPurposes.join(", ")}. `
+      : "";
+  const existingCapText =
+    input.existingInvestmentInr && Number(input.existingInvestmentInr) > 0
+      ? `Existing Capital: ₹${Number(input.existingInvestmentInr).toLocaleString("en-IN")}. `
+      : "";
+
   const data = {
     title: input.title,
     businessName: input.businessName,
     category: input.category,
     summary: input.summary,
-    overview: input.overview,
+    overview: overviewParts.join(" · ") || input.summary,
     problem: input.problem,
     solution: input.solution,
-    productService: input.productService,
+    productService: input.productService?.trim() || input.solution,
     targetMarket: input.targetMarket,
     businessModel: input.businessModel,
-    revenueModel: input.revenueModel,
+    revenueModel: input.revenueModel?.trim() || `${input.investmentApproach ?? "Equity"} arrangement`,
     stage: input.stage,
     fundingMinor: Math.round(Number(input.fundingInr) * 100),
     currentRevenueMinor: Math.round(Number(input.currentRevenueInr ?? 0) * 100),
-    expectedMonthlyRevenueMinor: Math.round(Number(input.expectedMonthlyRevenueInr) * 100),
+    expectedMonthlyRevenueMinor: Math.round(Number(input.expectedMonthlyRevenueInr ?? 0) * 100),
     investmentApproach: input.investmentApproach ?? "Equity",
     allowMultipleInvestors: input.allowMultipleInvestors ?? true,
-    useOfFunds: input.useOfFunds,
-    projections: input.projections,
-    team: input.team,
-    pitchDeckFileId: input.pitchDeckFileId,
+    useOfFunds: `${purposesText}${existingCapText}${input.useOfFunds}`.trim(),
+    projections: input.projections?.trim() || "To be discussed during review",
+    team: input.team?.trim() || (input.teamSize ? `Team size: ${input.teamSize}` : "Founder-led"),
+    pitchDeckFileId: input.pitchDeckFileId || null,
     supportingDocIds: input.supportingDocIds || [],
     imageFileIds: input.imageFileIds || [],
     videoUrl: input.videoUrl || null,
@@ -162,7 +178,7 @@ export async function getEntrepreneurDashboardData(userId: string) {
       where: { proposal: { entrepreneurId: profile.id } },
       include: {
         proposal: { select: { id: true, title: true, businessName: true, fundingMinor: true } },
-        investor: { select: { id: true, name: true } },
+        investor: { select: { id: true } },
         agreement: true,
       },
       orderBy: { updatedAt: "desc" },
@@ -224,7 +240,7 @@ export async function getEntrepreneurDashboardData(userId: string) {
 // ---------------------------------------------------------------------------
 
 export async function listAdminProposals(statusFilter?: string) {
-  return prisma.proposal.findMany({
+  const rows = await prisma.proposal.findMany({
     where: statusFilter && statusFilter !== "ALL" ? { status: statusFilter as ProposalStatus } : undefined,
     include: {
       entrepreneur: {
@@ -236,6 +252,164 @@ export async function listAdminProposals(statusFilter?: string) {
     },
     orderBy: { updatedAt: "desc" },
   });
+
+  return rows.map((p) => {
+    const ep = mergeEntrepreneurProfile(p.entrepreneur.professionalData);
+    return {
+      ...p,
+      entrepreneurPortraitFileId: ep.personal.portraitFileId || null,
+    };
+  });
+}
+
+export async function getAdminProposalDetail(proposalId: string) {
+  const proposal = await prisma.proposal.findUnique({
+    where: { id: proposalId },
+    include: {
+      entrepreneur: {
+        include: {
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              status: true,
+              verificationRequests: {
+                where: { module: "ENTREPRENEURS" },
+                select: { status: true, reviewedAt: true },
+              },
+            },
+          },
+        },
+      },
+      activities: {
+        orderBy: { createdAt: "desc" },
+      },
+      _count: { select: { interests: true, fundingTransactions: true } },
+    },
+  });
+
+  if (!proposal) throw new AppError("Proposal not found.", 404, "NOT_FOUND");
+
+  const ep = mergeEntrepreneurProfile(proposal.entrepreneur.professionalData);
+  const qualification =
+    ep.background.highestQualification === "Other"
+      ? ep.background.customQualification || "Other"
+      : ep.background.highestQualification;
+  const expYears = ep.background.experienceYears ?? ep.business.experienceYears;
+
+  const supportingIds = Array.isArray(proposal.supportingDocIds)
+    ? (proposal.supportingDocIds as string[]).filter(Boolean)
+    : [];
+  const allFileIds = [
+    ...(proposal.pitchDeckFileId ? [proposal.pitchDeckFileId] : []),
+    ...supportingIds,
+  ];
+  const actorIds = Array.from(new Set(proposal.activities.map((a) => a.actorId).filter(Boolean))) as string[];
+
+  const [files, actors] = await Promise.all([
+    allFileIds.length > 0
+      ? prisma.uploadedFile.findMany({
+          where: { id: { in: allFileIds } },
+          select: { id: true, fileName: true, mimeType: true, sizeBytes: true, createdAt: true },
+        })
+      : Promise.resolve([]),
+    actorIds.length > 0
+      ? prisma.user.findMany({
+          where: { id: { in: actorIds } },
+          select: { id: true, name: true, role: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const fileMap = new Map(files.map((f) => [f.id, f]));
+  const actorMap = new Map(actors.map((a) => [a.id, a]));
+
+  const resolvedCity = ep.location.city === "Other" ? ep.location.customCity : ep.location.city;
+  const locationSummary = [resolvedCity, ep.location.state, ep.location.country].filter(Boolean).join(", ");
+
+  return {
+    id: proposal.id,
+    title: proposal.title,
+    businessName: proposal.businessName || proposal.entrepreneur.businessName,
+    category: proposal.category || proposal.entrepreneur.category,
+    summary: proposal.summary,
+    overview: proposal.overview,
+    problem: proposal.problem,
+    solution: proposal.solution,
+    productService: proposal.productService,
+    targetMarket: proposal.targetMarket,
+    businessModel: proposal.businessModel,
+    revenueModel: proposal.revenueModel,
+    stage: proposal.stage,
+    fundingMinor: proposal.fundingMinor,
+    fundedMinor: proposal.fundedMinor,
+    remainingMinor: Math.max(0, proposal.fundingMinor - proposal.fundedMinor),
+    currentRevenueMinor: proposal.currentRevenueMinor,
+    expectedMonthlyRevenueMinor: proposal.expectedMonthlyRevenueMinor,
+    investmentApproach: proposal.investmentApproach,
+    allowMultipleInvestors: proposal.allowMultipleInvestors,
+    useOfFunds: proposal.useOfFunds,
+    projections: proposal.projections,
+    team: proposal.team,
+    videoUrl: proposal.videoUrl,
+    status: proposal.status,
+    reviewNote: proposal.reviewNote,
+    approvedAt: proposal.approvedAt,
+    publishedAt: proposal.publishedAt,
+    closedAt: proposal.closedAt,
+    createdAt: proposal.createdAt,
+    updatedAt: proposal.updatedAt,
+    interestsCount: proposal._count.interests,
+    transactionsCount: proposal._count.fundingTransactions,
+    entrepreneur: {
+      userId: proposal.entrepreneur.user.id,
+      fullName: ep.personal.fullName || proposal.entrepreneur.user.name,
+      portraitFileId: ep.personal.portraitFileId || null,
+      designation: ep.personal.designation || "Entrepreneur",
+      introduction: ep.personal.introduction || null,
+      highestQualification: qualification || null,
+      degreeOrCourse: ep.background.degreeOrCourse || null,
+      institutionName: ep.background.institutionName || null,
+      graduationYear: ep.background.graduationYear || null,
+      experienceYears: expYears,
+      skills: ep.background.skills || null,
+      industryExperience: ep.background.industryExperience || null,
+      previousEntrepreneurialExperience: ep.background.previousEntrepreneurialExperience || null,
+      locationSummary: locationSummary || null,
+      verificationStatus: proposal.entrepreneur.user.verificationRequests[0]?.status || "INCOMPLETE",
+    },
+    pitchDeck: proposal.pitchDeckFileId
+      ? fileMap.get(proposal.pitchDeckFileId) || {
+          id: proposal.pitchDeckFileId,
+          fileName: "Pitch Deck",
+          mimeType: "application/pdf",
+          sizeBytes: 0,
+          createdAt: proposal.createdAt,
+        }
+      : null,
+    supportingDocs: supportingIds.map(
+      (fid) =>
+        fileMap.get(fid) || {
+          id: fid,
+          fileName: "Supporting Document",
+          mimeType: "application/pdf",
+          sizeBytes: 0,
+          createdAt: proposal.createdAt,
+        },
+    ),
+    imageFileIds: Array.isArray(proposal.imageFileIds) ? (proposal.imageFileIds as string[]) : [],
+    activities: proposal.activities.map((a) => ({
+      id: a.id,
+      action: a.action,
+      fromStatus: a.fromStatus,
+      toStatus: a.toStatus,
+      note: a.note,
+      createdAt: a.createdAt,
+      actorName: a.actorId ? actorMap.get(a.actorId)?.name || "System" : "System",
+      actorRole: a.actorId ? actorMap.get(a.actorId)?.role || null : null,
+    })),
+  };
 }
 
 export async function adminReviewProposal(
@@ -329,7 +503,13 @@ export async function exploreOpportunities(investorId: string, search: URLSearch
   const dateFrom = search.get("dateFrom")?.trim();
 
   const where: Record<string, unknown> = {
-    status: "PUBLISHED" as const,
+    status: { in: ["PUBLISHED", "APPROVED"] },
+    entrepreneur: {
+      user: {
+        status: "ACTIVE",
+        verificationRequests: { some: { module: "ENTREPRENEURS", status: "APPROVED" } },
+      },
+    },
     ...(stage ? { stage } : {}),
     ...(category ? { OR: [{ category }, { entrepreneur: { category } }] } : {}),
     ...(approach ? { investmentApproach: approach } : {}),
@@ -365,6 +545,7 @@ export async function exploreOpportunities(investorId: string, search: URLSearch
             businessName: true,
             category: true,
             professionalData: true,
+            user: { select: { name: true } },
           },
         },
       },
@@ -382,11 +563,16 @@ export async function exploreOpportunities(investorId: string, search: URLSearch
   const mapped = allItems
     .map((p) => {
       const ep = mergeEntrepreneurProfile(p.entrepreneur.professionalData);
-      const city = ep.location.city;
+      const city = ep.location.city === "Other" ? ep.location.customCity : ep.location.city;
       const state = ep.location.state;
       const country = ep.location.country;
       const locationDisplay = [city, state, country].filter(Boolean).join(", ") || "India";
       const imageIds = Array.isArray(p.imageFileIds) ? p.imageFileIds : ep.documents.showcaseFileIds || [];
+      const qualification =
+        ep.background.highestQualification === "Other"
+          ? ep.background.customQualification || "Other"
+          : ep.background.highestQualification;
+      const expYears = ep.background.experienceYears ?? ep.business.experienceYears;
       return {
         id: p.id,
         title: p.title,
@@ -401,8 +587,13 @@ export async function exploreOpportunities(investorId: string, search: URLSearch
         investmentApproach: p.investmentApproach,
         allowMultipleInvestors: p.allowMultipleInvestors,
         publishedAt: p.publishedAt || p.createdAt,
+        status: p.status,
         coverImageFileId: typeof imageIds[0] === "string" ? imageIds[0] : null,
         isShortlisted: savedSet.has(p.id),
+        entrepreneurName: ep.personal.fullName || p.entrepreneur.user.name,
+        portraitFileId: ep.personal.portraitFileId || null,
+        educationSummary: qualification || null,
+        experienceYears: expYears,
       };
     })
     .filter((item) => !locationFilter || item.location.toLowerCase().includes(locationFilter));
@@ -415,7 +606,16 @@ export async function exploreOpportunities(investorId: string, search: URLSearch
 export async function getProposalForInvestor(investorId: string, proposalId: string) {
   await requireApprovedRole(investorId, "INVESTORS");
   const proposal = await prisma.proposal.findFirst({
-    where: { id: proposalId, status: { in: ["PUBLISHED", "FUNDED"] } },
+    where: {
+      id: proposalId,
+      status: { in: ["PUBLISHED", "APPROVED", "FUNDED"] },
+      entrepreneur: {
+        user: {
+          status: "ACTIVE",
+          verificationRequests: { some: { module: "ENTREPRENEURS", status: "APPROVED" } },
+        },
+      },
+    },
     include: {
       entrepreneur: {
         select: {
@@ -423,6 +623,7 @@ export async function getProposalForInvestor(investorId: string, proposalId: str
           businessName: true,
           category: true,
           professionalData: true,
+          user: { select: { name: true } },
         },
       },
       interests: {
@@ -434,7 +635,8 @@ export async function getProposalForInvestor(investorId: string, proposalId: str
   if (!proposal) throw new AppError("Proposal not found or not published.", 404, "NOT_FOUND");
 
   const ep = mergeEntrepreneurProfile(proposal.entrepreneur.professionalData);
-  const locationDisplay = [ep.location.city, ep.location.state, ep.location.country].filter(Boolean).join(", ");
+  const resolvedCity = ep.location.city === "Other" ? ep.location.customCity : ep.location.city;
+  const locationDisplay = [resolvedCity, ep.location.state, ep.location.country].filter(Boolean).join(", ");
   const myInterest = proposal.interests[0] || null;
   const investorProfile = await prisma.investorProfile.findUnique({ where: { userId: investorId } });
   const saved = investorProfile
@@ -442,6 +644,11 @@ export async function getProposalForInvestor(investorId: string, proposalId: str
         where: { investorId_proposalId: { investorId: investorProfile.id, proposalId } },
       })
     : null;
+  const qualification =
+    ep.background.highestQualification === "Other"
+      ? ep.background.customQualification || "Other"
+      : ep.background.highestQualification;
+  const expYears = ep.background.experienceYears ?? ep.business.experienceYears;
 
   // NEVER expose Aadhaar, PAN, bank details, identity docs, or private contact info
   return {
@@ -470,11 +677,20 @@ export async function getProposalForInvestor(investorId: string, proposalId: str
     projections: proposal.projections,
     team: proposal.team,
     videoUrl: proposal.videoUrl,
+    pitchDeckFileId: proposal.pitchDeckFileId || null,
     imageFileIds: Array.isArray(proposal.imageFileIds) ? proposal.imageFileIds : ep.documents.showcaseFileIds || [],
     publishedAt: proposal.publishedAt || proposal.createdAt,
     status: proposal.status,
     isShortlisted: Boolean(saved),
     myInterest,
+    entrepreneurSummary: {
+      fullName: ep.personal.fullName || proposal.entrepreneur.user.name,
+      portraitFileId: ep.personal.portraitFileId || null,
+      designation: ep.personal.designation || "Entrepreneur",
+      qualification: qualification || null,
+      experienceYears: expYears,
+      introduction: ep.personal.introduction || null,
+    },
   };
 }
 
@@ -505,7 +721,16 @@ export async function submitInvestorInterest(
   const [investorProfile, proposal] = await Promise.all([
     prisma.investorProfile.findUnique({ where: { userId: investorId } }),
     prisma.proposal.findFirst({
-      where: { id: proposalId, status: "PUBLISHED" },
+      where: {
+        id: proposalId,
+        status: { in: ["PUBLISHED", "APPROVED"] },
+        entrepreneur: {
+          user: {
+            status: "ACTIVE",
+            verificationRequests: { some: { module: "ENTREPRENEURS", status: "APPROVED" } },
+          },
+        },
+      },
       include: { entrepreneur: true },
     }),
   ]);
@@ -516,35 +741,27 @@ export async function submitInvestorInterest(
   const investorData = mergeInvestorProfile(investorProfile.professionalData);
   const minInr = investorData.preferences.minInvestmentInr ?? investorProfile.minMinor / 100;
   const maxInr = investorData.preferences.maxInvestmentInr ?? investorProfile.maxMinor / 100;
-  const proposedInr = Number(input.proposedAmountInr);
-  const amountMinor = Math.round(proposedInr * 100);
-  if (proposedInr < minInr || proposedInr > maxInr) {
-    throw new AppError(
-      `Proposed amount must be within your approved investment range (₹${minInr} – ₹${maxInr}).`,
-      400,
-      "AMOUNT_OUT_OF_RANGE",
-    );
-  }
-
-  const remainingMinor = Math.max(0, proposal.fundingMinor - proposal.fundedMinor);
-  if (amountMinor > remainingMinor) {
-    throw new AppError(
-      `Proposed amount exceeds remaining funding required (₹${remainingMinor / 100}).`,
-      400,
-      "EXCEEDS_REMAINING_FUNDING",
-    );
-  }
-
-  if (
-    proposal.investmentApproach !== "Other / To Be Discussed" &&
-    input.investmentApproach !== "Other / To Be Discussed" &&
-    proposal.investmentApproach !== input.investmentApproach
-  ) {
-    throw new AppError(
-      `Investment approach must match the proposal's selected approach (${proposal.investmentApproach}).`,
-      400,
-      "INCOMPATIBLE_APPROACH",
-    );
+  const hasProposedAmount =
+    input.proposedAmountInr !== undefined && input.proposedAmountInr !== null && Number(input.proposedAmountInr) > 0;
+  let amountMinor: number | null = null;
+  if (hasProposedAmount) {
+    const proposedInr = Number(input.proposedAmountInr);
+    amountMinor = Math.round(proposedInr * 100);
+    if (minInr > 0 && maxInr > 0 && (proposedInr < minInr || proposedInr > maxInr)) {
+      throw new AppError(
+        `Proposed amount must be within your approved investment range (₹${minInr} – ₹${maxInr}).`,
+        400,
+        "AMOUNT_OUT_OF_RANGE",
+      );
+    }
+    const remainingMinor = Math.max(0, proposal.fundingMinor - proposal.fundedMinor);
+    if (amountMinor > remainingMinor) {
+      throw new AppError(
+        `Proposed amount exceeds remaining funding required (₹${remainingMinor / 100}).`,
+        400,
+        "EXCEEDS_REMAINING_FUNDING",
+      );
+    }
   }
 
   const existing = await prisma.investorInterest.findUnique({
@@ -555,6 +772,10 @@ export async function submitInvestorInterest(
   }
 
   const referenceCode = genRef("INT");
+  const messageText = (input.message || "").trim() || "Interested in exploring this business proposal.";
+  const approachText = input.investmentApproach || proposal.investmentApproach || "Other / To Be Discussed";
+  const methodText = input.preferredDiscussionMethod || "In-Person (Admin Mediated)";
+
   const interest = await prisma.investorInterest.upsert({
     where: { investorId_proposalId: { investorId, proposalId } },
     create: {
@@ -563,9 +784,9 @@ export async function submitInvestorInterest(
       proposalId,
       status: "INTEREST_SUBMITTED",
       proposedAmountMinor: amountMinor,
-      investmentApproach: input.investmentApproach,
-      preferredDiscussionMethod: input.preferredDiscussionMethod,
-      message: input.message,
+      investmentApproach: approachText,
+      preferredDiscussionMethod: methodText,
+      message: messageText,
       additionalMessage: input.additionalMessage || null,
       consentInvestor: true,
     },
@@ -573,9 +794,9 @@ export async function submitInvestorInterest(
       referenceCode,
       status: "INTEREST_SUBMITTED",
       proposedAmountMinor: amountMinor,
-      investmentApproach: input.investmentApproach,
-      preferredDiscussionMethod: input.preferredDiscussionMethod,
-      message: input.message,
+      investmentApproach: approachText,
+      preferredDiscussionMethod: methodText,
+      message: messageText,
       additionalMessage: input.additionalMessage || null,
       consentInvestor: true,
       consentEntrepreneur: false,
@@ -590,7 +811,7 @@ export async function submitInvestorInterest(
       actorId: investorId,
       action: "INTEREST_SUBMITTED",
       toStatus: "INTEREST_SUBMITTED",
-      note: `Proposed ₹${input.proposedAmountInr} via ${input.investmentApproach}`,
+      note: hasProposedAmount ? `Proposed ₹${input.proposedAmountInr} via ${approachText}` : "Expressed interest for Admin review",
     },
   });
 
@@ -599,20 +820,13 @@ export async function submitInvestorInterest(
       userId: investorId,
       type: "INVESTOR_INTEREST",
       title: "Interest submitted",
-      body: `Your interest (${referenceCode}) in "${proposal.title}" has been sent for Admin review.`,
+      body: `Your interest (${referenceCode}) in "${proposal.title}" has been sent to the Fight D Fear administration team.`,
       href: "/investor/interests",
-    }),
-    notify({
-      userId: proposal.entrepreneur.userId,
-      type: "INVESTOR_INTEREST",
-      title: "New investor interest received",
-      body: `A verified investor expressed interest (${referenceCode}) in "${proposal.title}". Admin will coordinate the introduction.`,
-      href: "/entrepreneur/interests",
     }),
     notifyAdmins({
       type: "INVESTOR_INTEREST",
       title: "New investor interest for review",
-      body: `Interest ${referenceCode} submitted for "${proposal.title}" (₹${input.proposedAmountInr}).`,
+      body: `Interest ${referenceCode} submitted for "${proposal.title}".`,
       href: "/admin/investor-interests",
     }),
   ]);
@@ -1352,7 +1566,17 @@ export async function getInvestorDashboardData(investorId: string) {
   await requireApprovedRole(investorId, "INVESTORS");
   const profile = await prisma.investorProfile.findUnique({ where: { userId: investorId } });
 
-  const [interests, transactions, saved, recentPublished] = await Promise.all([
+  const eligibleProposalWhere = {
+    status: { in: ["PUBLISHED", "APPROVED"] as ProposalStatus[] },
+    entrepreneur: {
+      user: {
+        status: "ACTIVE" as const,
+        verificationRequests: { some: { module: "ENTREPRENEURS" as const, status: "APPROVED" as const } },
+      },
+    },
+  };
+
+  const [interests, transactions, saved, recentPublished, availableCount] = await Promise.all([
     prisma.investorInterest.findMany({
       where: { investorId },
       include: {
@@ -1376,14 +1600,25 @@ export async function getInvestorDashboardData(investorId: string) {
       ? prisma.savedProposal.findMany({ where: { investorId: profile.id } })
       : Promise.resolve([]),
     prisma.proposal.findMany({
-      where: { status: "PUBLISHED" },
-      include: { entrepreneur: { select: { businessName: true, category: true } } },
-      orderBy: { publishedAt: "desc" },
+      where: eligibleProposalWhere,
+      include: {
+        entrepreneur: {
+          select: {
+            businessName: true,
+            category: true,
+            user: { select: { name: true } },
+          },
+        },
+      },
+      orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
       take: 6,
     }),
+    prisma.proposal.count({ where: eligibleProposalWhere }),
   ]);
 
   const stats = {
+    availableProposals: availableCount,
+    savedOpportunities: saved.length,
     interestsSubmitted: interests.length,
     interestsUnderReview: interests.filter((i) =>
       ["INTEREST_SUBMITTED", "UNDER_ADMIN_REVIEW", "MORE_INFORMATION_REQUIRED"].includes(i.status),

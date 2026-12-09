@@ -75,7 +75,7 @@ export async function createPaymentOrder(
           }
           return "RAZORPAY" as const;
         })()
-      : input.module === "DOCTORS" || input.module === "FITNESS"
+      : input.module === "DOCTORS" || input.module === "FITNESS" || input.module === "MARTIAL_ARTS"
         ? activePaymentProvider()
         : "SANDBOX";
   return tx.paymentOrder.create({
@@ -134,6 +134,26 @@ export async function attachProviderOrder(order: PaymentOrder) {
       );
     }
   }
+  if (order.module === "MARTIAL_ARTS" && order.enrollmentId) {
+    const enrollment = await prisma.enrollment.findUnique({
+      where: { id: order.enrollmentId },
+      select: { applicationStatus: true, status: true, amountMinor: true },
+    });
+    if (
+      !enrollment ||
+      enrollment.applicationStatus !== "APPROVED" ||
+      enrollment.status !== "PENDING_PAYMENT"
+    ) {
+      throw new AppError(
+        "This Martial Arts enrollment must be approved before payment can proceed.",
+        409,
+        "ENROLLMENT_NOT_PAYABLE",
+      );
+    }
+    if (enrollment.amountMinor !== order.amountMinor) {
+      throw new AppError("Enrollment fee mismatch.", 409, "AMOUNT_MISMATCH");
+    }
+  }
   const client = await razorpayClient();
   const created = await client.orders.create({
     amount: order.amountMinor,
@@ -143,6 +163,7 @@ export async function attachProviderOrder(order: PaymentOrder) {
       module: order.module,
       referenceType: order.referenceType,
       ...(order.bookingId ? { bookingId: order.bookingId } : {}),
+      ...(order.enrollmentId ? { enrollmentId: order.enrollmentId } : {}),
     },
   });
   return prisma.paymentOrder.update({

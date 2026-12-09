@@ -123,70 +123,89 @@ export function InvestorLoginForm({ defaultEmail = "" }: { defaultEmail?: string
         )}
 
         <div>
-          <label className="mb-1 block text-xs font-semibold text-[#172033]">Email Address *</label>
+          <label htmlFor="inv-login-email" className="block text-[13px] font-semibold text-[#0F172A]">
+            Email Address <span className="text-[#DC2626]">*</span>
+          </label>
           <input
+            id="inv-login-email"
             type="email"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              setErrors((prev) => ({ ...prev, email: undefined }));
+            }}
             placeholder="investor@company.com"
-            className="w-full rounded-xl border border-[#E8EAF0] px-3.5 py-2.5 text-sm"
+            className="mt-1.5 h-11 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#F43F5E] focus:outline-none focus:ring-2 focus:ring-[#F43F5E]/15"
           />
-          {errors.email && <p className="mt-1 text-xs text-[#DC2626]">{errors.email}</p>}
+          {errors.email && <p className="mt-1 text-xs font-medium text-[#DC2626]">{errors.email}</p>}
         </div>
 
         <div>
-          <div className="mb-1 flex items-center justify-between">
-            <label className="text-xs font-semibold text-[#172033]">Password *</label>
-            <Link href="/forgot-password" className="text-xs font-semibold text-[#E91E63] hover:underline">
+          <div className="flex items-center justify-between">
+            <label htmlFor="inv-login-password" className="text-[13px] font-semibold text-[#0F172A]">
+              Password <span className="text-[#DC2626]">*</span>
+            </label>
+            <Link href="/forgot-password" className="text-xs font-semibold text-[#F43F5E] hover:underline">
               Forgot Password?
             </Link>
           </div>
-          <div className="relative">
+          <div className="relative mt-1.5">
             <input
+              id="inv-login-password"
               type={showPassword ? "text" : "password"}
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                setErrors((prev) => ({ ...prev, password: undefined }));
+              }}
               placeholder="Enter your password"
-              className="w-full rounded-xl border border-[#E8EAF0] px-3.5 py-2.5 pr-10 text-sm"
+              className="h-11 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 pr-10 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#F43F5E] focus:outline-none focus:ring-2 focus:ring-[#F43F5E]/15"
             />
             <button
               type="button"
               onClick={() => setShowPassword((p) => !p)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B]"
-              aria-label="Toggle password"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A]"
+              aria-label={showPassword ? "Hide password" : "Show password"}
             >
               {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
-          {errors.password && <p className="mt-1 text-xs text-[#DC2626]">{errors.password}</p>}
+          {errors.password && <p className="mt-1 text-xs font-medium text-[#DC2626]">{errors.password}</p>}
         </div>
 
         <button
           type="submit"
           disabled={pending}
-          className="w-full rounded-full bg-[#E91E63] px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#d81b60] disabled:opacity-50"
+          className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#F43F5E] px-5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#E11D48] disabled:opacity-50"
         >
           {pending ? "Signing In..." : "Sign In"}
         </button>
 
-        <p className="text-center text-xs text-[#64748B]">
-          New to Fight D Fear Investor Portal?{" "}
-          <Link href="/investor/register" className="font-semibold text-[#E91E63] hover:underline">
-            Register as Investor
-          </Link>
-        </p>
+        <div className="space-y-2 pt-1 text-center text-xs text-[#64748B]">
+          <p>
+            New to Fight D Fear Investor Portal?{" "}
+            <Link href="/investor/register" className="font-semibold text-[#F43F5E] hover:underline">
+              Register as Investor
+            </Link>
+          </p>
+          <p>
+            <Link href="/" className="font-medium text-[#64748B] hover:text-[#0F172A] hover:underline">
+              ← Back to Home
+            </Link>
+          </p>
+        </div>
       </form>
 
       {popup && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-[#E8EAF0] bg-white p-6 text-center shadow-xl">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#FFF1F5]">
-              {popup.tone === "approved" && <CheckCircle2 className="h-6 w-6 text-[#16A36A]" />}
-              {popup.tone === "pending" && <Clock3 className="h-6 w-6 text-[#F59E0B]" />}
-              {popup.tone === "rejected" && <XCircle className="h-6 w-6 text-[#DC2626]" />}
-              {popup.tone === "incomplete" && <AlertTriangle className="h-6 w-6 text-[#E91E63]" />}
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 text-center shadow-xl">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#FFF1F2]">
+              {popup.tone === "approved" && <CheckCircle2 className="h-6 w-6 text-emerald-600" />}
+              {popup.tone === "pending" && <Clock3 className="h-6 w-6 text-amber-500" />}
+              {popup.tone === "rejected" && <XCircle className="h-6 w-6 text-red-600" />}
+              {popup.tone === "incomplete" && <AlertTriangle className="h-6 w-6 text-[#F43F5E]" />}
             </div>
-            <h3 className="mt-3 text-lg font-bold text-[#172033]">{popup.title}</h3>
+            <h3 className="mt-3 text-lg font-bold text-[#0F172A]">{popup.title}</h3>
             <p className="mt-1.5 text-sm text-[#64748B]">{popup.message}</p>
             <button
               type="button"
@@ -194,7 +213,7 @@ export function InvestorLoginForm({ defaultEmail = "" }: { defaultEmail?: string
                 router.push(popup.targetHref);
                 router.refresh();
               }}
-              className="mt-5 w-full rounded-full bg-[#E91E63] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#d81b60]"
+              className="mt-5 inline-flex h-10 w-full items-center justify-center rounded-xl bg-[#F43F5E] px-5 text-sm font-semibold text-white hover:bg-[#E11D48]"
             >
               {popup.buttonLabel}
             </button>

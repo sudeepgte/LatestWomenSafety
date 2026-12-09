@@ -240,6 +240,50 @@ export async function getOwnedFile(fileId: string, userId: string, allowAdmin: b
     }
   }
 
+  // Allow approved active Investors to view pitch decks, showcase photos, and founder portraits of published proposals
+  if (
+    userId &&
+    (file.purpose === "entrepreneur_pitch_deck" ||
+      file.purpose === "entrepreneur_showcase" ||
+      file.purpose === "entrepreneur_logo")
+  ) {
+    const approvedInvestor = await prisma.verificationRequest.findFirst({
+      where: {
+        userId,
+        module: "INVESTORS",
+        status: "APPROVED",
+        user: { status: "ACTIVE" },
+      },
+      select: { id: true },
+    });
+    if (approvedInvestor) {
+      const publishedProposal = await prisma.proposal.findFirst({
+        where: {
+          status: { in: ["PUBLISHED", "FUNDED"] },
+          entrepreneur: {
+            userId: file.ownerId,
+            user: {
+              status: "ACTIVE",
+              verificationRequests: { some: { module: "ENTREPRENEURS", status: "APPROVED" } },
+            },
+          },
+        },
+        select: { id: true, pitchDeckFileId: true, imageFileIds: true, entrepreneur: { select: { professionalData: true } } },
+      });
+      if (publishedProposal) {
+        const imageIds = Array.isArray(publishedProposal.imageFileIds) ? publishedProposal.imageFileIds : [];
+        const portraitId = (publishedProposal.entrepreneur.professionalData as { personal?: { portraitFileId?: string } } | null)?.personal?.portraitFileId;
+        if (
+          publishedProposal.pitchDeckFileId === fileId ||
+          imageIds.includes(fileId) ||
+          portraitId === fileId
+        ) {
+          return file;
+        }
+      }
+    }
+  }
+
   throw new AppError("You do not have access to this file.", 403, "FORBIDDEN");
 }
 

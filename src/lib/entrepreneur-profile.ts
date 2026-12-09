@@ -118,14 +118,68 @@ export const ENTREPRENEUR_BANKS = [
   "Yes Bank",
 ] as const;
 
+export const ENTREPRENEUR_QUALIFICATIONS = [
+  "Secondary Education",
+  "Higher Secondary Education",
+  "Diploma",
+  "Undergraduate Degree",
+  "Postgraduate Degree",
+  "Doctorate",
+  "Professional Certification",
+  "Self-taught / Independent Professional",
+  "Other",
+] as const;
+
+export const ENTREPRENEUR_IDENTITY_PROOF_TYPES = [
+  "Aadhaar Card",
+  "PAN Card",
+  "Passport",
+  "Voter ID",
+  "Driving License",
+  "Other Government ID",
+] as const;
+
+export const PROPOSAL_BUSINESS_STAGES = [
+  "Idea Stage",
+  "Startup",
+  "Early Revenue",
+  "Established Business",
+  "Expansion / Scaling",
+] as const;
+
+export const FUNDING_PURPOSES = [
+  "Business Setup",
+  "Equipment Purchase",
+  "Inventory",
+  "Working Capital",
+  "Marketing",
+  "Product Development",
+  "Hiring",
+  "Business Expansion",
+  "Other",
+] as const;
+
 export type EntrepreneurProfessionalData = {
   personal: {
     portraitFileId: string;
     fullName: string;
     dob: string;
     designation: string;
-    gender: "Female";
+    gender: string;
+    introduction: string;
   };
+  background: {
+    highestQualification: string;
+    customQualification: string;
+    degreeOrCourse: string;
+    institutionName: string;
+    graduationYear: string;
+    experienceYears: number | null;
+    skills: string;
+    industryExperience: string;
+    previousEntrepreneurialExperience: string;
+  };
+  // Preserved legacy business fields (not collected during personal profile completion)
   business: {
     businessName: string;
     category: string;
@@ -135,6 +189,7 @@ export type EntrepreneurProfessionalData = {
   contact: {
     email: string;
     phone: string;
+    alternatePhone: string;
     whatsapp: string;
   };
   location: {
@@ -148,6 +203,7 @@ export type EntrepreneurProfessionalData = {
     googleMapsUrl: string;
     streetAddress: string;
   };
+  // Preserved legacy financial fields (not collected during personal profile completion)
   financial: {
     capitalRequiredInr: number | null;
     expectedMonthlyRevenueInr: number | null;
@@ -160,6 +216,12 @@ export type EntrepreneurProfessionalData = {
     branchName: string;
   };
   documents: {
+    identityProofType: string;
+    identityProofFileId: string;
+    educationCertFileId: string;
+    experienceCertFileId: string;
+    certificationFileId: string;
+    // Preserved legacy fields
     aadhaarEncrypted: string;
     aadhaarMasked: string;
     panNumber: string;
@@ -167,6 +229,12 @@ export type EntrepreneurProfessionalData = {
     pitchDeckFileName: string;
     pitchDeckMimeType: string;
     showcaseFileIds: string[];
+  };
+  declarations: {
+    accuracyConfirmed: boolean;
+    documentsAuthentic: boolean;
+    termsAccepted: boolean;
+    privacyAccepted: boolean;
   };
   meta: {
     currentStep: number;
@@ -188,6 +256,18 @@ export function createEmptyEntrepreneurData(defaults?: {
       dob: "",
       designation: "",
       gender: "Female",
+      introduction: "",
+    },
+    background: {
+      highestQualification: "",
+      customQualification: "",
+      degreeOrCourse: "",
+      institutionName: "",
+      graduationYear: "",
+      experienceYears: null,
+      skills: "",
+      industryExperience: "",
+      previousEntrepreneurialExperience: "",
     },
     business: {
       businessName: "",
@@ -198,6 +278,7 @@ export function createEmptyEntrepreneurData(defaults?: {
     contact: {
       email: defaults?.email || "",
       phone: defaults?.phone || "",
+      alternatePhone: "",
       whatsapp: "",
     },
     location: {
@@ -223,6 +304,11 @@ export function createEmptyEntrepreneurData(defaults?: {
       branchName: "",
     },
     documents: {
+      identityProofType: "",
+      identityProofFileId: "",
+      educationCertFileId: "",
+      experienceCertFileId: "",
+      certificationFileId: "",
       aadhaarEncrypted: "",
       aadhaarMasked: "",
       panNumber: "",
@@ -230,6 +316,12 @@ export function createEmptyEntrepreneurData(defaults?: {
       pitchDeckFileName: "",
       pitchDeckMimeType: "",
       showcaseFileIds: [],
+    },
+    declarations: {
+      accuracyConfirmed: false,
+      documentsAuthentic: false,
+      termsAccepted: false,
+      privacyAccepted: false,
     },
     meta: {
       currentStep: 1,
@@ -245,9 +337,23 @@ export function mergeEntrepreneurProfile(
   if (!raw || typeof raw !== "object") return base;
   const src = raw as Partial<EntrepreneurProfessionalData>;
 
+  const mergedBusiness = { ...base.business, ...(src.business || {}) };
+  const mergedBackground = {
+    ...base.background,
+    ...(src.background || {}),
+  };
+  if (mergedBackground.experienceYears === null && typeof mergedBusiness.experienceYears === "number") {
+    mergedBackground.experienceYears = mergedBusiness.experienceYears;
+  }
+
   return {
-    personal: { ...base.personal, ...(src.personal || {}), gender: "Female" },
-    business: { ...base.business, ...(src.business || {}) },
+    personal: {
+      ...base.personal,
+      ...(src.personal || {}),
+      gender: src.personal?.gender || "Female",
+    },
+    background: mergedBackground,
+    business: mergedBusiness,
     contact: { ...base.contact, ...(src.contact || {}) },
     location: { ...base.location, ...(src.location || {}) },
     financial: { ...base.financial, ...(src.financial || {}) },
@@ -257,6 +363,10 @@ export function mergeEntrepreneurProfile(
       showcaseFileIds: Array.isArray(src.documents?.showcaseFileIds)
         ? src.documents.showcaseFileIds.slice(0, 5)
         : [],
+    },
+    declarations: {
+      ...base.declarations,
+      ...(src.declarations || {}),
     },
     meta: { ...base.meta, ...(src.meta || {}) },
   };
@@ -296,7 +406,7 @@ export function assessEntrepreneurProfile(data: EntrepreneurProfessionalData): E
   const completedSections: string[] = [];
   const missing: string[] = [];
 
-  // Step 1: Personal
+  // Section 1: Personal Information
   const step1Ok =
     Boolean(data.personal.portraitFileId) &&
     data.personal.fullName.trim().length >= 2 &&
@@ -304,25 +414,25 @@ export function assessEntrepreneurProfile(data: EntrepreneurProfessionalData): E
   if (step1Ok) completedSections.push("Personal Information");
   else missing.push("Personal Information");
 
-  // Step 2: Business
+  // Section 2: Education & Professional Background
+  const hasLegacyExp = typeof data.business?.experienceYears === "number";
+  const expYears = data.background.experienceYears ?? (hasLegacyExp ? data.business.experienceYears : null);
   const step2Ok =
-    data.business.businessName.trim().length >= 2 &&
-    Boolean(data.business.category) &&
-    data.business.description.trim().length >= 10 &&
-    typeof data.business.experienceYears === "number" &&
-    data.business.experienceYears >= 0 &&
-    data.business.experienceYears <= 60;
-  if (step2Ok) completedSections.push("Business Information");
-  else missing.push("Business Information");
+    (Boolean(data.background.highestQualification) || Boolean(data.business?.businessName)) &&
+    typeof expYears === "number" &&
+    expYears >= 0 &&
+    expYears <= 60;
+  if (step2Ok) completedSections.push("Education & Professional Background");
+  else missing.push("Education & Professional Background");
 
-  // Step 3: Contact
+  // Section 3: Contact Information
   const step3Ok =
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.contact.email.trim()) &&
     /^\d{10}$/.test(data.contact.phone.replace(/\D/g, ""));
   if (step3Ok) completedSections.push("Contact Information");
   else missing.push("Contact Information");
 
-  // Step 4: Location
+  // Section 4: Location Information
   const cityVal = data.location.city === "Other" ? data.location.customCity : data.location.city;
   const pincodeOk =
     data.location.country === "India"
@@ -334,30 +444,23 @@ export function assessEntrepreneurProfile(data: EntrepreneurProfessionalData): E
     Boolean(cityVal?.trim()) &&
     pincodeOk &&
     data.location.streetAddress.trim().length >= 3;
-  if (step4Ok) completedSections.push("Business Location");
-  else missing.push("Business Location");
+  if (step4Ok) completedSections.push("Location Information");
+  else missing.push("Location Information");
 
-  // Step 5: Financial
-  const hasUpi = /^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9]{2,}$/.test(data.financial.upiId.trim());
-  const hasBank =
-    Boolean(data.financial.bankName) &&
-    data.financial.accountHolderName.trim().length >= 2 &&
-    Boolean(data.financial.accountNumberEncrypted) &&
-    /^[A-Z]{4}0[A-Z0-9]{6}$/i.test(data.financial.ifscCode.trim()) &&
-    data.financial.branchName.trim().length >= 2;
-  const step5Ok =
-    typeof data.financial.capitalRequiredInr === "number" &&
-    data.financial.capitalRequiredInr >= 1000 &&
-    typeof data.financial.expectedMonthlyRevenueInr === "number" &&
-    data.financial.expectedMonthlyRevenueInr >= 100 &&
-    (hasUpi || hasBank);
-  if (step5Ok) completedSections.push("Financial & Disbursement Information");
-  else missing.push("Financial & Disbursement Information");
+  // Section 5: Identity & Professional Verification Documents
+  const step5Ok = Boolean(data.documents.identityProofFileId) || Boolean(data.documents.aadhaarEncrypted);
+  if (step5Ok) completedSections.push("Identity & Verification Documents");
+  else missing.push("Identity & Verification Documents");
 
-  // Step 6: Documents
-  const step6Ok = Boolean(data.documents.aadhaarEncrypted);
-  if (step6Ok) completedSections.push("Verification Documents & Showcase");
-  else missing.push("Verification Documents & Showcase");
+  // Section 6: Declarations
+  const step6Ok =
+    (data.declarations.accuracyConfirmed &&
+      data.declarations.documentsAuthentic &&
+      data.declarations.termsAccepted &&
+      data.declarations.privacyAccepted) ||
+    Boolean(data.meta?.submittedAt);
+  if (step6Ok) completedSections.push("Declarations & Review");
+  else missing.push("Declarations & Review");
 
   const percentage = Math.round((completedSections.length / 6) * 100);
   return {
