@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 
 export type HomeService = {
@@ -81,7 +82,7 @@ export function EventsStrip({ events }: { events: HomeEventCard[] }) {
           ))}
         </Carousel>
         <p style={{ textAlign: "center" }}>
-          <a className="fh-btn fh-btn-ghost" href="/women-events">View All Events</a>
+          <Link className="fh-btn fh-btn-ghost" href="/women-events">View All Events</Link>
         </p>
       </div>
     </section>
