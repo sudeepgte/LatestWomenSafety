@@ -16,17 +16,17 @@ import { FitnessAdminOverview, FitnessAttendanceAdmin, FitnessBookingsAdmin, Fit
 import { MartialAdminOverview, MartialAttendanceAdmin, MartialBatchesAdmin, MartialCentreApplication, MartialCentreQueue, MartialComplaintsAdmin, MartialEnrollmentsAdmin, MartialGradingAdmin } from "@/components/admin/martial-admin-panels";
 import { EnterpriseAdminDashboardView } from "@/components/admin/enterprise-admin-dashboard-view";
 import { AdminEntrepreneurDetailClient, AdminEntrepreneurListClient, AdminEntrepreneurOverviewClient } from "@/components/admin/entrepreneur-admin-panels";
-import { AdminInvestorDetailClient, AdminInvestorListClient } from "@/components/admin/investor-admin-panels";
+import { AdminInvestorDetailClient, AdminInvestorListClient, AdminInvestorOverviewClient } from "@/components/admin/investor-admin-panels";
+import { AdminProposalManagementClient, AdminProposalReviewClient } from "@/components/admin/proposal-admin-panels";
 import {
   AdminFundingCoordinationPanel,
   AdminFundingReportsPanel,
   AdminInterestIntroductionPanel,
-  AdminProposalReviewPanel,
   AdminRefundDisputePanel,
 } from "@/components/admin/funding-admin-panels";
 import { getAdminEntrepreneurDetail, getAdminEntrepreneurOverview, listAdminEntrepreneurs } from "@/server/services/entrepreneur-service";
-import { getAdminInvestorDetail, listAdminInvestors } from "@/server/services/investor-service";
-import { getAdminFundingOverview, listAdminProposals } from "@/server/services/funding-service";
+import { getAdminInvestorDetail, getAdminInvestorOverview, listAdminInvestors } from "@/server/services/investor-service";
+import { getAdminFundingOverview, getAdminProposalDetail, listAdminProposals } from "@/server/services/funding-service";
 import { AdminMembersClient } from "@/components/admin/admin-members-client";
 import { AdminTransactionsClient } from "@/components/admin/admin-transactions-client";
 import { AdminAuditClient } from "@/components/admin/admin-audit-client";
@@ -102,54 +102,8 @@ export default async function AdminPage({
   const query = searchParams ? await searchParams : {};
   const key = slug[0];
 
-  // Fetch pending review counts across all modules
-  const [
-    pendingDoctors,
-    pendingLawyers,
-    pendingTrainers,
-    pendingSalons,
-    pendingCentres,
-    pendingEventHosts,
-    pendingEvents,
-    pendingEntrepreneurs,
-    pendingProposals,
-    pendingInvestors,
-    openCreatorReports,
-  ] = await Promise.all([
-    prisma.verificationRequest.count({ where: { module: "DOCTORS", status: "PENDING_REVIEW" } }),
-    prisma.verificationRequest.count({ where: { module: "LAWYERS", status: "PENDING_REVIEW" } }),
-    prisma.verificationRequest.count({ where: { module: "FITNESS", status: "PENDING_REVIEW" } }),
-    prisma.verificationRequest.count({ where: { module: "GLOW_SPACE", status: "PENDING_REVIEW" } }),
-    prisma.verificationRequest.count({ where: { module: "MARTIAL_ARTS", status: "PENDING_REVIEW" } }),
-    prisma.verificationRequest.count({ where: { module: "EVENTS", status: "PENDING_REVIEW" } }),
-    prisma.event.count({ where: { status: "PENDING_REVIEW" } }),
-    prisma.verificationRequest.count({ where: { module: "ENTREPRENEURS", status: "PENDING_REVIEW" } }),
-    prisma.proposal.count({ where: { status: { in: ["SUBMITTED", "UNDER_REVIEW"] } } }),
-    prisma.verificationRequest.count({ where: { module: "INVESTORS", status: "PENDING_REVIEW" } }),
-    prisma.contentReport.count({ where: { status: { in: ["OPEN", "UNDER_REVIEW"] } } }),
-  ]);
-
-  const badges: Record<string, number> = {
-    pendingDoctors,
-    pendingLawyers,
-    pendingTrainers,
-    pendingSalons,
-    pendingCentres,
-    pendingEventHosts,
-    pendingEvents,
-    pendingEntrepreneurs,
-    pendingProposals,
-    pendingInvestors,
-    openCreatorReports,
-  };
-
   return (
-    <AdminDashboardShell
-      name={user.name}
-      roleLabel={ROLE_LABELS[user.role] || "Administrator"}
-      badges={badges}
-    >
-      <section className="space-y-6">
+    <section className="space-y-6">
         {![
           "dashboard",
           "members",
@@ -209,6 +163,16 @@ export default async function AdminPage({
           "rejected-entrepreneurs",
           "suspended-entrepreneurs",
           "entrepreneur-application",
+          "pending-proposals",
+          "proposal-review",
+          "investor-overview",
+          "pending-investors",
+          "verified-investors",
+          "changes-requested-investors",
+          "rejected-investors",
+          "suspended-investors",
+          "investors",
+          "investor-application",
         ].includes(key) && (
           <div>
             <h1 className="text-3xl font-black text-[var(--navy)] capitalize tracking-tight">
@@ -301,12 +265,19 @@ export default async function AdminPage({
         {key === "rejected-entrepreneurs" ? <EntrepreneurVerificationQueue status="REJECTED" /> : null}
         {key === "suspended-entrepreneurs" ? <EntrepreneurVerificationQueue status="SUSPENDED" /> : null}
         {key === "entrepreneur-application" && slug[1] ? <EntrepreneurApplicationDetail userId={slug[1]} /> : null}
-        {key === "investors" ? <InvestorVerificationQueue /> : null}
+        {key === "investor-overview" ? <InvestorAdminOverview /> : null}
+        {key === "pending-investors" ? <InvestorVerificationQueue status="PENDING_REVIEW" /> : null}
+        {key === "verified-investors" ? <InvestorVerificationQueue status="APPROVED" /> : null}
+        {key === "changes-requested-investors" ? <InvestorVerificationQueue status="CHANGES_REQUESTED" /> : null}
+        {key === "rejected-investors" ? <InvestorVerificationQueue status="REJECTED" /> : null}
+        {key === "suspended-investors" ? <InvestorVerificationQueue status="SUSPENDED" /> : null}
+        {key === "investors" ? <InvestorVerificationQueue status="ALL" /> : null}
         {key === "investor-application" && slug[1] ? <InvestorApplicationDetail userId={slug[1]} /> : null}
         {moduleFor[key] && !["pending-lawyers", "lawyer-verification", "martialManagement", "pending-entrepreneurs", "investors", "pending-providers"].includes(key) ? <VerificationQueue moduleName={moduleFor[key]} /> : null}
         {key === "events" ? <EventQueue /> : null}
         {key === "published-events" ? <EventQueue status="PUBLISHED" /> : null}
         {key === "pending-proposals" ? <AdminProposalManagementView /> : null}
+        {key === "proposal-review" && slug[1] ? <AdminProposalDetailView proposalId={slug[1]} /> : null}
         {key === "investor-interests" ? <AdminInterestsView /> : null}
         {key === "funding-agreements" || key === "funding-coordination" ? <AdminFundingCoordinationView /> : null}
         {key === "refunds-disputes" ? <AdminRefundDisputeView /> : null}
@@ -316,7 +287,6 @@ export default async function AdminPage({
         {key === "commission-management" ? <CommissionManagement moduleParam={query.module} /> : null}
         {key === "audit" ? <AuditTable query={query} /> : null}
       </section>
-    </AdminDashboardShell>
   );
 }
 
@@ -330,9 +300,14 @@ async function EntrepreneurVerificationQueue({ status }: { status: string }) {
   return <AdminEntrepreneurListClient initialRows={rows} defaultStatus={status} />;
 }
 
-async function InvestorVerificationQueue() {
-  const rows = await listAdminInvestors();
-  return <AdminInvestorListClient initial={rows} />;
+async function InvestorAdminOverview() {
+  const data = await getAdminInvestorOverview();
+  return <AdminInvestorOverviewClient data={data} />;
+}
+
+async function InvestorVerificationQueue({ status = "ALL" }: { status?: string }) {
+  const rows = await listAdminInvestors(status);
+  return <AdminInvestorListClient initial={rows} queueStatus={status} />;
 }
 
 async function InvestorApplicationDetail({ userId }: { userId: string }) {
@@ -342,7 +317,12 @@ async function InvestorApplicationDetail({ userId }: { userId: string }) {
 
 async function AdminProposalManagementView() {
   const proposals = await listAdminProposals();
-  return <AdminProposalReviewPanel proposals={proposals} />;
+  return <AdminProposalManagementClient proposals={proposals} />;
+}
+
+async function AdminProposalDetailView({ proposalId }: { proposalId: string }) {
+  const proposal = await getAdminProposalDetail(proposalId);
+  return <AdminProposalReviewClient proposal={proposal} />;
 }
 
 async function AdminInterestsView() {

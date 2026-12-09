@@ -27,8 +27,12 @@ interface AdminSidebarProps {
 }
 
 function isChildActive(pathname: string, href: string) {
-  if (href === "/admin/dashboard") return pathname === href;
-  return pathname === href || pathname.startsWith(`${href}/`);
+  const cleanHref = href.split("?")[0];
+  if (cleanHref === "/admin/dashboard") return pathname === cleanHref;
+  if (cleanHref === "/admin/pending-proposals" && pathname.startsWith("/admin/proposal-review/")) return true;
+  if (cleanHref === "/admin/pending-investors" && pathname.startsWith("/admin/investor-application/")) return true;
+  if (cleanHref === "/admin/pending-entrepreneurs" && pathname.startsWith("/admin/entrepreneur-application/")) return true;
+  return pathname === cleanHref || pathname.startsWith(`${cleanHref}/`);
 }
 
 function isModuleActive(pathname: string, item: AdminModuleItem) {
@@ -46,15 +50,23 @@ export function AdminDashboardShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const navRef = useRef<HTMLElement | null>(null);
+  const lastScrollTopRef = useRef<number>(0);
 
   useLayoutEffect(() => {
     const el = navRef.current;
     if (!el) return;
-    try {
-      const saved = sessionStorage.getItem("admin-sidebar-scroll-top");
-      if (saved) el.scrollTop = Number(saved) || 0;
-    } catch {
-      // ignore storage errors
+    if (lastScrollTopRef.current > 0 && el.scrollTop !== lastScrollTopRef.current) {
+      el.scrollTop = lastScrollTopRef.current;
+    } else {
+      try {
+        const saved = sessionStorage.getItem("admin-sidebar-scroll-top");
+        if (saved) {
+          const val = Number(saved) || 0;
+          if (val > 0) el.scrollTop = val;
+        }
+      } catch {
+        // ignore storage errors
+      }
     }
   }, [pathname]);
 
@@ -72,16 +84,26 @@ export function AdminDashboardShell({
 
   const [expandedModule, setExpandedModule] = useState<string | null>(findActiveModuleId);
 
-  // Sync expanded module on pathname change
+  // Sync expanded module on pathname change ONLY if the currently expanded module does not already contain this route
   useEffect(() => {
-    for (const section of ADMIN_NAVIGATION) {
-      for (const item of section.items) {
-        if (item.children && isModuleActive(pathname, item)) {
-          setExpandedModule(item.id);
-          return;
+    setExpandedModule((currentExpanded) => {
+      if (currentExpanded) {
+        for (const section of ADMIN_NAVIGATION) {
+          const currentItem = section.items.find((i) => i.id === currentExpanded);
+          if (currentItem?.children && isModuleActive(pathname, currentItem)) {
+            return currentExpanded;
+          }
         }
       }
-    }
+      for (const section of ADMIN_NAVIGATION) {
+        for (const item of section.items) {
+          if (item.children && isModuleActive(pathname, item)) {
+            return item.id;
+          }
+        }
+      }
+      return currentExpanded;
+    });
   }, [pathname]);
 
   const toggleModule = (moduleId: string) => {
@@ -143,6 +165,7 @@ export function AdminDashboardShell({
         <nav
           ref={navRef}
           onScroll={(e) => {
+            lastScrollTopRef.current = e.currentTarget.scrollTop;
             try {
               sessionStorage.setItem("admin-sidebar-scroll-top", String(e.currentTarget.scrollTop));
             } catch {

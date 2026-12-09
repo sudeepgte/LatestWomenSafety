@@ -282,6 +282,7 @@ model User {
   fundingRefunds       FundingRefundDispute[] @relation("RefundDisputeRequester")
   fundingActivities    FundingActivity[]
   commissionRulesCreated CommissionRule[] @relation("CommissionRuleAuthor")
+  trustedContacts      TrustedContact[]
 
   socialProfile             SocialProfile?
   socialPrivacySettings     SocialPrivacySettings?
@@ -971,6 +972,7 @@ model SalonService {
   active      Boolean  @default(true)
   subcategory String?
   imageFileId String?
+  imageFileIds Json?
   instructions String  @default("")
   homePriceMinor Int?
   assigneeIds Json?
@@ -995,6 +997,8 @@ model SalonOffer {
   minOrderMinor Int?
   serviceIds    Json?
   packageIds    Json?
+  imageFileId   String?
+  imageFileIds  Json?
 }
 
 model SalonPackage {
@@ -1006,6 +1010,7 @@ model SalonPackage {
   priceMinor  Int
   active      Boolean @default(true)
   imageFileId  String?
+  imageFileIds Json?
   validityDays Int     @default(90)
   terms        String  @default("")
   included     Json?
@@ -1927,6 +1932,37 @@ model SupportTicket {
   status    String   @default("OPEN")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+/// Stable numeric ids for the Flutter client. Website records stay on string ids.
+model PublicAlias {
+  id        Int      @id @default(autoincrement())
+  entity    String
+  entityId  String
+  createdAt DateTime @default(now())
+
+  @@unique([entity, entityId])
+  @@index([entity, id])
+}
+
+/// Shared emergency contacts for a member. The first contact is mirrored onto MemberProfile.
+model TrustedContact {
+  id             String   @id @default(cuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name           String
+  phone          String
+  email          String?
+  relation       String?
+  whatsapp       String?
+  notifySms      Boolean  @default(false)
+  notifyEmail    Boolean  @default(false)
+  notifyCall     Boolean  @default(false)
+  notifyWhatsapp Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([userId])
 }
 
 model ContactMessage {

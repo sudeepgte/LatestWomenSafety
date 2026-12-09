@@ -65,7 +65,7 @@ export function portalLoginPath(portal: PortalKey | null): string {
     case "FITNESS":
       return "/fitness/trainer/login";
     case "MARTIAL_ARTS":
-      return "/martial-arts/centre/login";
+      return "/centres/login";
     case "EVENTS":
       return "/women-events/host/login";
     case "SALON":
@@ -79,6 +79,70 @@ export function portalLoginPath(portal: PortalKey | null): string {
     default:
       return "/login";
   }
+}
+
+const MARTIAL_ARTS_CENTRE_PREFIXES = [
+  "/martial-arts/centre",
+  "/centres/centre",
+  "/centres/login",
+  "/centres/registerCentre",
+  "/centres/dashboard",
+  "/centres/profile-completion",
+  "/centres/verification-status",
+  "/centres/batches",
+  "/centres/students",
+  "/centres/attendance",
+  "/centres/grading",
+  "/centres/instructors",
+  "/centres/past-sessions",
+  "/centres/reviews",
+  "/centres/finance",
+  "/centres/settings",
+  "/api/martial-arts/centre",
+];
+
+function matchesPathPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+export function isSafeInternalPath(value?: string | null): value is string {
+  return Boolean(value && value.startsWith("/") && !value.startsWith("//"));
+}
+
+export function resolveMartialCentreTargetHref(opts: {
+  verificationStatus?: string | null;
+  userStatus?: string | null;
+  returnTo?: string | null;
+}): string {
+  const safeReturnTo = isSafeInternalPath(opts.returnTo) ? opts.returnTo : null;
+  const verStatus = opts.verificationStatus || "DRAFT";
+
+  if (opts.userStatus === "SUSPENDED" || verStatus === "SUSPENDED") {
+    return "/centres/verification-status";
+  }
+  if (verStatus === "APPROVED") {
+    if (
+      safeReturnTo &&
+      inferPortalFromPathname(safeReturnTo) === "MARTIAL_ARTS" &&
+      !matchesPathPrefix(safeReturnTo, "/centres/login") &&
+      !matchesPathPrefix(safeReturnTo, "/centres/registerCentre")
+    ) {
+      return safeReturnTo;
+    }
+    return "/centres/dashboard";
+  }
+  if (verStatus === "PENDING_REVIEW" || verStatus === "REJECTED") {
+    return "/centres/verification-status";
+  }
+  if (
+    safeReturnTo &&
+    (matchesPathPrefix(safeReturnTo, "/centres/profile-completion") ||
+      matchesPathPrefix(safeReturnTo, "/centres/settings") ||
+      matchesPathPrefix(safeReturnTo, "/centres/verification-status"))
+  ) {
+    return safeReturnTo;
+  }
+  return "/centres/profile-completion";
 }
 
 export function inferPortalFromPathname(pathname: string): PortalKey | null {
@@ -97,7 +161,7 @@ export function inferPortalFromPathname(pathname: string): PortalKey | null {
   }
   if (pathname.startsWith("/lawyer/") || pathname === "/lawyer") return "LAWYER";
   if (pathname.startsWith("/fitness/trainer")) return "FITNESS";
-  if (pathname.startsWith("/martial-arts/centre") || pathname.startsWith("/centres/centre")) {
+  if (MARTIAL_ARTS_CENTRE_PREFIXES.some((prefix) => matchesPathPrefix(pathname, prefix))) {
     return "MARTIAL_ARTS";
   }
   if (pathname.startsWith("/women-events/organizer") || pathname.startsWith("/women-events/host")) {

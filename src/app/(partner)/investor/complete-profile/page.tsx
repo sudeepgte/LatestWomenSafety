@@ -6,7 +6,7 @@ import { getInvestorWorkspace } from "@/server/services/investor-service";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Investor Profile Completion | Fight D Fear",
+  title: "Investor Profile Completion",
 };
 
 export default async function InvestorCompleteProfilePage() {

@@ -5,6 +5,7 @@ import jsQR from "jsqr";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Camera, CheckCircle2, KeyRound, MessageSquareWarning, QrCode, Upload, VideoOff, X } from "lucide-react";
 import { api } from "@/lib/api-client";
+import type { BatchUpcomingSlot } from "@/lib/martial-arts";
 
 type ScannerMode = "CODE" | "UPLOAD" | "CAMERA";
 
@@ -105,12 +106,21 @@ export function ReviewForm({ centreId }: { centreId: string }) {
   );
 }
 
-export function ApplyForm({ batchId, trial }: { batchId: string; trial: boolean }) {
+export function ApplyForm({
+  batchId,
+  trial,
+  upcomingSlots = [],
+}: {
+  batchId: string;
+  trial: boolean;
+  upcomingSlots?: BatchUpcomingSlot[];
+}) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [declarations, setDeclarations] = useState(false);
   const [today, setToday] = useState("");
+  const [proposedStart, setProposedStart] = useState("");
   useEffect(() => {
     setToday(new Date().toISOString().slice(0, 10));
   }, []);
@@ -134,7 +144,7 @@ export function ApplyForm({ batchId, trial }: { batchId: string; trial: boolean 
             method: "POST",
             body: JSON.stringify({
               batchId,
-              proposedStart: form.get("proposedStart"),
+              proposedStart: String(form.get("proposedStart") || proposedStart),
               experience: form.get("experience"),
               goal: form.get("goal"),
               motivation: form.get("motivation"),
@@ -147,7 +157,7 @@ export function ApplyForm({ batchId, trial }: { batchId: string; trial: boolean 
               trial: form.get("trial") === "on",
             }),
           });
-          router.push("/centres/my-enrollments");
+          router.push("/centres/my-enrollments?tab=bookings");
           router.refresh();
         } catch (err) {
           setError(err instanceof Error ? err.message : "Application was not submitted.");
@@ -156,7 +166,44 @@ export function ApplyForm({ batchId, trial }: { batchId: string; trial: boolean 
         }
       }}
     >
-      <label className="block text-sm font-semibold">Proposed start date <span className="text-[#f43f5e]">*</span><input type="date" name="proposedStart" min={today || undefined} required className="mt-1 w-full rounded-xl border border-[#e2e8f0] px-3 py-2 text-sm" /></label>
+      {upcomingSlots.length > 0 ? (
+        <div className="space-y-1.5 rounded-2xl border border-[#fecdd3] bg-[#fff1f2]/50 p-3">
+          <p className="text-xs font-bold uppercase tracking-wider text-[#9f1239]">
+            Available Live Slots (click to pick date)
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {upcomingSlots.map((slot) => {
+              const selected = proposedStart === slot.date;
+              return (
+                <button
+                  key={slot.date}
+                  type="button"
+                  onClick={() => setProposedStart(slot.date)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                    selected
+                      ? "border-[#f43f5e] bg-[#f43f5e] text-white"
+                      : "border-[#fecdd3] bg-white text-[#9f1239] hover:bg-[#fff1f2]"
+                  }`}
+                >
+                  {slot.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+      <label className="block text-sm font-semibold">
+        Proposed start date <span className="text-[#f43f5e]">*</span>
+        <input
+          type="date"
+          name="proposedStart"
+          min={today || undefined}
+          value={proposedStart}
+          onChange={(e) => setProposedStart(e.target.value)}
+          required
+          className="mt-1 w-full rounded-xl border border-[#e2e8f0] px-3 py-2 text-sm"
+        />
+      </label>
       <label className="block text-sm font-semibold">Previous experience<textarea name="experience" className="mt-1 w-full rounded-xl border border-[#e2e8f0] p-2 text-sm" /></label>
       <label className="block text-sm font-semibold">Training goal<textarea name="goal" className="mt-1 w-full rounded-xl border border-[#e2e8f0] p-2 text-sm" /></label>
       <label className="block text-sm font-semibold">Motivation<textarea name="motivation" className="mt-1 w-full rounded-xl border border-[#e2e8f0] p-2 text-sm" /></label>

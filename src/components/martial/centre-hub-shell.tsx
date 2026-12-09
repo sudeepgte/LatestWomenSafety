@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   Lock,
   Menu,
+  MessageSquare,
   PanelLeft,
   Settings,
   ShieldAlert,
@@ -45,6 +46,7 @@ const ICONS = {
   students: Users,
   attendance: ClipboardList,
   grading: Award,
+  reviews: MessageSquare,
   instructors: Users,
   sessions: CalendarDays,
   earnings: Wallet,
@@ -63,6 +65,7 @@ const NAV_GROUPS: CentreNavGroup[] = [
       { href: "/centres/batches", label: "Programs & Batches", icon: "classes" },
       { href: "/centres/students", label: "Students / Trainees", icon: "students" },
       { href: "/centres/attendance", label: "Attendance Tracking", icon: "attendance" },
+      { href: "/centres/reviews", label: "Reviews & Response", icon: "reviews" },
       { href: "/centres/grading", label: "Belt Grading & Skills", icon: "grading" },
       { href: "/centres/instructors", label: "Instructor Staff", icon: "instructors" },
       { href: "/centres/past-sessions", label: "Past Sessions", icon: "sessions" },
@@ -161,7 +164,21 @@ export function CentreHubShell({
   const [collapsed, setCollapsed] = useState(false);
   const [lockNotice, setLockNotice] = useState<string | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const accountRef = useRef<HTMLDivElement>(null);
+  const sidebarAvatarRef = useRef<HTMLImageElement | null>(null);
+  const headerAvatarRef = useRef<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [avatarUrl]);
+
+  useEffect(() => {
+    const checkBroken = (el: HTMLImageElement | null) => el && el.complete && el.naturalWidth === 0;
+    if (checkBroken(sidebarAvatarRef.current) || checkBroken(headerAvatarRef.current)) {
+      setAvatarFailed(true);
+    }
+  }, [avatarUrl]);
 
   const lockedSet = new Set(lockedHrefs);
   const currentItem = NAV_GROUPS.flatMap((g) => g.items).find((item) => isActive(pathname, item.href));
@@ -227,17 +244,17 @@ export function CentreHubShell({
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-4" aria-label="Centre Workspace Navigation">
+        <nav className="flex-1 space-y-3 overflow-y-auto px-3 py-3" aria-label="Centre Workspace Navigation">
           {NAV_GROUPS.map((group) => (
             <div key={group.label}>
               {!collapsed ? (
-                <p className="mb-1.5 px-2.5 text-[10px] font-bold tracking-[0.14em] text-[#94a3b8] uppercase">
+                <p className="mb-1 px-2.5 text-[10px] font-bold tracking-[0.14em] text-[#94a3b8] uppercase">
                   {group.label}
                 </p>
               ) : (
                 <div className="mx-auto my-2 h-px w-6 bg-[#e2e8f0]" />
               )}
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 {group.items.map((item) => {
                   const Icon = ICONS[item.icon];
                   const active = isActive(pathname, item.href);
@@ -250,7 +267,7 @@ export function CentreHubShell({
                           type="button"
                           title={`${item.label} — Available after centre verification`}
                           onClick={() => setLockNotice(`${item.label} unlocks once your Centre verification is approved.`)}
-                          className={`flex min-h-[40px] w-full items-center ${collapsed ? "justify-center px-2" : "justify-between px-3"} rounded-xl text-left text-[13px] font-medium text-[#94a3b8] transition hover:bg-[#f8fafc] hover:text-[#64748b]`}
+                          className={`flex min-h-[36px] w-full items-center ${collapsed ? "justify-center px-2" : "justify-between px-3"} rounded-xl text-left text-[13px] font-medium text-[#94a3b8] transition hover:bg-[#f8fafc] hover:text-[#64748b]`}
                         >
                           <span className="flex min-w-0 items-center gap-2.5">
                             <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -273,7 +290,7 @@ export function CentreHubShell({
                         href={item.href}
                         aria-current={active ? "page" : undefined}
                         title={collapsed ? item.label : undefined}
-                        className={`flex min-h-[40px] items-center ${collapsed ? "justify-center px-2" : "gap-2.5 px-3"} rounded-xl text-[13px] font-semibold transition-all duration-150 ${
+                        className={`flex min-h-[36px] items-center ${collapsed ? "justify-center px-2" : "gap-2.5 px-3"} rounded-xl text-[13px] font-semibold transition-all duration-150 ${
                           active
                             ? "bg-[#fff1f2] text-[#e11d48] ring-1 ring-[#fecdd3]"
                             : "text-[#334155] hover:bg-[#f8fafc] hover:text-[#0f172a]"
@@ -298,61 +315,19 @@ export function CentreHubShell({
           ))}
         </nav>
 
-        {/* Compact Status-Aware Readiness Card */}
-        {!collapsed ? (
-          <div className="px-3 pb-3">
-            {approved ? (
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                  <p className="text-xs font-bold text-emerald-900">Verified &amp; Active</p>
-                </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-emerald-800">
-                  Academy operations are unlocked for batches, students, and attendance.
-                </p>
-                <div className="mt-2.5 flex items-center gap-3 text-[11px] font-semibold text-emerald-700">
-                  <Link href="/centres/settings" className="hover:underline">
-                    Edit Profile
-                  </Link>
-                  <span aria-hidden="true">·</span>
-                  <Link href="/centres/verification-status" className="hover:underline">
-                    Status
-                  </Link>
-                </div>
-              </div>
-            ) : (
-              <div className="rounded-2xl border border-[#fecdd3] bg-[#fff1f2]/80 p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${meta.badgeClass}`}>
-                    {meta.label}
-                  </span>
-                  <span className="text-xs font-extrabold text-[#0f172a]">{completionPercent}%</span>
-                </div>
-                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#ffe4e6]">
-                  <div
-                    className="h-full rounded-full bg-[#f43f5e] transition-all duration-500"
-                    style={{ width: `${Math.min(100, Math.max(0, completionPercent))}%` }}
-                  />
-                </div>
-                <Link
-                  href={meta.actionHref}
-                  className="mt-2.5 inline-flex items-center gap-1 text-xs font-bold text-[#e11d48] hover:text-[#be123c]"
-                >
-                  {meta.actionLabel}
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </Link>
-              </div>
-            )}
-          </div>
-        ) : null}
-
         {/* Account Footer */}
         <div className="shrink-0 border-t border-[#e2e8f0] p-3">
           {!collapsed ? (
-            <div className="mb-2.5 flex items-center gap-2.5 rounded-xl bg-[#f8fafc] px-2.5 py-2">
+            <div className="mb-2 flex items-center gap-2.5 rounded-xl bg-[#f8fafc] px-2.5 py-2">
               <div className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-xl bg-[#ffe4e6] text-xs font-black text-[#e11d48]">
-                {avatarUrl ? (
-                  <img src={avatarUrl} alt={centreName} className="h-full w-full object-cover" />
+                {avatarUrl && !avatarFailed ? (
+                  <img
+                    ref={sidebarAvatarRef}
+                    src={avatarUrl}
+                    alt={centreName}
+                    onError={() => setAvatarFailed(true)}
+                    className="h-full w-full object-cover"
+                  />
                 ) : (
                   initials
                 )}
@@ -407,8 +382,14 @@ export function CentreHubShell({
                 className="flex items-center gap-2 rounded-xl border border-[#e2e8f0] bg-white px-2.5 py-1.5 text-left transition hover:border-[#fecdd3] hover:bg-[#fff1f2]/40"
               >
                 <div className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-lg bg-[#ffe4e6] text-xs font-black text-[#e11d48]">
-                  {avatarUrl ? (
-                    <img src={avatarUrl} alt={centreName} className="h-full w-full object-cover" />
+                  {avatarUrl && !avatarFailed ? (
+                    <img
+                      ref={headerAvatarRef}
+                      src={avatarUrl}
+                      alt={centreName}
+                      onError={() => setAvatarFailed(true)}
+                      className="h-full w-full object-cover"
+                    />
                   ) : (
                     initials
                   )}

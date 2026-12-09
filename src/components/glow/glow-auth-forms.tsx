@@ -255,7 +255,7 @@ export function GlowRegisterForm() {
                   value={values.email}
                   onChange={(event) => set("email", event.target.value)}
                   placeholder="studio@example.com"
-                  className="w-full rounded-xl border border-[#e2e8f0] py-2.5 pr-3 pl-9 text-sm"
+                  className="has-left-icon w-full rounded-xl border border-[#e2e8f0] py-2.5 pr-3 pl-9 text-sm"
                 />
               </div>
               <button
@@ -318,7 +318,7 @@ export function GlowRegisterForm() {
                   value={values.password}
                   onChange={(event) => set("password", event.target.value)}
                   placeholder="Create password"
-                  className="w-full rounded-xl border border-[#e2e8f0] py-2.5 pr-10 pl-3 text-sm"
+                  className="has-right-icon w-full rounded-xl border border-[#e2e8f0] py-2.5 pr-10 pl-3 text-sm"
                 />
                 <button
                   type="button"
@@ -365,7 +365,7 @@ export function GlowRegisterForm() {
                   value={values.confirmPassword}
                   onChange={(event) => set("confirmPassword", event.target.value)}
                   placeholder="Repeat password"
-                  className="w-full rounded-xl border border-[#e2e8f0] py-2.5 pr-10 pl-3 text-sm"
+                  className="has-right-icon w-full rounded-xl border border-[#e2e8f0] py-2.5 pr-10 pl-3 text-sm"
                 />
                 <button
                   type="button"
@@ -546,7 +546,7 @@ export function GlowLoginForm() {
                 required
                 autoComplete="current-password"
                 placeholder="Enter your password"
-                className="w-full rounded-xl border border-[#e2e8f0] py-2.5 pr-10 pl-3 text-sm"
+                className="has-right-icon w-full rounded-xl border border-[#e2e8f0] py-2.5 pr-10 pl-3 text-sm"
                 value={password}
                 onChange={(event) => {
                   setPassword(event.target.value);

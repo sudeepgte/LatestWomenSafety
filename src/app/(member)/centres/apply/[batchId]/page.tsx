@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { requirePageUser } from "@/server/auth/page-guard";
 import { prisma } from "@/server/database/prisma";
 import { formatPaise } from "@/lib/money";
-import { ageOn, isMinorAgeGroup, zonedToday } from "@/lib/martial-arts";
+import { ageOn, computeBatchUpcomingSlots, formatClock, isMinorAgeGroup, zonedToday } from "@/lib/martial-arts";
 import { ApplyForm } from "@/components/martial/member-panels";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,16 @@ export default async function Page({ params }: { params: Promise<{ batchId: stri
     prisma.batch.findFirst({
       where: { id: batchId },
       include: {
-        program: { include: { centre: { include: { owner: { include: { verificationRequests: { where: { module: "MARTIAL_ARTS" } } } } } } } },
+        program: {
+          include: {
+            centre: {
+              include: {
+                blockedDates: true,
+                owner: { include: { verificationRequests: { where: { module: "MARTIAL_ARTS" } } } },
+              },
+            },
+          },
+        },
         instructor: true,
         enrollments: { select: { status: true, applicationStatus: true } },
       },
@@ -41,6 +50,17 @@ export default async function Page({ params }: { params: Promise<{ batchId: stri
   else if (minorBlocked) blockReason = "Under-18 enrollment is unavailable until guardian consent is approved.";
   else if (seatsLeft <= 0) blockReason = "This batch currently has no remaining seats.";
 
+  const upcomingSlots = computeBatchUpcomingSlots({
+    days: batch.days.split(",").filter(Boolean),
+    startTime: formatClock(batch.startMinute),
+    endTime: formatClock(batch.endMinute),
+    startDate: batch.startDate?.toISOString().slice(0, 10) || null,
+    blockedDates: batch.program.centre.blockedDates.map((item) => item.date),
+    timeZone: batch.program.centre.timezone,
+    maxDays: 14,
+    maxSlots: 8,
+  });
+
   return (
     <section className="mx-auto max-w-2xl space-y-4">
       <Link href={`/centres/details/${batch.program.centreId}`} className="text-xs font-bold text-[#e11d48] hover:underline">
@@ -59,7 +79,7 @@ export default async function Page({ params }: { params: Promise<{ batchId: stri
         </div>
       ) : (
         <div className="rounded-2xl border border-[#e2e8f0] bg-white p-5">
-          <ApplyForm batchId={batch.id} trial={batch.freeTrial} />
+          <ApplyForm batchId={batch.id} trial={batch.freeTrial} upcomingSlots={upcomingSlots} />
         </div>
       )}
     </section>

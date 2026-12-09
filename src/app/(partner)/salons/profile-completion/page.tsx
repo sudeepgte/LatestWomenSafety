@@ -29,6 +29,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         status={status}
         reviewNote={workspace.verification?.reviewNote}
         gallery={(workspace.salon?.gallery || []).map((image) => ({ id: image.id, fileId: image.fileId, caption: image.caption, isCover: image.isCover, category: image.category }))}
+        initialMedia={{
+          photoFileId: workspace.salon?.photoFileId,
+          logoFileId: workspace.salon?.logoFileId,
+          coverFileId: workspace.salon?.coverFileId,
+        }}
         initialSection={section}
         mode={status === "APPROVED" ? "edit" : "wizard"}
       />

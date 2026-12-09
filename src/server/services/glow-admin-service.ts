@@ -3,6 +3,7 @@ import { AppError } from "@/lib/errors";
 import { pageMeta } from "@/lib/pagination";
 import { assessGlowProfile, mergeGlowProfile } from "@/lib/glow-profile";
 import { prisma } from "@/server/database/prisma";
+import { storedFileExists } from "@/server/services/file-service";
 
 function paging(search: URLSearchParams) {
   const allowed = [10, 25, 50, 100];
@@ -441,8 +442,14 @@ export async function glowAdminApplication(requestId: string) {
   ]);
 
   const profile = mergeGlowProfile(salon?.profileData, { name: row.user.name, phone: row.user.phone || "" });
+  const documentsWithStatus = await Promise.all(
+    row.documents.map(async (doc) => ({
+      ...doc,
+      fileExists: await storedFileExists(doc.file.storageKey),
+    })),
+  );
   return {
-    request: row,
+    request: { ...row, documents: documentsWithStatus },
     salon,
     profile,
     assessment: assessGlowProfile(profile),

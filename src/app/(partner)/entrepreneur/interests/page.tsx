@@ -44,10 +44,11 @@ export default async function EntrepreneurInterestsPage() {
                       </span>
                       <StatusBadge status={item.status} />
                     </div>
-                    <h2 className="mt-2 text-base font-bold text-[#172033]">{item.proposal.title}</h2>
+                    <h2 className="mt-2 text-base font-bold text-[#0F172A]">{item.proposal.title}</h2>
                     <p className="text-xs text-[#64748B]">
-                      Investor: <strong>{item.investor.name}</strong> · Approach: {item.investmentApproach || "Equity"} ·
-                      Method: {item.preferredDiscussionMethod || "Admin Mediated"}
+                      Investor: <strong>Verified Investor (Admin-Mediated)</strong> · Approach:{" "}
+                      {item.investmentApproach || "Equity"} · Method:{" "}
+                      {item.preferredDiscussionMethod || "Admin Mediated"}
                     </p>
                   </div>
                   <div className="text-right">

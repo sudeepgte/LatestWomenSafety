@@ -24,7 +24,7 @@ export async function getEntrepreneurWorkspace(userId: string) {
   const [user, profile, verification, notifications] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, name: true, email: true, phone: true, role: true, status: true },
+      select: { id: true, name: true, email: true, phone: true, emailVerified: true, role: true, status: true },
     }),
     prisma.entrepreneurProfile.findUnique({ where: { userId } }),
     prisma.verificationRequest.findUnique({
@@ -60,6 +60,9 @@ export async function getEntrepreneurWorkspace(userId: string) {
     if (!merged.business.description && profile.description) {
       merged.business.description = profile.description;
     }
+    if (!merged.personal.introduction && profile.bio) {
+      merged.personal.introduction = profile.bio;
+    }
   }
 
   const assessment = assessEntrepreneurProfile(merged);
@@ -76,6 +79,15 @@ export async function getEntrepreneurWorkspace(userId: string) {
           submittedAt: verification.submittedAt,
           reviewedAt: verification.reviewedAt,
           history: verification.history,
+          documents: verification.documents.map((d) => ({
+            id: d.id,
+            kind: d.kind,
+            fileId: d.fileId,
+            fileName: d.file.fileName,
+            mimeType: d.file.mimeType,
+            sizeBytes: d.file.sizeBytes,
+            createdAt: d.file.createdAt,
+          })),
         }
       : {
           id: null,
@@ -84,6 +96,7 @@ export async function getEntrepreneurWorkspace(userId: string) {
           submittedAt: null,
           reviewedAt: null,
           history: [],
+          documents: [],
         },
     notifications,
   };
@@ -94,11 +107,13 @@ export async function saveEntrepreneurDraft(
   input: {
     currentStep?: number;
     personal?: Record<string, unknown>;
+    background?: Record<string, unknown>;
     business?: Record<string, unknown>;
     contact?: Record<string, unknown>;
     location?: Record<string, unknown>;
     financial?: Record<string, unknown>;
     documents?: Record<string, unknown>;
+    declarations?: Record<string, unknown>;
   },
   options?: { submitReverification?: boolean },
 ) {
@@ -122,7 +137,26 @@ export async function saveEntrepreneurDraft(
     if (typeof p.fullName === "string") next.personal.fullName = p.fullName.trim();
     if (typeof p.dob === "string") next.personal.dob = p.dob.trim();
     if (typeof p.designation === "string") next.personal.designation = p.designation.trim();
-    next.personal.gender = "Female";
+    if (typeof p.gender === "string" && p.gender.trim()) next.personal.gender = p.gender.trim();
+    if (typeof p.introduction === "string") next.personal.introduction = p.introduction.trim();
+  }
+
+  if (input.background) {
+    const bg = input.background;
+    if (typeof bg.highestQualification === "string") next.background.highestQualification = bg.highestQualification.trim();
+    if (typeof bg.customQualification === "string") next.background.customQualification = bg.customQualification.trim();
+    if (typeof bg.degreeOrCourse === "string") next.background.degreeOrCourse = bg.degreeOrCourse.trim();
+    if (typeof bg.institutionName === "string") next.background.institutionName = bg.institutionName.trim();
+    if (typeof bg.graduationYear === "string") next.background.graduationYear = bg.graduationYear.trim();
+    if (bg.experienceYears !== undefined && bg.experienceYears !== null && bg.experienceYears !== "") {
+      const exp = Number(bg.experienceYears);
+      if (Number.isFinite(exp)) next.background.experienceYears = Math.trunc(exp);
+    }
+    if (typeof bg.skills === "string") next.background.skills = bg.skills.trim();
+    if (typeof bg.industryExperience === "string") next.background.industryExperience = bg.industryExperience.trim();
+    if (typeof bg.previousEntrepreneurialExperience === "string") {
+      next.background.previousEntrepreneurialExperience = bg.previousEntrepreneurialExperience.trim();
+    }
   }
 
   if (input.business) {
@@ -140,6 +174,7 @@ export async function saveEntrepreneurDraft(
     const c = input.contact;
     if (typeof c.email === "string") next.contact.email = c.email.trim().toLowerCase();
     if (typeof c.phone === "string") next.contact.phone = c.phone.replace(/[\s()-]/g, "").trim();
+    if (typeof c.alternatePhone === "string") next.contact.alternatePhone = c.alternatePhone.replace(/[\s()-]/g, "").trim();
     if (typeof c.whatsapp === "string") next.contact.whatsapp = c.whatsapp.replace(/[\s()-]/g, "").trim();
   }
 
@@ -191,6 +226,11 @@ export async function saveEntrepreneurDraft(
 
   if (input.documents) {
     const d = input.documents;
+    if (typeof d.identityProofType === "string") next.documents.identityProofType = d.identityProofType.trim();
+    if (typeof d.identityProofFileId === "string") next.documents.identityProofFileId = d.identityProofFileId.trim();
+    if (typeof d.educationCertFileId === "string") next.documents.educationCertFileId = d.educationCertFileId.trim();
+    if (typeof d.experienceCertFileId === "string") next.documents.experienceCertFileId = d.experienceCertFileId.trim();
+    if (typeof d.certificationFileId === "string") next.documents.certificationFileId = d.certificationFileId.trim();
     if (typeof d.aadhaarNumber === "string" && d.aadhaarNumber.trim().length > 0) {
       const cleanAadhaar = d.aadhaarNumber.replace(/\s+/g, "");
       if (!/^\d{12}$/.test(cleanAadhaar)) {
@@ -210,12 +250,26 @@ export async function saveEntrepreneurDraft(
     }
   }
 
+  if (input.declarations) {
+    const dec = input.declarations;
+    if (typeof dec.accuracyConfirmed === "boolean") next.declarations.accuracyConfirmed = dec.accuracyConfirmed;
+    if (typeof dec.documentsAuthentic === "boolean") next.declarations.documentsAuthentic = dec.documentsAuthentic;
+    if (typeof dec.termsAccepted === "boolean") next.declarations.termsAccepted = dec.termsAccepted;
+    if (typeof dec.privacyAccepted === "boolean") next.declarations.privacyAccepted = dec.privacyAccepted;
+  }
+
   if (typeof input.currentStep === "number") {
     next.meta.currentStep = Math.min(7, Math.max(1, input.currentStep));
   }
   next.meta.lastSavedAt = new Date().toISOString();
 
-  // If already approved and submitting an edit, validate and trigger re-verification
+  const profileBio =
+    next.personal.introduction || next.personal.designation || next.business.description.slice(0, 200) || "";
+  const profileBusinessName = next.business.businessName || "";
+  const profileCategory = next.business.category || "";
+  const profileDesc = next.business.description || next.personal.introduction || "";
+
+  // If already approved and submitting an edit that requires re-verification, validate and trigger re-verification
   if (existingVerification?.status === "APPROVED" && options?.submitReverification) {
     assertAllStepsValid(next);
     await prisma.$transaction(async (tx) => {
@@ -223,19 +277,19 @@ export async function saveEntrepreneurDraft(
         where: { userId },
         create: {
           userId,
-          bio: next.personal.designation || next.business.description.slice(0, 200),
-          businessName: next.business.businessName,
-          category: next.business.category,
+          bio: profileBio,
+          businessName: profileBusinessName,
+          category: profileCategory,
           stage: "EARLY",
-          description: next.business.description,
+          description: profileDesc,
           registrationInfo: next.documents.panNumber || null,
           professionalData: { ...next, meta: { ...next.meta, requiresReverification: true } } as unknown as Prisma.InputJsonValue,
         },
         update: {
-          bio: next.personal.designation || next.business.description.slice(0, 200),
-          businessName: next.business.businessName,
-          category: next.business.category,
-          description: next.business.description,
+          bio: profileBio,
+          businessName: profileBusinessName,
+          category: profileCategory,
+          description: profileDesc,
           registrationInfo: next.documents.panNumber || null,
           professionalData: { ...next, meta: { ...next.meta, requiresReverification: true } } as unknown as Prisma.InputJsonValue,
         },
@@ -250,7 +304,7 @@ export async function saveEntrepreneurDraft(
           actorId: userId,
           fromStatus: "APPROVED",
           toStatus: "PENDING_REVIEW",
-          note: "Approved entrepreneur updated verified profile details; submitted for re-verification.",
+          note: "Approved entrepreneur updated verified identity details; submitted for re-verification.",
         },
       });
     });
@@ -266,7 +320,7 @@ export async function saveEntrepreneurDraft(
       notifyAdmins({
         type: "PROFILE_SUBMITTED",
         title: "Entrepreneur profile updated for re-verification",
-        body: `${next.business.businessName || user.name} updated verified profile details and requires re-verification.`,
+        body: `${next.personal.fullName || user.name} updated verified profile details and requires re-verification.`,
         href: `/admin/entrepreneur-application/${userId}`,
       }),
     ]);
@@ -285,19 +339,19 @@ export async function saveEntrepreneurDraft(
     where: { userId },
     create: {
       userId,
-      bio: next.personal.designation || next.business.description.slice(0, 200),
-      businessName: next.business.businessName,
-      category: next.business.category,
+      bio: profileBio,
+      businessName: profileBusinessName,
+      category: profileCategory,
       stage: "EARLY",
-      description: next.business.description,
+      description: profileDesc,
       registrationInfo: next.documents.panNumber || null,
       professionalData: next as unknown as Prisma.InputJsonValue,
     },
     update: {
-      bio: next.personal.designation || next.business.description.slice(0, 200),
-      businessName: next.business.businessName,
-      category: next.business.category,
-      description: next.business.description,
+      bio: profileBio,
+      businessName: profileBusinessName,
+      category: profileCategory,
+      description: profileDesc,
       registrationInfo: next.documents.panNumber || null,
       professionalData: next as unknown as Prisma.InputJsonValue,
     },
@@ -323,32 +377,20 @@ export async function saveEntrepreneurDraft(
 function assertAllStepsValid(data: EntrepreneurProfessionalData) {
   entrepreneurStep1Schema.parse(data.personal);
   entrepreneurStep2Schema.parse({
-    ...data.business,
-    experienceYears: data.business.experienceYears ?? -1,
+    ...data.background,
+    experienceYears: data.background.experienceYears ?? data.business.experienceYears ?? -1,
   });
   entrepreneurStep3Schema.parse(data.contact);
   entrepreneurStep4Schema.parse(data.location);
   entrepreneurStep5Schema.parse({
-    capitalRequiredInr: data.financial.capitalRequiredInr ?? 0,
-    expectedMonthlyRevenueInr: data.financial.expectedMonthlyRevenueInr ?? 0,
-    upiId: data.financial.upiId,
-    bankName: data.financial.bankName,
-    accountHolderName: data.financial.accountHolderName,
-    accountNumber: "",
-    confirmAccountNumber: "",
-    ifscCode: data.financial.ifscCode,
-    branchName: data.financial.branchName,
-    hasSavedAccountNumber: Boolean(data.financial.accountNumberEncrypted),
+    identityProofType: data.documents.identityProofType || "Aadhaar Card",
+    identityProofFileId: data.documents.identityProofFileId || "",
+    educationCertFileId: data.documents.educationCertFileId || "",
+    experienceCertFileId: data.documents.experienceCertFileId || "",
+    certificationFileId: data.documents.certificationFileId || "",
+    hasLegacyIdentity: Boolean(data.documents.aadhaarEncrypted),
   });
-  entrepreneurStep6Schema.parse({
-    aadhaarNumber: "",
-    hasSavedAadhaar: Boolean(data.documents.aadhaarEncrypted),
-    panNumber: data.documents.panNumber,
-    pitchDeckFileId: data.documents.pitchDeckFileId,
-    pitchDeckFileName: data.documents.pitchDeckFileName,
-    pitchDeckMimeType: data.documents.pitchDeckMimeType,
-    showcaseFileIds: data.documents.showcaseFileIds,
-  });
+  entrepreneurStep6Schema.parse(data.declarations);
 }
 
 export async function submitEntrepreneurProfile(userId: string) {

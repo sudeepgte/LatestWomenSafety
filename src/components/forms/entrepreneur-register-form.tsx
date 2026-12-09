@@ -582,9 +582,9 @@ export function EntrepreneurRegisterForm() {
               <CheckCircle2 className="h-6 w-6" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-[#172033]">Registration Successful!</h2>
+              <h2 className="text-lg font-bold text-[#0F172A]">Registration Successful!</h2>
               <p className="mt-1.5 text-xs leading-relaxed text-[#64748B]">
-                Your entrepreneur account has been created successfully. You can now sign in and complete your business profile.
+                Your Entrepreneur account has been created successfully. Complete your professional profile to submit your application for verification.
               </p>
             </div>
             <button
@@ -592,9 +592,9 @@ export function EntrepreneurRegisterForm() {
               onClick={() =>
                 router.push(`/entrepreneur/login?email=${encodeURIComponent(values.email.trim().toLowerCase())}&registered=1`)
               }
-              className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-[#E91E63] px-5 text-xs font-semibold text-white hover:bg-[#d81b60]"
+              className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-[#F43F5E] px-5 text-xs font-semibold text-white hover:bg-[#E11D48]"
             >
-              Go to Login
+              Complete My Profile
             </button>
           </div>
         </div>

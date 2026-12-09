@@ -188,7 +188,12 @@ export const ADMIN_NAVIGATION: AdminNavSection[] = [
         icon: ChartNoAxesCombined,
         badgeKey: "pendingInvestors",
         children: [
-          { id: "investors", label: "Investor Verification", href: "/admin/investors", badgeKey: "pendingInvestors" },
+          { id: "investor-overview", label: "Overview", href: "/admin/investor-overview" },
+          { id: "pending-investors", label: "Pending Applications", href: "/admin/pending-investors", badgeKey: "pendingInvestors" },
+          { id: "verified-investors", label: "Verified Investors", href: "/admin/verified-investors" },
+          { id: "changes-requested-investors", label: "Changes Requested", href: "/admin/changes-requested-investors" },
+          { id: "rejected-investors", label: "Rejected Applications", href: "/admin/rejected-investors" },
+          { id: "suspended-investors", label: "Suspended Investors", href: "/admin/suspended-investors" },
           { id: "investor-interests", label: "Interests & Introductions", href: "/admin/investor-interests" },
           { id: "funding-agreements", label: "Agreements", href: "/admin/funding-agreements" },
           { id: "funding-coordination", label: "Funding & Settlements", href: "/admin/funding-coordination" },

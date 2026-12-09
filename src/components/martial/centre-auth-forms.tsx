@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, Clock3, Eye, EyeOff, RefreshCw, ShieldAlert, X } from "lucide-react";
 import { api, ApiClientError } from "@/lib/api-client";
+import { portalForRole, resolveMartialCentreTargetHref } from "@/lib/portal-auth";
 import { useToasts } from "@/components/ui/toast";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -599,7 +600,7 @@ type LoginPopupState = {
   targetUrl: string | null;
 };
 
-function resolveCentreLoginPopup(me: AuthMeCentreResponse): LoginPopupState {
+function resolveCentreLoginPopup(me: AuthMeCentreResponse, returnTo?: string): LoginPopupState {
   const verStatus = me.verification?.status || "DRAFT";
   const reviewNote = me.verification?.reviewNote || null;
 
@@ -620,7 +621,11 @@ function resolveCentreLoginPopup(me: AuthMeCentreResponse): LoginPopupState {
       message:
         "Welcome back to your Martial Arts Centre. You can now manage your programs, batches, instructors, trainees and centre operations.",
       buttonLabel: "Go to Centre Dashboard",
-      targetUrl: "/centres/dashboard",
+      targetUrl: resolveMartialCentreTargetHref({
+        verificationStatus: verStatus,
+        userStatus: me.user?.status,
+        returnTo,
+      }),
     };
   }
   if (verStatus === "PENDING_REVIEW") {
@@ -641,7 +646,11 @@ function resolveCentreLoginPopup(me: AuthMeCentreResponse): LoginPopupState {
         "Our verification team has requested changes to your Centre application. Please review the requested corrections and resubmit your profile.",
       reviewNote,
       buttonLabel: "Review Requested Changes",
-      targetUrl: "/centres/profile-completion",
+      targetUrl: resolveMartialCentreTargetHref({
+        verificationStatus: verStatus,
+        userStatus: me.user?.status,
+        returnTo,
+      }),
     };
   }
   if (verStatus === "REJECTED") {
@@ -661,12 +670,15 @@ function resolveCentreLoginPopup(me: AuthMeCentreResponse): LoginPopupState {
     message:
       "Welcome back! Complete your Martial Arts Centre profile to continue with the verification process.",
     buttonLabel: "Complete Centre Profile",
-    targetUrl: "/centres/profile-completion",
+    targetUrl: resolveMartialCentreTargetHref({
+      verificationStatus: verStatus,
+      userStatus: me.user?.status,
+      returnTo,
+    }),
   };
 }
 
-export function CentreLoginForm({ defaultEmail = "" }: { defaultEmail?: string }) {
-  const router = useRouter();
+export function CentreLoginForm({ defaultEmail = "", returnTo }: { defaultEmail?: string; returnTo?: string }) {
   const push = useToasts((state) => state.push);
 
   const [email, setEmail] = useState(defaultEmail);
@@ -704,15 +716,20 @@ export function CentreLoginForm({ defaultEmail = "" }: { defaultEmail?: string }
       });
 
       if (res.user?.role !== "MARTIAL_ARTS_CENTRE") {
-        await api("/api/auth/logout", { method: "POST" }).catch(() => undefined);
+        await api("/api/auth/logout", {
+          method: "POST",
+          headers: { "x-fdf-portal": portalForRole(res.user?.role || "MEMBER") },
+        }).catch(() => undefined);
         const msg = "This sign-in is for Martial Arts Centre accounts. Please use the portal matching your role.";
         setErrors({ form: msg });
         push(msg, "err");
         return;
       }
 
-      const me = await api<AuthMeCentreResponse>("/api/auth/me");
-      setPopup(resolveCentreLoginPopup(me));
+      const me = await api<AuthMeCentreResponse>("/api/auth/me", {
+        headers: { "x-fdf-portal": "MARTIAL_ARTS" },
+      });
+      setPopup(resolveCentreLoginPopup(me, returnTo));
     } catch (err) {
       if (err instanceof ApiClientError && err.code === "ACCOUNT_INACTIVE") {
         setPopup({
@@ -738,8 +755,7 @@ export function CentreLoginForm({ defaultEmail = "" }: { defaultEmail?: string }
     const target = popup.targetUrl;
     setPopup(null);
     if (target) {
-      router.push(target);
-      router.refresh();
+      window.location.assign(target);
     }
   }
 

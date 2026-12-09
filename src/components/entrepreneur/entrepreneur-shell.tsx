@@ -35,7 +35,7 @@ export async function EntrepreneurShell({ children }: { children: React.ReactNod
     <EntrepreneurPortalShell
       homeHref={isApproved ? "/entrepreneur/dashboard" : "/entrepreneur/profile-completion"}
       name={user.name}
-      businessName={data.business.businessName || "Entrepreneur"}
+      businessName={data.personal.designation || "Entrepreneur"}
       avatarUrl={avatarUrl}
       verificationStatus={verificationStatus}
       userStatus={user.status}

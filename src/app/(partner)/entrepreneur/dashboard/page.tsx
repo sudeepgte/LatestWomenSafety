@@ -2,18 +2,23 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
   ArrowRight,
+  Bell,
   BriefcaseBusiness,
   CalendarDays,
   CheckCircle2,
   Clock3,
+  FilePlus2,
   FileText,
+  Handshake,
   IndianRupee,
+  Layers,
   Plus,
   ShieldCheck,
   TrendingUp,
   UserRound,
 } from "lucide-react";
 import { EntrepreneurShell } from "@/components/entrepreneur/entrepreneur-shell";
+import { StatusBadge } from "@/components/common/status-badge";
 import { formatPaise } from "@/lib/money";
 import { formatWhen } from "@/lib/time";
 import { requirePageUser } from "@/server/auth/page-guard";
@@ -23,25 +28,8 @@ import { getEntrepreneurDashboardData } from "@/server/services/funding-service"
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Entrepreneur Dashboard | Fight D Fear",
+  title: "Entrepreneur Dashboard",
 };
-
-function PinkStatusBadge({ status }: { status: string }) {
-  const label = status.replaceAll("_", " ");
-  const isPositive = ["APPROVED", "PUBLISHED", "FUNDED", "SETTLED"].includes(status);
-  return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-        isPositive
-          ? "border-[#F5DCE6] bg-[#FFF1F5] text-[#E91E63]"
-          : "border-[#FCE4EC] bg-[#FFF9FB] text-[#B76E8A]"
-      }`}
-    >
-      <CheckCircle2 className="h-3 w-3 shrink-0" />
-      {label}
-    </span>
-  );
-}
 
 export default async function EntrepreneurDashboardPage() {
   const user = await requirePageUser(["ENTREPRENEUR"]);
@@ -52,273 +40,302 @@ export default async function EntrepreneurDashboardPage() {
   }
 
   const dashboard = await getEntrepreneurDashboardData(user.id);
-  const { profile, assessment, verification } = workspace;
-  const { stats, proposals } = dashboard;
+  const { profile, assessment, notifications } = workspace;
+  const { stats, proposals, interests } = dashboard;
 
-  const cards = [
-    {
-      label: "Profile Verification",
-      value: verification.status,
-      icon: ShieldCheck,
-      accentIcon: CheckCircle2,
-      iconBg: "from-[#F43F85] to-[#E91E63]",
-      waveFill: "#FCE4EC",
-    },
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const todayLabel = new Intl.DateTimeFormat("en-IN", {
+    weekday: "long",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Asia/Kolkata",
+  }).format(new Date());
+
+  const initials = (profile.personal.fullName || user.name || "E").slice(0, 2).toUpperCase();
+  const remainingFundingMinor = Math.max(0, stats.totalFundingRequiredMinor - stats.totalVerifiedFundingMinor);
+
+  const primaryKpis = [
     {
       label: "Total Proposals",
       value: String(stats.totalProposals),
+      sub: "All created pitches",
       icon: FileText,
-      accentIcon: TrendingUp,
-      iconBg: "from-[#F43F85] to-[#E91E63]",
-      waveFill: "#FCE4EC",
+      iconBg: "bg-[#FFF1F2] text-[#F43F5E]",
+      href: "/entrepreneur/proposals",
+    },
+    {
+      label: "Under Admin Review",
+      value: String(stats.pendingProposals),
+      sub: "Awaiting verification",
+      icon: Clock3,
+      iconBg: "bg-amber-50 text-amber-600",
+      href: "/entrepreneur/proposals",
     },
     {
       label: "Approved Proposals",
       value: String(stats.approvedProposals),
+      sub: "Eligible for investors",
       icon: CheckCircle2,
-      accentIcon: CheckCircle2,
-      iconBg: "from-[#EC4899] to-[#F43F85]",
-      waveFill: "#FFF1F5",
+      iconBg: "bg-emerald-50 text-emerald-600",
+      href: "/entrepreneur/proposals",
     },
     {
-      label: "Pending Proposals",
-      value: String(stats.pendingProposals),
-      icon: Clock3,
-      accentIcon: Clock3,
-      iconBg: "from-[#F9A8D4] to-[#F472B6]",
-      waveFill: "#FFF1F5",
+      label: "Investor Interests",
+      value: String(interests.length),
+      sub: "Admin-mediated inquiries",
+      icon: Handshake,
+      iconBg: "bg-slate-100 text-[#334155]",
+      href: "/entrepreneur/interests",
     },
+  ];
+
+  const secondaryFinancials = [
     {
-      label: "Total Funding Required",
+      label: "Total Funding Requested",
       value: formatPaise(stats.totalFundingRequiredMinor),
       icon: IndianRupee,
-      accentIcon: IndianRupee,
-      iconBg: "from-[#FCE4EC] to-[#F8BBD0]",
-      iconText: "text-[#E91E63]",
-      waveFill: "#FCE4EC",
     },
     {
-      label: "Verified Funding Received",
+      label: "Confirmed Funding",
       value: formatPaise(stats.totalVerifiedFundingMinor),
-      icon: IndianRupee,
-      accentIcon: IndianRupee,
-      iconBg: "from-[#FCE4EC] to-[#F8BBD0]",
-      iconText: "text-[#E91E63]",
-      waveFill: "#FFF1F5",
+      icon: TrendingUp,
     },
     {
-      label: "Pending Funding",
-      value: formatPaise(stats.pendingFundingMinor),
-      icon: IndianRupee,
-      accentIcon: Clock3,
-      iconBg: "from-[#FCE4EC] to-[#F8BBD0]",
-      iconText: "text-[#E91E63]",
-      waveFill: "#FFF1F5",
+      label: "Remaining Requirement",
+      value: formatPaise(remainingFundingMinor),
+      icon: Layers,
     },
     {
-      label: "Completed Transactions",
+      label: "Recorded Transactions",
       value: String(stats.completedTransactions),
-      icon: CheckCircle2,
-      accentIcon: CheckCircle2,
-      iconBg: "from-[#F43F85] to-[#E91E63]",
-      waveFill: "#FCE4EC",
+      icon: BriefcaseBusiness,
     },
   ];
 
   return (
     <EntrepreneurShell>
-      <div className="space-y-5">
-        {/* Blush-Pink Business Profile Banner */}
-        <section className="relative overflow-hidden rounded-[20px] border border-[#F5DCE6] bg-gradient-to-r from-[#FFF1F5] via-[#FCE4EC] to-[#F9D5E5] p-6 shadow-[0_8px_28px_rgba(233,30,99,0.08)]">
-          {/* Subtle decorative women-focused silhouette & botanical SVG on right */}
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 360 160"
-            className="pointer-events-none absolute right-16 top-0 hidden h-full w-80 opacity-45 md:block"
-          >
-            <circle cx="235" cy="72" r="56" fill="#F8BBD0" opacity="0.45" />
-            <path
-              d="M210,160 C212,126 220,108 232,100 C222,90 220,72 228,58 C236,44 256,42 268,54 C280,66 284,88 274,108 C286,120 292,138 292,160 Z"
-              fill="#F43F85"
-              opacity="0.35"
-            />
-            <path
-              d="M175,160 C182,136 196,120 212,114 C205,134 202,148 202,160 Z"
-              fill="#E91E63"
-              opacity="0.22"
-            />
-            <path
-              d="M286,142 C298,128 312,122 325,124 C316,136 304,146 286,148 Z"
-              fill="#E91E63"
-              opacity="0.2"
-            />
-          </svg>
+      <div className="space-y-6">
+        {/* 1. Compact Premium Welcome Header */}
+        <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs sm:p-6">
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-start gap-4">
+              {profile.personal.portraitFileId ? (
+                <img
+                  src={`/api/files/${profile.personal.portraitFileId}`}
+                  alt={profile.personal.fullName || user.name}
+                  className="h-16 w-16 shrink-0 rounded-2xl border border-[#E2E8F0] object-cover"
+                />
+              ) : (
+                <div className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl border border-[#FECDD3] bg-[#FFF1F2] text-lg font-bold text-[#F43F5E]">
+                  {initials}
+                </div>
+              )}
 
-          <div className="relative z-10 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-            <div className="min-w-0 max-w-2xl">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center rounded-full border border-[#F5DCE6] bg-white/90 px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#E91E63]">
-                  WOMEN ENTREPRENEURS
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-full border border-[#F5DCE6] bg-white/90 px-3 py-0.5 text-[11px] font-semibold text-[#E91E63]">
-                  <CheckCircle2 className="h-3 w-3" />
-                  Profile Verified
-                </span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                    <ShieldCheck className="h-3 w-3" /> Verified Entrepreneur
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] font-semibold text-[#64748B]">
+                    <CalendarDays className="h-3 w-3" /> {todayLabel}
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#FECDD3] bg-[#FFF1F2] px-2.5 py-0.5 text-[11px] font-semibold text-[#E11D48]">
+                    Profile {assessment.percentage}% Ready
+                  </span>
+                </div>
+
+                <h1 className="mt-2 text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">
+                  {greeting}, {profile.personal.fullName || user.name}
+                </h1>
+                <p className="mt-1 text-xs text-[#64748B] sm:text-sm">
+                  {profile.personal.designation ? `${profile.personal.designation} · ` : ""}
+                  Manage your business proposals, track verification progress, and coordinate funding opportunities.
+                </p>
               </div>
-
-              <h2 className="mt-3 truncate text-2xl font-extrabold tracking-tight text-[#5C1634] sm:text-3xl">
-                {profile.business.businessName || user.name}
-              </h2>
-              <p className="mt-1.5 text-xs font-medium text-[#8E4463] sm:text-sm">
-                {profile.business.category || "Women-Led Venture"} · Manage proposals, admin-mediated introductions, and
-                verified funding.
-              </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <Link
                 href="/entrepreneur/profile"
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#F5DCE6] bg-white px-4 py-2.5 text-xs font-semibold text-[#5C1634] shadow-xs transition hover:bg-[#FFF9FB]"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-4 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC] transition"
               >
-                <UserRound className="h-3.5 w-3.5 text-[#E91E63]" />
-                Profile ({assessment.percentage}%)
+                <UserRound className="h-3.5 w-3.5" /> My Profile
               </Link>
               <Link
                 href="/entrepreneur/proposal/create"
-                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#F43F85] to-[#E91E63] px-5 py-2.5 text-xs font-semibold text-white shadow-[0_4px_14px_rgba(233,30,99,0.28)] transition hover:opacity-95"
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#F43F5E] px-4 text-xs font-semibold text-white shadow-xs hover:bg-[#E11D48] transition"
               >
-                <Plus className="h-3.5 w-3.5" />
-                Create Proposal
+                <Plus className="h-4 w-4" /> Create Proposal
               </Link>
             </div>
           </div>
         </section>
 
-        {/* 8 Metric Cards (4 columns × 2 rows) */}
-        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {cards.map((card) => {
+        {/* 2. Primary KPI Statistics Grid */}
+        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {primaryKpis.map((card) => {
             const Icon = card.icon;
-            const Accent = card.accentIcon;
             return (
-              <article
+              <Link
                 key={card.label}
-                className="relative overflow-hidden rounded-2xl border border-[#F5DCE6] bg-white p-4 shadow-[0_4px_18px_rgba(233,30,99,0.05)] transition hover:border-[#F43F85]/50"
+                href={card.href}
+                className="group rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs transition hover:border-[#FECDD3] hover:shadow-sm"
               >
-                {/* Decorative soft wave at bottom right */}
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 180 44"
-                  className="pointer-events-none absolute bottom-0 right-0 h-11 w-44 opacity-80"
-                >
-                  <path
-                    d="M0,38 C45,14 95,40 135,20 C155,10 168,18 180,8 L180,44 L0,44 Z"
-                    fill={card.waveFill}
-                  />
-                </svg>
-
-                <div className="relative z-10 flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div
-                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${card.iconBg} ${card.iconText || "text-white"} shadow-xs`}
-                    >
-                      <Icon className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-medium text-[#B76E8A]">{card.label}</p>
-                      <p className="mt-1 truncate text-xl font-extrabold tracking-tight text-[#5C1634]">
-                        {card.value}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#FFF1F5] text-[#E91E63]">
-                    <Accent className="h-3 w-3" />
+                <div className="flex items-center justify-between">
+                  <span className={`grid h-10 w-10 place-items-center rounded-xl ${card.iconBg}`}>
+                    <Icon className="h-5 w-5" />
                   </span>
+                  <ArrowRight className="h-4 w-4 text-[#94A3B8] transition group-hover:translate-x-0.5 group-hover:text-[#F43F5E]" />
                 </div>
-              </article>
+                <p className="mt-4 text-2xl font-bold text-[#0F172A]">{card.value}</p>
+                <p className="mt-0.5 text-xs font-semibold text-[#334155]">{card.label}</p>
+                <p className="mt-0.5 text-[11px] text-[#64748B]">{card.sub}</p>
+              </Link>
             );
           })}
         </section>
 
-        {/* My Business Proposals Card */}
-        <section className="rounded-[20px] border border-[#F5DCE6] bg-white p-5 shadow-[0_6px_22px_rgba(233,30,99,0.05)] sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#FCE4EC] text-[#E91E63]">
-                <BriefcaseBusiness className="h-4 w-4" />
-              </span>
-              <h2 className="text-base font-bold text-[#5C1634]">My Business Proposals</h2>
+        {/* 3. Getting Started Card (when no proposals exist yet) */}
+        {proposals.length === 0 ? (
+          <section className="rounded-2xl border border-[#FECDD3] bg-[#FFF1F2]/50 p-5 sm:p-6">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-bold text-[#E11D48] border border-[#FECDD3]">
+                  <FilePlus2 className="h-3.5 w-3.5" /> Getting Started
+                </span>
+                <h2 className="mt-2.5 text-lg font-bold text-[#0F172A]">
+                  Create Your First Business Proposal
+                </h2>
+                <p className="mt-1 text-xs text-[#64748B]">
+                  Your personal identity is verified. Follow these steps to submit a proposal for private Investor discovery:
+                </p>
+              </div>
+              <Link
+                href="/entrepreneur/proposal/create"
+                className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl bg-[#F43F5E] px-5 text-xs font-semibold text-white hover:bg-[#E11D48] transition"
+              >
+                <Plus className="h-4 w-4" /> Start Proposal Wizard
+              </Link>
             </div>
-            <Link
-              href="/entrepreneur/proposals"
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#E91E63] hover:underline"
-            >
-              View All <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
+            <div className="mt-4 grid gap-3 sm:grid-cols-5">
+              {[
+                "1. Create your business proposal",
+                "2. Upload your pitch deck",
+                "3. Submit for Admin review",
+                "4. Receive approval updates",
+                "5. Eligible for Investor discovery",
+              ].map((stepText) => (
+                <div
+                  key={stepText}
+                  className="rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-xs font-semibold text-[#334155]"
+                >
+                  {stepText}
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
 
-          {proposals.length === 0 ? (
-            <div className="mt-5 rounded-2xl border border-dashed border-[#F5DCE6] bg-[#FFF9FB] p-6 text-center text-sm text-[#B76E8A]">
-              No proposals yet. Click <strong className="text-[#E91E63]">Create Proposal</strong> above to submit your
-              first business pitch.
+        {/* 4. Middle Grid: My Business Proposals + Proposal Status & Funding Overview */}
+        <div className="grid gap-6 lg:grid-cols-12">
+          {/* My Business Proposals */}
+          <section className="lg:col-span-7 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+              <div>
+                <h2 className="text-sm font-bold text-[#0F172A]">My Business Proposals</h2>
+                <p className="text-[11px] text-[#64748B]">Recent venture pitches and verification states</p>
+              </div>
+              <Link href="/entrepreneur/proposals" className="text-xs font-semibold text-[#F43F5E] hover:underline">
+                View All →
+              </Link>
             </div>
-          ) : (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[720px] text-left text-xs">
-                <thead>
-                  <tr className="rounded-xl bg-[#FFF9FB] text-[#B76E8A]">
-                    <th className="rounded-l-xl px-3 py-3 font-semibold">Proposal Title</th>
-                    <th className="px-3 py-3 font-semibold">Category</th>
-                    <th className="px-3 py-3 font-semibold">Funding Required</th>
-                    <th className="px-3 py-3 font-semibold">Status</th>
-                    <th className="px-3 py-3 font-semibold">Interests</th>
-                    <th className="px-3 py-3 font-semibold">Funding Progress</th>
-                    <th className="rounded-r-xl px-3 py-3 font-semibold">Updated</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#F5DCE6]">
-                  {proposals.map((p) => {
-                    const pct =
-                      p.fundingMinor > 0 ? Math.min(100, Math.round((p.fundedMinor / p.fundingMinor) * 100)) : 0;
-                    return (
-                      <tr key={p.id} className="transition hover:bg-[#FFF9FB]">
-                        <td className="px-3 py-3.5 font-bold text-[#5C1634]">{p.title}</td>
-                        <td className="px-3 py-3.5 text-[#8E4463]">
-                          {p.category || profile.business.category}
-                        </td>
-                        <td className="px-3 py-3.5 font-semibold text-[#5C1634]">
-                          {formatPaise(p.fundingMinor)}
-                        </td>
-                        <td className="px-3 py-3.5">
-                          <PinkStatusBadge status={p.status} />
-                        </td>
-                        <td className="px-3 py-3.5 font-semibold text-[#5C1634]">{p._count.interests}</td>
-                        <td className="px-3 py-3.5">
-                          <div className="w-32">
-                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#FCE4EC]">
-                              <div
-                                className="h-full rounded-full bg-gradient-to-r from-[#F43F85] to-[#E91E63]"
-                                style={{ width: `${Math.max(pct, p.fundedMinor > 0 ? 4 : 0)}%` }}
-                              />
-                            </div>
-                            <span className="mt-1 block text-[11px] font-medium text-[#B76E8A]">
-                              {formatPaise(p.fundedMinor)} ({pct}%)
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-3 py-3.5 text-[#8E4463]">
-                          <span className="inline-flex items-center gap-1.5">
-                            <CalendarDays className="h-3.5 w-3.5 text-[#E91E63]" />
-                            {formatWhen(p.updatedAt)}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+
+            {proposals.length === 0 ? (
+              <div className="mt-4 rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-8 text-center">
+                <FileText className="mx-auto h-8 w-8 text-[#94A3B8]" />
+                <p className="mt-2 text-xs font-bold text-[#0F172A]">No business proposals yet</p>
+                <p className="mt-1 text-[11px] text-[#64748B]">
+                  Create a structured 4-step proposal with your pitch deck to request funding.
+                </p>
+              </div>
+            ) : (
+              <div className="mt-4 space-y-3">
+                {proposals.slice(0, 4).map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] p-3.5 hover:border-[#FECDD3] transition"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate text-xs font-bold text-[#0F172A]">{p.title}</p>
+                        <StatusBadge status={p.status} />
+                      </div>
+                      <p className="mt-1 text-[11px] text-[#64748B]">
+                        {p.businessName || "Venture"} · {p.category || "General"} · {p.stage}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="text-xs font-bold text-[#0F172A]">{formatPaise(p.fundingMinor)}</p>
+                      <p className="text-[10px] text-[#64748B]">{formatWhen(p.updatedAt)}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Funding Overview & Recent Notifications */}
+          <div className="lg:col-span-5 space-y-6">
+            <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+                <h2 className="text-sm font-bold text-[#0F172A]">Funding Overview</h2>
+                <Link href="/entrepreneur/funding" className="text-xs font-semibold text-[#F43F5E] hover:underline">
+                  Details →
+                </Link>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-3">
+                {secondaryFinancials.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <div key={item.label} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                      <div className="flex items-center gap-1.5 text-[11px] text-[#64748B]">
+                        <Icon className="h-3.5 w-3.5 text-[#F43F5E]" />
+                        <span>{item.label}</span>
+                      </div>
+                      <p className="mt-1.5 text-sm font-bold text-[#0F172A]">{item.value}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+                <h2 className="flex items-center gap-1.5 text-sm font-bold text-[#0F172A]">
+                  <Bell className="h-4 w-4 text-[#F43F5E]" /> Recent Notifications
+                </h2>
+                <Link href="/entrepreneur/notifications" className="text-xs font-semibold text-[#F43F5E] hover:underline">
+                  View All →
+                </Link>
+              </div>
+              {notifications.length === 0 ? (
+                <p className="mt-4 text-xs text-[#64748B]">No recent notifications.</p>
+              ) : (
+                <div className="mt-3 space-y-2.5">
+                  {notifications.slice(0, 4).map((n) => (
+                    <div key={n.id} className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                      <p className="text-xs font-semibold text-[#0F172A]">{n.title}</p>
+                      <p className="mt-0.5 text-[11px] text-[#64748B] line-clamp-2">{n.body}</p>
+                      <p className="mt-1 text-[10px] text-[#94A3B8]">{formatWhen(n.createdAt)}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
       </div>
     </EntrepreneurShell>
   );
