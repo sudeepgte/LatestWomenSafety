@@ -25,9 +25,34 @@ const AUDIO_MIMES = new Map<string, string[]>([
   ["audio/mpeg", ["ID3", "\u00ff\u00fb", "\u00ff\u00f3", "\u00ff\u00f2"]],
 ]);
 
+const VIDEO_MIMES = new Map<string, string[]>([
+  ["video/mp4", ["ftyp"]],
+  ["video/quicktime", ["ftyp"]],
+  ["video/webm", ["\u001a\u0045\u00df\u00a3"]],
+]);
+
+const CREATOR_HUB_IMAGE_PURPOSES = new Set([
+  "creator_hub_image",
+  "creator_hub_avatar",
+  "creator_hub_cover",
+  "creator_hub_group_media",
+]);
+
+const CREATOR_HUB_VIDEO_PURPOSES = new Set(["creator_hub_video"]);
+
 function maxBytesForPurpose(purpose?: string): number {
-  if (purpose === "entrepreneur_pitch_deck") return 50 * 1024 * 1024;
-  if (purpose === "entrepreneur_logo" || purpose === "entrepreneur_showcase" || purpose === "chat_attachment" || purpose === "chat_voice") {
+  if (purpose === "entrepreneur_pitch_deck" || purpose === "creator_hub_video") return 50 * 1024 * 1024;
+  if (
+    purpose === "entrepreneur_logo" ||
+    purpose === "entrepreneur_showcase" ||
+    purpose === "chat_attachment" ||
+    purpose === "chat_voice" ||
+    purpose === "creator_hub_image" ||
+    purpose === "creator_hub_avatar" ||
+    purpose === "creator_hub_cover" ||
+    purpose === "creator_hub_group_media" ||
+    purpose === "creator_hub_chat_media"
+  ) {
     return 10 * 1024 * 1024;
   }
   return MAX_BYTES;
@@ -50,31 +75,41 @@ export function assertUpload(bytes: Buffer, mimeType: string, fileName: string, 
     (purpose === "entrepreneur_logo" ||
       purpose === "entrepreneur_showcase" ||
       purpose === "doctor_gallery" ||
-      purpose === "lawyer_gallery") &&
+      purpose === "lawyer_gallery" ||
+      (purpose && CREATOR_HUB_IMAGE_PURPOSES.has(purpose))) &&
     mimeType !== "image/jpeg" &&
     mimeType !== "image/png" &&
     mimeType !== "image/webp"
   ) {
     throw new AppError("Upload a JPG, PNG, or WEBP image.", 400, "INVALID_FILE");
   }
+  if (purpose && CREATOR_HUB_VIDEO_PURPOSES.has(purpose) && !VIDEO_MIMES.has(mimeType.split(";")[0].trim().toLowerCase())) {
+    throw new AppError("Upload an MP4, MOV, or WEBM video.", 400, "INVALID_FILE");
+  }
   const baseMime = mimeType.split(";")[0].trim().toLowerCase();
   const signatures =
     ALLOWED.get(baseMime) ??
     (purpose === "entrepreneur_pitch_deck" ? PPT_MIMES.get(baseMime) : undefined) ??
-    (purpose === "chat_voice" ? AUDIO_MIMES.get(baseMime) : undefined);
+    (purpose === "chat_voice" ? AUDIO_MIMES.get(baseMime) : undefined) ??
+    ((purpose && (CREATOR_HUB_VIDEO_PURPOSES.has(purpose) || purpose === "creator_hub_chat_media"))
+      ? VIDEO_MIMES.get(baseMime)
+      : undefined);
   if (!signatures) {
     throw new AppError(
       purpose === "entrepreneur_pitch_deck"
         ? "Upload a PDF, PPT, PPTX, JPG, PNG, or WEBP file."
         : purpose === "chat_voice"
           ? "Unsupported audio format."
-          : "Upload a PDF, JPEG, or PNG file.",
+          : purpose && CREATOR_HUB_VIDEO_PURPOSES.has(purpose)
+            ? "Upload an MP4, MOV, or WEBM video."
+            : "Upload a PDF, JPEG, or PNG file.",
       400,
       "INVALID_FILE",
     );
   }
   const header = bytes.subarray(0, 16).toString("latin1");
-  if (!signatures.some((signature) => header.startsWith(signature))) {
+  const isFtypVideo = (baseMime === "video/mp4" || baseMime === "video/quicktime") && header.slice(4, 8) === "ftyp";
+  if (!isFtypVideo && !signatures.some((signature) => header.startsWith(signature))) {
     throw new AppError("The file contents do not match its type.", 400, "INVALID_FILE");
   }
   if (mimeType === "image/webp" && !bytes.subarray(0, 16).toString("latin1").includes("WEBP")) {

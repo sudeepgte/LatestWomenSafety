@@ -751,6 +751,7 @@ export function queueHref(module: ModuleKey) {
     EVENTS: "/admin/pending-event-hosts",
     ENTREPRENEURS: "/admin/pending-entrepreneurs",
     INVESTORS: "/admin/investors",
+    CREATOR_HUB: "/admin/creator-hub-overview",
   };
   return map[module];
 }

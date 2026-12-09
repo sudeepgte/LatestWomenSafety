@@ -183,6 +183,7 @@ function dashboardHref(module: ModuleKey) {
     EVENTS: "/women-events/organizer/dashboard",
     ENTREPRENEURS: "/entrepreneur/dashboard",
     INVESTORS: "/investor/dashboard",
+    CREATOR_HUB: "/dashboard/creator-hub",
   };
   return map[module];
 }

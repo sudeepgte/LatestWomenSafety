@@ -100,6 +100,7 @@ import * as venture from "@/server/services/venture-service";
 import { handleFitnessApi } from "@/server/api/fitness-routes";
 import { handleMartialApi } from "@/server/api/martial-routes";
 import { handleAdminOpsApi } from "@/server/api/admin-ops-routes";
+import { handleCreatorHubApi } from "@/server/api/creator-hub-routes";
 import { handleDoctorAdminApi } from "@/server/api/doctor-admin-routes";
 import { handleLawyerAdminApi } from "@/server/api/lawyer-admin-routes";
 import { issueCheckInCode, redeemCheckIn } from "@/server/services/checkin-service";
@@ -155,6 +156,8 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (lawyerAdminResult !== undefined) return lawyerAdminResult;
   const adminOpsResult = await handleAdminOpsApi(request, path, method);
   if (adminOpsResult !== undefined) return adminOpsResult;
+  const creatorHubResult = await handleCreatorHubApi(request, path, method);
+  if (creatorHubResult !== undefined) return creatorHubResult;
 
   if (key === "GET health") {
     const { getSystemHealth } = await import("@/server/services/health-service");
