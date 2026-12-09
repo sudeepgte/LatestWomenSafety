@@ -34,6 +34,11 @@ export function GlowProfileManager({
           isCover: g.isCover,
           category: g.category,
         }))}
+        initialMedia={{
+          photoFileId: salon?.photoFileId,
+          logoFileId: salon?.logoFileId,
+          coverFileId: salon?.coverFileId,
+        }}
         onCancelEdit={() => setEditing(false)}
         onViewProfile={() => {
           setEditing(false);

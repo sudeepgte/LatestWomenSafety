@@ -17,6 +17,7 @@ import {
   Sparkles,
   Trash2,
   UploadCloud,
+  X,
 } from "lucide-react";
 import { api } from "@/lib/api-client";
 import {
@@ -432,6 +433,8 @@ export function DocumentsSection({
 }) {
   const [busyDoc, setBusyDoc] = useState<string | null>(null);
   const [galleryBusy, setGalleryBusy] = useState(false);
+  const [galleryError, setGalleryError] = useState("");
+  const [removingId, setRemovingId] = useState<string | null>(null);
 
   const docCards = [
     { kind: "GOVERNMENT_ID", label: "Government Identity Proof", required: true, desc: "Aadhaar, PAN, or Passport of the owner/stylist." },
@@ -507,24 +510,31 @@ export function DocumentsSection({
             <p className="text-sm font-extrabold text-[#0f172a]">Public Portfolio Gallery</p>
             <p className="text-xs text-[#64748b]">Gallery images appear on your public storefront after approval.</p>
           </div>
-          <label className="relative inline-flex cursor-pointer items-center gap-1.5 overflow-hidden rounded-xl bg-[#0f172a] px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800">
-            <ImagePlus className="h-3.5 w-3.5" />
-            <span>{galleryBusy ? "Uploading…" : "Add Portfolio Photo"}</span>
+          <label className="relative inline-flex cursor-pointer items-center gap-2 overflow-hidden rounded-xl bg-[#0f172a] px-4 py-2.5 text-xs font-bold !text-white shadow-xs transition hover:bg-slate-800">
+            <ImagePlus className="h-4 w-4 text-white" />
+            <span className="text-white">{galleryBusy ? "Uploading…" : "Add Portfolio Photo"}</span>
             <input
               type="file"
               accept="image/*"
+              multiple
               className="sr-only"
               onChange={async (e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
+                const files = Array.from(e.target.files || []);
+                e.target.value = "";
+                if (!files.length) return;
                 setGalleryBusy(true);
+                setGalleryError("");
                 try {
-                  const saved = await uploadFile(file, "gallery", "PUBLIC");
-                  const image = await api<{ id: string; fileId: string; caption: string; isCover: boolean; category: string }>(
-                    "/api/glow/provider/gallery",
-                    { method: "POST", body: JSON.stringify({ fileId: saved.id, category: "PORTFOLIO" }) },
-                  );
-                  setImages((current) => [...current, image]);
+                  for (const file of files) {
+                    const saved = await uploadFile(file, "glow_media", "PUBLIC");
+                    const image = await api<{ id: string; fileId: string; caption: string; isCover: boolean; category: string }>(
+                      "/api/glow/provider/gallery",
+                      { method: "POST", body: JSON.stringify({ fileId: saved.id, category: "PORTFOLIO" }) },
+                    );
+                    setImages((current) => [...current, image]);
+                  }
+                } catch (err) {
+                  setGalleryError(err instanceof Error ? err.message : "Could not upload one or more portfolio photos.");
                 } finally {
                   setGalleryBusy(false);
                 }
@@ -532,6 +542,8 @@ export function DocumentsSection({
             />
           </label>
         </div>
+
+        {galleryError ? <p role="alert" className="text-xs font-semibold text-[#dc2626]">{galleryError}</p> : null}
 
         {images.length > 0 ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
@@ -542,6 +554,29 @@ export function DocumentsSection({
                   {image.isCover ? (
                     <span className="absolute top-2 left-2 rounded-full bg-[#f43f5e] px-2 py-0.5 text-[10px] font-bold text-white">Cover</span>
                   ) : null}
+                  <button
+                    type="button"
+                    aria-label="Remove portfolio photo"
+                    disabled={removingId === image.id}
+                    onClick={async () => {
+                      setRemovingId(image.id);
+                      setGalleryError("");
+                      try {
+                        await api("/api/glow/provider/gallery/remove", {
+                          method: "POST",
+                          body: JSON.stringify({ imageId: image.id }),
+                        });
+                        setImages((prev) => prev.filter((img) => img.id !== image.id));
+                      } catch (err) {
+                        setGalleryError(err instanceof Error ? err.message : "Could not remove portfolio photo.");
+                      } finally {
+                        setRemovingId(null);
+                      }
+                    }}
+                    className="absolute top-2 right-2 grid h-6 w-6 place-items-center rounded-full bg-black/70 text-white transition hover:bg-[#dc2626] disabled:opacity-50"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 </div>
                 <div className="p-2 text-center">
                   <button

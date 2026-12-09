@@ -60,6 +60,7 @@ const PUBLIC_PREFIXES = [
   "/api/health",
   "/api/ready",
   "/api/locations/",
+  "/api/files/",
   "/api/contact",
   "/api/payments/razorpay/webhook",
   "/_next/",

@@ -75,7 +75,7 @@ import {
   myConsultations,
 } from "@/server/services/lawyer-service";
 import { listTrainers, getTrainer, trainerSlots, bookTrainerSession, listClasses, bookClass, purchasePackage, saveTrainerProfile, saveTrainerAvailability, myFitness, addProgress, upsertClass, upsertPackage, deactivatePackage } from "@/server/services/fitness-service";
-import { addBlockedDate, attachProfileMedia, bookSalon, getGlowWorkspace, getSalon, glowGate, listSalons, listStylists, purchaseGlowPackage, removeBlockedDate, removeGalleryImage, reorderGallery, rescheduleGlowBooking, salonSlots, saveGalleryImage, saveGlowProfile, saveStylistSchedule, setCoverImage, setGlowAccepting, setServiceActive, setStylistActive, upsertOffer, upsertPackage as upsertGlowPackage, upsertService, upsertStylist } from "@/server/services/glow-service";
+import { addBlockedDate, attachProfileMedia, bookSalon, deleteOffer, deletePackage, deleteService, deleteStylist, getGlowWorkspace, getSalon, glowGate, listSalons, listStylists, purchaseGlowPackage, removeBlockedDate, removeGalleryImage, reorderGallery, rescheduleGlowBooking, salonSlots, saveGalleryImage, saveGlowProfile, saveStylistSchedule, setCoverImage, setGlowAccepting, setOfferActive, setPackageActive, setServiceActive, setStylistActive, upsertOffer, upsertPackage as upsertGlowPackage, upsertService, upsertStylist } from "@/server/services/glow-service";
 import { getGlowDashboard, glowFinance, glowReviews, listGlowCustomers, listProviderAppointments, memberGlowBookings } from "@/server/services/glow-dashboard-service";
 import { listCentres, getCentre, enroll, myEnrollments, saveCentre, addProgram, addBatch, addInstructor, awardBelt } from "@/server/services/martial-service";
 import {
@@ -985,7 +985,7 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (a === "glow" && b === "salons" && c && !d) return getSalon(c);
   if (key === "POST glow/bookings") {
     const user = await requireUser(["MEMBER"]);
-    const body = await readJson(request, z.object({ salonId: z.string(), serviceId: z.string(), stylistId: z.string().optional(), startsAt: z.string(), packagePurchaseId: z.string().optional() }));
+    const body = await readJson(request, z.object({ salonId: z.string(), serviceId: z.string(), stylistId: z.string().optional(), offerId: z.string().optional(), startsAt: z.string(), packagePurchaseId: z.string().optional() }));
     return bookSalon({ member: user, ...body, idempotencyKey: request.headers.get("idempotency-key") || undefined });
   }
   if (key === "POST glow/packages/purchase") {
@@ -1017,12 +1017,15 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       id: z.string().optional(), name: z.string().min(2).max(120), category: z.string().min(2), subcategory: z.string().optional(),
       description: z.string().min(2), durationMin: z.number().int().positive(), bufferMin: z.number().int().min(0),
       price: z.string(), homePrice: z.string().optional(), mode: z.string(), stylistId: z.string().optional(),
-      assigneeIds: z.array(z.string()).optional(), active: z.boolean().optional(), instructions: z.string().optional(), imageFileId: z.string().optional(),
+      assigneeIds: z.array(z.string()).optional(), active: z.boolean().optional(), instructions: z.string().optional(), imageFileId: z.string().optional(), imageFileIds: z.array(z.string()).optional(),
     })));
   }
   if (a === "glow" && b === "provider" && c === "services" && d && path[4] === "active" && method === "POST") {
     const body = await readJson(request, z.object({ active: z.boolean() }));
     return setServiceActive((await requireUser(["SALON_OWNER"])).id, d, body.active);
+  }
+  if (a === "glow" && b === "provider" && c === "services" && d && !path[4] && method === "DELETE") {
+    return deleteService((await requireUser(["SALON_OWNER"])).id, d);
   }
   if (key === "POST glow/provider/stylists") {
     return upsertStylist((await requireUser(["SALON_OWNER"])).id, await readJson(request, z.object({
@@ -1035,6 +1038,9 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     const body = await readJson(request, z.object({ active: z.boolean() }));
     return setStylistActive((await requireUser(["SALON_OWNER"])).id, d, body.active);
   }
+  if (a === "glow" && b === "provider" && c === "stylists" && d && !path[4] && method === "DELETE") {
+    return deleteStylist((await requireUser(["SALON_OWNER"])).id, d);
+  }
   if (a === "glow" && b === "provider" && c === "stylists" && d && path[4] === "schedule" && method === "POST") {
     const body = await readJson(request, z.object({ schedule: z.record(z.unknown()) }));
     return saveStylistSchedule((await requireUser(["SALON_OWNER"])).id, d, body.schedule);
@@ -1044,15 +1050,29 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       id: z.string().optional(), title: z.string().min(2), description: z.string().optional(), percentOff: z.number().int().optional(),
       discountKind: z.enum(["PERCENT", "FIXED"]).optional(), discountMinor: z.number().int().optional(),
       startsAt: z.string().nullable().optional(), endsAt: z.string().nullable().optional(), usageLimit: z.number().int().nullable().optional(),
-      minOrderMinor: z.number().int().nullable().optional(), serviceIds: z.array(z.string()).optional(), packageIds: z.array(z.string()).optional(), active: z.boolean().optional(),
+      minOrderMinor: z.number().int().nullable().optional(), serviceIds: z.array(z.string()).optional(), packageIds: z.array(z.string()).optional(), imageFileId: z.string().optional(), imageFileIds: z.array(z.string()).optional(), active: z.boolean().optional(),
     })));
+  }
+  if (a === "glow" && b === "provider" && c === "offers" && d && path[4] === "active" && method === "POST") {
+    const body = await readJson(request, z.object({ active: z.boolean() }));
+    return setOfferActive((await requireUser(["SALON_OWNER"])).id, d, body.active);
+  }
+  if (a === "glow" && b === "provider" && c === "offers" && d && !path[4] && method === "DELETE") {
+    return deleteOffer((await requireUser(["SALON_OWNER"])).id, d);
   }
   if (key === "POST glow/provider/packages") {
     return upsertGlowPackage((await requireUser(["SALON_OWNER"])).id, await readJson(request, z.object({
       id: z.string().optional(), name: z.string().min(2), description: z.string().min(2), price: z.string(),
-      validityDays: z.number().int().positive(), terms: z.string().optional(), imageFileId: z.string().optional(),
+      validityDays: z.number().int().positive(), terms: z.string().optional(), imageFileId: z.string().optional(), imageFileIds: z.array(z.string()).optional(),
       included: z.array(z.object({ serviceId: z.string(), quantity: z.number().int().positive() })).min(1), active: z.boolean().optional(),
     })));
+  }
+  if (a === "glow" && b === "provider" && c === "packages" && d && path[4] === "active" && method === "POST") {
+    const body = await readJson(request, z.object({ active: z.boolean() }));
+    return setPackageActive((await requireUser(["SALON_OWNER"])).id, d, body.active);
+  }
+  if (a === "glow" && b === "provider" && c === "packages" && d && !path[4] && method === "DELETE") {
+    return deletePackage((await requireUser(["SALON_OWNER"])).id, d);
   }
   if (key === "POST glow/provider/blocked-dates") {
     const body = await readJson(request, z.object({ date: z.string(), reason: z.string().optional() }));

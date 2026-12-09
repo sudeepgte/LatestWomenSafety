@@ -54,6 +54,7 @@ type Props = {
   status: string;
   reviewNote?: string | null;
   gallery: { id: string; fileId: string; caption: string; isCover: boolean; category: string }[];
+  initialMedia?: { photoFileId?: string | null; logoFileId?: string | null; coverFileId?: string | null };
   onCancelEdit?: () => void;
   onViewProfile?: () => void;
 };
@@ -124,6 +125,7 @@ export function GlowProfileWizard({
   status,
   reviewNote,
   gallery,
+  initialMedia,
   onCancelEdit,
   onViewProfile,
 }: Props) {
@@ -143,6 +145,11 @@ export function GlowProfileWizard({
   const [submitted, setSubmitted] = useState(false);
   const [updated, setUpdated] = useState(false);
   const [images, setImages] = useState(gallery);
+  const [media, setMedia] = useState<{ photoFileId: string | null; logoFileId: string | null; coverFileId: string | null }>({
+    photoFileId: initialMedia?.photoFileId || null,
+    logoFileId: initialMedia?.logoFileId || null,
+    coverFileId: initialMedia?.coverFileId || null,
+  });
 
   const assessment = useMemo(() => assessGlowProfile(profile), [profile]);
   const index = GLOW_SECTIONS.findIndex((item) => item.id === section);
@@ -169,12 +176,18 @@ export function GlowProfileWizard({
     });
   }
 
-  async function onMediaUploaded() {
+  async function onMediaUploaded(kind: "photo" | "logo" | "cover", fileId: string) {
+    const mediaKey = kind === "photo" ? "photoFileId" : kind === "logo" ? "logoFileId" : "coverFileId";
+    setMedia((prev) => ({ ...prev, [mediaKey]: fileId }));
     setSaveState("saving");
     try {
       await api("/api/glow/provider/profile", {
         method: "POST",
         body: JSON.stringify({ profile: profileRef.current, section, isDraft: true }),
+      });
+      await api("/api/glow/provider/media", {
+        method: "POST",
+        body: JSON.stringify({ kind, fileId }),
       });
       setSaveState("draft-saved");
       router.refresh();
@@ -277,6 +290,7 @@ export function GlowProfileWizard({
     getLatest: () => profileRef.current,
     uploadFile,
     onMediaUploaded,
+    media,
   };
 
   const saveLabel =

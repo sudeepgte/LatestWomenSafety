@@ -47,7 +47,19 @@ const nextConfig: NextConfig = {
     new Set(["localhost", "127.0.0.1", "192.168.0.9", ...(appOriginHost ? [appOriginHost] : [])]),
   ),
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      {
+        source: "/api/files/:path*",
+        headers: [
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          {
+            key: "Content-Security-Policy",
+            value: "default-src 'self'; frame-ancestors 'self'; object-src 'self'",
+          },
+        ],
+      },
+    ];
   },
   async redirects() {
     return [

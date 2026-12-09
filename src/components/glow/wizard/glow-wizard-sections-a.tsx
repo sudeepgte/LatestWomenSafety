@@ -49,6 +49,7 @@ export type SectionProps = {
   getLatest: () => GlowProfileData;
   uploadFile: (file: File, purpose: string, visibility: "PUBLIC" | "PRIVATE", kind?: string) => Promise<{ id: string; fileName: string }>;
   onMediaUploaded: (kind: "photo" | "logo" | "cover", fileId: string) => Promise<void>;
+  media?: { photoFileId?: string | null; logoFileId?: string | null; coverFileId?: string | null };
 };
 
 const CATEGORY_GROUPS: Array<{ title: string; subtitle: string; items: readonly string[] }> = [
@@ -88,9 +89,10 @@ function paymentIcon(name: string) {
   return <Landmark className="h-4 w-4" />;
 }
 
-export function IdentitySection({ profile, errors, independent, email, phone, patch, uploadFile, onMediaUploaded }: SectionProps) {
+export function IdentitySection({ profile, errors, independent, email, phone, patch, uploadFile, onMediaUploaded, media }: SectionProps) {
   const [busyKind, setBusyKind] = useState<string | null>(null);
   const [mediaNotice, setMediaNotice] = useState("");
+  const [mediaError, setMediaError] = useState("");
 
   return (
     <div className="space-y-6">
@@ -211,36 +213,59 @@ export function IdentitySection({ profile, errors, independent, email, phone, pa
       <div className="rounded-2xl border border-[#fecdd3] bg-[#fffbf8] p-4 sm:p-5 space-y-3">
         <p className="text-xs font-extrabold tracking-wider text-[#581c47] uppercase">Studio Branding &amp; Images</p>
         <div className="grid gap-3 sm:grid-cols-3">
-          {(["photo", "logo", "cover"] as const).map((kind) => (
-            <label
-              key={kind}
-              className="relative flex cursor-pointer flex-col items-center justify-center overflow-hidden rounded-2xl border border-dashed border-[#fecdd3] bg-white px-4 py-4 text-center text-xs font-bold text-[#0f172a] transition hover:border-[#f43f5e] hover:bg-[#fff1f2]/50"
-            >
-              <UploadCloud className="mb-1.5 h-5 w-5 text-[#e11d48]" />
-              <span>{busyKind === kind ? "Uploading…" : kind === "photo" ? "Profile Photo" : kind === "logo" ? "Studio Logo" : "Cover Banner"}</span>
-              <span className="mt-0.5 text-[11px] font-normal text-[#64748b]">JPG, PNG, WEBP · Max 5MB</span>
-              <input
-                type="file"
-                accept="image/*"
-                className="sr-only"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  setBusyKind(kind);
-                  setMediaNotice("");
-                  try {
-                    const saved = await uploadFile(file, kind === "photo" ? "avatar" : "gallery", "PUBLIC");
-                    await onMediaUploaded(kind, saved.id);
-                    setMediaNotice(`${kind === "photo" ? "Profile photo" : kind === "logo" ? "Studio logo" : "Cover banner"} updated.`);
-                  } finally {
-                    setBusyKind(null);
-                  }
-                }}
-              />
-            </label>
-          ))}
+          {(["photo", "logo", "cover"] as const).map((kind) => {
+            const fileId = kind === "photo" ? media?.photoFileId : kind === "logo" ? media?.logoFileId : media?.coverFileId;
+            const title = kind === "photo" ? "Profile Photo" : kind === "logo" ? "Studio Logo" : "Cover Banner";
+            return (
+              <label
+                key={kind}
+                className="relative flex cursor-pointer flex-col items-center justify-center overflow-hidden rounded-2xl border border-dashed border-[#fecdd3] bg-white px-4 py-4 text-center text-xs font-bold text-[#0f172a] transition hover:border-[#f43f5e] hover:bg-[#fff1f2]/50"
+              >
+                {fileId ? (
+                  <>
+                    <img
+                      src={`/api/files/${fileId}`}
+                      alt={title}
+                      className="mb-2 h-24 w-full rounded-xl object-cover border border-[#e2e8f0]"
+                    />
+                    <span className="text-[#0f172a]">{busyKind === kind ? "Uploading…" : `Change ${title}`}</span>
+                    <span className="mt-0.5 text-[11px] font-normal text-[#059669]">Saved</span>
+                  </>
+                ) : (
+                  <>
+                    <UploadCloud className="mb-1.5 h-5 w-5 text-[#e11d48]" />
+                    <span>{busyKind === kind ? "Uploading…" : title}</span>
+                    <span className="mt-0.5 text-[11px] font-normal text-[#64748b]">Max 5MB</span>
+                  </>
+                )}
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="sr-only"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!file) return;
+                    setBusyKind(kind);
+                    setMediaNotice("");
+                    setMediaError("");
+                    try {
+                      const saved = await uploadFile(file, "glow_media", "PUBLIC");
+                      await onMediaUploaded(kind, saved.id);
+                      setMediaNotice(`${title} updated.`);
+                    } catch (err) {
+                      setMediaError(err instanceof Error ? err.message : `Could not upload ${title.toLowerCase()}.`);
+                    } finally {
+                      setBusyKind(null);
+                    }
+                  }}
+                />
+              </label>
+            );
+          })}
         </div>
         {mediaNotice ? <p className="text-xs font-bold text-[#059669]">{mediaNotice}</p> : null}
+        {mediaError ? <p role="alert" className="text-xs font-bold text-[#dc2626]">{mediaError}</p> : null}
       </div>
     </div>
   );
@@ -248,6 +273,21 @@ export function IdentitySection({ profile, errors, independent, email, phone, pa
 
 export function CredentialsSection({ profile, errors, patch }: SectionProps) {
   const [customLang, setCustomLang] = useState("");
+  const [customLanguages, setCustomLanguages] = useState<string[]>(() =>
+    profile.credentials.languages.filter((lang) => !GLOW_LANGUAGES.includes(lang)),
+  );
+
+  function addCustomLanguage() {
+    const name = customLang.trim();
+    if (!name) return;
+    if (!GLOW_LANGUAGES.includes(name) && !customLanguages.includes(name)) {
+      setCustomLanguages((prev) => [...prev, name]);
+    }
+    if (!profile.credentials.languages.includes(name)) {
+      patch({ ...profile, credentials: { ...profile.credentials, languages: [...profile.credentials.languages, name] } });
+    }
+    setCustomLang("");
+  }
   return (
     <div className="space-y-6">
       <div className="grid gap-4 rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-4 sm:grid-cols-2 sm:p-5">
@@ -308,7 +348,7 @@ export function CredentialsSection({ profile, errors, patch }: SectionProps) {
         </p>
         <p className="mt-0.5 text-xs text-[#64748b]">Select all languages your team can communicate in.</p>
         <div className="mt-3 flex flex-wrap gap-2">
-          {GLOW_LANGUAGES.map((language) => {
+          {[...GLOW_LANGUAGES, ...customLanguages.filter((lang) => !GLOW_LANGUAGES.includes(lang))].map((language) => {
             const active = profile.credentials.languages.includes(language);
             return (
               <button
@@ -333,18 +373,18 @@ export function CredentialsSection({ profile, errors, patch }: SectionProps) {
           <input
             value={customLang}
             onChange={(e) => setCustomLang(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addCustomLanguage();
+              }
+            }}
             placeholder="Add another language"
             className="flex-1 rounded-xl border border-[#e2e8f0] px-3 py-2 text-xs"
           />
           <button
             type="button"
-            onClick={() => {
-              const name = customLang.trim();
-              if (name && !profile.credentials.languages.includes(name)) {
-                patch({ ...profile, credentials: { ...profile.credentials, languages: [...profile.credentials.languages, name] } });
-              }
-              setCustomLang("");
-            }}
+            onClick={addCustomLanguage}
             className="rounded-xl border border-[#e2e8f0] bg-[#f8fafc] px-3 py-2 text-xs font-bold text-[#0f172a]"
           >
             Add

@@ -48,6 +48,18 @@ async function requireApprovedProvider(ownerId: string) {
   return verification;
 }
 
+function mergeImageIds(imageFileIds?: string[], imageFileId?: string) {
+  const list = Array.isArray(imageFileIds) ? imageFileIds.filter((id) => typeof id === "string" && id.trim().length > 0) : [];
+  if (imageFileId && imageFileId.trim()) list.unshift(imageFileId.trim());
+  return Array.from(new Set(list));
+}
+
+function jsonImageIds(imageFileIds: unknown, imageFileId?: string | null): string[] {
+  const arr = Array.isArray(imageFileIds) ? imageFileIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0) : [];
+  if (imageFileId && !arr.includes(imageFileId)) arr.unshift(imageFileId);
+  return arr;
+}
+
 function profileOf(salon: { profileData: Prisma.JsonValue | null; name: string; phone: string }) {
   return mergeGlowProfile(salon.profileData, { name: salon.name, phone: salon.phone });
 }
@@ -145,7 +157,9 @@ export async function listSalons(search: URLSearchParams) {
       include: {
         owner: { select: { id: true, isDemo: true, name: true } },
         services: { where: { active: true }, orderBy: { priceMinor: "asc" } },
-        gallery: { orderBy: { sortOrder: "asc" }, take: 1 },
+        packages: { where: { active: true } },
+        offers: { where: { active: true } },
+        gallery: { orderBy: [{ isCover: "desc" }, { sortOrder: "asc" }], take: 6 },
       },
       orderBy: sort === "experience" ? { experienceYears: "desc" } : sort === "price" ? { name: "asc" } : { name: "asc" },
       skip: page.skip,
@@ -166,6 +180,16 @@ export async function listSalons(search: URLSearchParams) {
     const rating = ratingMap.get(salon.ownerId) || { average: 0, count: 0 };
     const starting = salon.services[0]?.priceMinor ?? null;
     const profile = profileOf(salon);
+    const coverFileId = salon.coverFileId || salon.gallery.find((image) => image.isCover)?.fileId || salon.gallery[0]?.fileId || null;
+    const carouselImages = Array.from(
+      new Set([
+        ...(coverFileId ? [coverFileId] : []),
+        ...salon.services.flatMap((s) => jsonImageIds(s.imageFileIds, s.imageFileId)),
+        ...salon.packages.flatMap((p) => jsonImageIds(p.imageFileIds, p.imageFileId)),
+        ...salon.offers.flatMap((o) => jsonImageIds(o.imageFileIds, o.imageFileId)),
+        ...salon.gallery.map((g) => g.fileId),
+      ].filter(Boolean)),
+    );
     return {
       id: salon.id,
       name: salon.name,
@@ -178,7 +202,11 @@ export async function listSalons(search: URLSearchParams) {
       specializations: publicSpecializations(profile).slice(0, 3),
       modes: [...new Set(salon.services.map((service) => service.mode))],
       startingPriceMinor: starting,
-      coverFileId: salon.coverFileId || salon.gallery.find((image) => image.isCover)?.fileId || salon.gallery[0]?.fileId || null,
+      coverFileId,
+      carouselImages,
+      servicesCount: salon.services.length,
+      packagesCount: salon.packages.length,
+      offersCount: salon.offers.filter((o) => offerIsLive(o)).length,
       photoFileId: salon.photoFileId,
       logoFileId: salon.logoFileId,
       ratingAverage: rating.count ? Math.round(rating.average * 10) / 10 : null,
@@ -192,6 +220,109 @@ export async function listSalons(search: URLSearchParams) {
   if (sort === "rating") items.sort((a, b) => (b.ratingAverage || 0) - (a.ratingAverage || 0));
   if (sort === "price") items.sort((a, b) => (a.startingPriceMinor ?? Number.MAX_SAFE_INTEGER) - (b.startingPriceMinor ?? Number.MAX_SAFE_INTEGER));
   return { items, ...pageMeta(minRating > 0 ? items.length : total, page.page, page.pageSize), total: minRating > 0 ? items.length : total };
+}
+
+export async function listGlowMarketplace(search: URLSearchParams) {
+  const providerType = search.get("providerType") === "INDEPENDENT" ? "INDEPENDENT" : "SALON";
+  const scopedSearch = new URLSearchParams(search);
+  scopedSearch.set("providerType", providerType);
+  const salons = await listSalons(scopedSearch);
+
+  const q = search.get("q")?.trim();
+  const category = search.get("category")?.trim();
+  const city = search.get("city")?.trim();
+  const mode = search.get("mode")?.trim();
+  const salonWhere: Prisma.SalonWhereInput = {
+    owner: approvedOwner,
+    providerType,
+    ...(city ? { city: { contains: city, mode: "insensitive" } } : {}),
+  };
+
+  const [services, packages, offers] = await Promise.all([
+    prisma.salonService.findMany({
+      where: {
+        active: true,
+        salon: salonWhere,
+        ...(category ? { category: { equals: category, mode: "insensitive" } } : {}),
+        ...(mode ? { mode } : {}),
+        ...(q
+          ? {
+              OR: [
+                { name: { contains: q, mode: "insensitive" } },
+                { category: { contains: q, mode: "insensitive" } },
+                { salon: { name: { contains: q, mode: "insensitive" } } },
+              ],
+            }
+          : {}),
+      },
+      include: { salon: { select: { id: true, name: true, city: true, acceptingBookings: true } } },
+      orderBy: { priceMinor: "asc" },
+      take: 60,
+    }),
+    prisma.salonPackage.findMany({
+      where: {
+        active: true,
+        salon: salonWhere,
+        ...(q
+          ? {
+              OR: [
+                { name: { contains: q, mode: "insensitive" } },
+                { salon: { name: { contains: q, mode: "insensitive" } } },
+              ],
+            }
+          : {}),
+      },
+      include: { salon: { select: { id: true, name: true, city: true, acceptingBookings: true } } },
+      orderBy: { priceMinor: "asc" },
+      take: 40,
+    }),
+    prisma.salonOffer.findMany({
+      where: {
+        active: true,
+        salon: salonWhere,
+        ...(q
+          ? {
+              OR: [
+                { title: { contains: q, mode: "insensitive" } },
+                { salon: { name: { contains: q, mode: "insensitive" } } },
+              ],
+            }
+          : {}),
+      },
+      include: { salon: { select: { id: true, name: true, city: true, acceptingBookings: true } } },
+      orderBy: { percentOff: "desc" },
+      take: 40,
+    }),
+  ]);
+
+  const now = Date.now();
+  return {
+    providerType,
+    salons,
+    services: services.map((s) => ({
+      ...s,
+      images: jsonImageIds(s.imageFileIds, s.imageFileId),
+    })),
+    packages: packages
+      .filter((p) => p.validityDays > 0)
+      .map((p) => ({
+        ...p,
+        images: jsonImageIds(p.imageFileIds, p.imageFileId),
+      })),
+    offers: offers.map((o) => {
+      const upcoming = Boolean(o.startsAt && o.startsAt.getTime() > now);
+      const expired = Boolean(o.endsAt && o.endsAt.getTime() < now);
+      const maxed = o.usageLimit != null && o.usedCount >= o.usageLimit;
+      const isClosed = expired || maxed || !o.active;
+      return {
+        ...o,
+        images: jsonImageIds(o.imageFileIds, o.imageFileId),
+        isLive: offerIsLive(o),
+        isClosed,
+        isUpcoming: upcoming && !isClosed,
+      };
+    }),
+  };
 }
 
 export async function listStylists(search: URLSearchParams) {
@@ -286,7 +417,7 @@ function rulesFromHours(hours: HoursRow[], durationMin: number, bufferMin: numbe
       slotMinutes: durationMin,
       breaks: hour.breaks || [],
     }))
-    .filter((rule) => rule.endMinute - rule.startMinute >= durationMin + bufferMin);
+    .filter((rule) => rule.endMinute - rule.startMinute >= durationMin);
 }
 
 async function slotRulesFor(salonId: string, serviceId: string, stylistId?: string) {
@@ -322,7 +453,7 @@ export async function salonSlots(salonId: string, serviceId: string, stylistId?:
   const notice = Math.max(0, profile.hours.noticeHours || 0) * 60;
   const resources = stylists.length
     ? stylists.map((stylist) => ({ id: stylist.id, name: stylist.name, hours: stylistHours(stylist.schedule, salonHours) }))
-    : [{ id: service.id, name: salon.providerType === "INDEPENDENT" ? salon.name : "Studio", hours: salonHours }];
+    : [{ id: salon.id, name: salon.providerType === "INDEPENDENT" ? salon.name : "Studio", hours: salonHours }];
   const collected: { start: Date; end: Date; stylistId: string | null; stylistName: string }[] = [];
   for (const resource of resources) {
     const busy = await busyRanges(salon.ownerId, resource.id);
@@ -378,6 +509,7 @@ export async function bookSalon(input: {
   salonId: string;
   serviceId: string;
   stylistId?: string;
+  offerId?: string;
   startsAt: string;
   idempotencyKey?: string;
   packagePurchaseId?: string;
@@ -395,6 +527,15 @@ export async function bookSalon(input: {
   if (input.packagePurchaseId) {
     await reservePackageCredit(input.packagePurchaseId, input.member.id, salon.id, service.id);
     amountMinor = 0;
+  } else if (input.offerId) {
+    const selectedOffer = salon.offers.find((o) => o.id === input.offerId);
+    if (!selectedOffer || !offerIsLive(selectedOffer)) {
+      throw new AppError("This promotional offer has closed or is no longer active.", 409, "OFFER_CLOSED");
+    }
+    const priced = bestDiscount(priceMinor, [selectedOffer], service.id);
+    discount = priced.discount;
+    offerId = priced.offerId;
+    amountMinor = Math.max(0, priceMinor - discount);
   } else {
     const priced = bestDiscount(priceMinor, salon.offers, service.id);
     discount = priced.discount;
@@ -406,7 +547,7 @@ export async function bookSalon(input: {
     memberId: input.member.id,
     providerId: salon.ownerId,
     resourceType: "SALON_SERVICE",
-    resourceId: match.stylistId || service.id,
+    resourceId: match.stylistId || salon.id,
     startsAt: match.start,
     endsAt: match.end,
     amountMinor,
@@ -632,6 +773,7 @@ export async function upsertService(ownerId: string, input: {
   active?: boolean;
   instructions?: string;
   imageFileId?: string;
+  imageFileIds?: string[];
 }) {
   await requireApprovedProvider(ownerId);
   const salon = await ownerSalon(ownerId);
@@ -649,6 +791,7 @@ export async function upsertService(ownerId: string, input: {
     const count = await prisma.stylist.count({ where: { salonId: salon.id, id: { in: assignees }, active: true } });
     if (count !== assignees.length) throw new AppError("One or more stylists do not belong to this salon.", 403, "FORBIDDEN");
   }
+  const serviceImages = mergeImageIds(input.imageFileIds, input.imageFileId);
   const data = {
     name: input.name.trim(),
     category: input.category.trim(),
@@ -663,7 +806,8 @@ export async function upsertService(ownerId: string, input: {
     assigneeIds: assignees,
     active: input.active ?? true,
     instructions: input.instructions?.trim() || "",
-    imageFileId: input.imageFileId || null,
+    imageFileId: serviceImages[0] || null,
+    imageFileIds: serviceImages,
   };
   if (input.id) {
     const existing = await prisma.salonService.findFirst({ where: { id: input.id, salonId: salon.id } });
@@ -679,6 +823,15 @@ export async function setServiceActive(ownerId: string, serviceId: string, activ
   const existing = await prisma.salonService.findFirst({ where: { id: serviceId, salonId: salon.id } });
   if (!existing) throw new AppError("Service not found.", 404, "NOT_FOUND");
   return prisma.salonService.update({ where: { id: existing.id }, data: { active } });
+}
+
+export async function deleteService(ownerId: string, serviceId: string) {
+  await requireApprovedProvider(ownerId);
+  const salon = await ownerSalon(ownerId);
+  const existing = await prisma.salonService.findFirst({ where: { id: serviceId, salonId: salon.id } });
+  if (!existing) throw new AppError("Service not found.", 404, "NOT_FOUND");
+  await prisma.salonService.delete({ where: { id: existing.id } });
+  return { deleted: true, id: existing.id };
 }
 
 export async function upsertStylist(ownerId: string, input: {
@@ -732,6 +885,22 @@ export async function setStylistActive(ownerId: string, stylistId: string, activ
   return prisma.stylist.update({ where: { id: existing.id }, data: { active } });
 }
 
+export async function deleteStylist(ownerId: string, stylistId: string) {
+  await requireApprovedProvider(ownerId);
+  const salon = await ownerSalon(ownerId);
+  const existing = await prisma.stylist.findFirst({ where: { id: stylistId, salonId: salon.id } });
+  if (!existing) throw new AppError("Stylist not found.", 404, "NOT_FOUND");
+  const upcoming = await prisma.booking.count({
+    where: { providerId: ownerId, resourceId: stylistId, status: { in: ["PENDING", "CONFIRMED", "IN_PROGRESS"] }, startsAt: { gte: new Date() } },
+  });
+  if (upcoming) {
+    throw new AppError(`This stylist still has ${upcoming} upcoming appointment(s). Reassign them before deleting.`, 409, "SCHEDULE_CONFLICT");
+  }
+  await prisma.salonService.updateMany({ where: { salonId: salon.id, stylistId: existing.id }, data: { stylistId: null } });
+  await prisma.stylist.delete({ where: { id: existing.id } });
+  return { deleted: true, id: existing.id };
+}
+
 export async function saveStylistSchedule(ownerId: string, stylistId: string, schedule: unknown) {
   await requireApprovedProvider(ownerId);
   const salon = await ownerSalon(ownerId);
@@ -753,6 +922,8 @@ export async function upsertOffer(ownerId: string, input: {
   minOrderMinor?: number | null;
   serviceIds?: string[];
   packageIds?: string[];
+  imageFileId?: string;
+  imageFileIds?: string[];
   active?: boolean;
 }) {
   await requireApprovedProvider(ownerId);
@@ -771,6 +942,7 @@ export async function upsertOffer(ownerId: string, input: {
     const startKey = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(startsAt);
     if (startKey < today) throw new AppError("A new offer cannot start in the past.", 400, "PAST_DATE");
   }
+  const offerImages = mergeImageIds(input.imageFileIds, input.imageFileId);
   const data = {
     title: input.title.trim(),
     description: input.description?.trim() || "",
@@ -783,6 +955,8 @@ export async function upsertOffer(ownerId: string, input: {
     minOrderMinor: input.minOrderMinor ?? null,
     serviceIds: input.serviceIds || [],
     packageIds: input.packageIds || [],
+    imageFileId: offerImages[0] || null,
+    imageFileIds: offerImages,
     active: input.active ?? true,
   };
   if (input.id) {
@@ -793,6 +967,23 @@ export async function upsertOffer(ownerId: string, input: {
   return prisma.salonOffer.create({ data: { ...data, salonId: salon.id } });
 }
 
+export async function setOfferActive(ownerId: string, offerId: string, active: boolean) {
+  await requireApprovedProvider(ownerId);
+  const salon = await ownerSalon(ownerId);
+  const existing = await prisma.salonOffer.findFirst({ where: { id: offerId, salonId: salon.id } });
+  if (!existing) throw new AppError("Offer not found.", 404, "NOT_FOUND");
+  return prisma.salonOffer.update({ where: { id: existing.id }, data: { active } });
+}
+
+export async function deleteOffer(ownerId: string, offerId: string) {
+  await requireApprovedProvider(ownerId);
+  const salon = await ownerSalon(ownerId);
+  const existing = await prisma.salonOffer.findFirst({ where: { id: offerId, salonId: salon.id } });
+  if (!existing) throw new AppError("Offer not found.", 404, "NOT_FOUND");
+  await prisma.salonOffer.delete({ where: { id: existing.id } });
+  return { deleted: true, id: existing.id };
+}
+
 export async function upsertPackage(ownerId: string, input: {
   id?: string;
   name: string;
@@ -801,6 +992,7 @@ export async function upsertPackage(ownerId: string, input: {
   validityDays: number;
   terms?: string;
   imageFileId?: string;
+  imageFileIds?: string[];
   included: { serviceId: string; quantity: number }[];
   active?: boolean;
 }) {
@@ -818,13 +1010,15 @@ export async function upsertPackage(ownerId: string, input: {
     if (quantity < 1 || quantity > 50) throw new AppError("Service quantity must be between 1 and 50.", 400, "VALIDATION_ERROR");
     return { serviceId: service.id, name: service.name, quantity, unitPriceMinor: service.priceMinor };
   });
+  const packageImages = mergeImageIds(input.imageFileIds, input.imageFileId);
   const data = {
     name: input.name.trim(),
     description: input.description.trim(),
     priceMinor: parseFee(input.price),
     validityDays: input.validityDays,
     terms: input.terms?.trim() || "",
-    imageFileId: input.imageFileId || null,
+    imageFileId: packageImages[0] || null,
+    imageFileIds: packageImages,
     included,
     active: input.active ?? true,
   };
@@ -835,6 +1029,27 @@ export async function upsertPackage(ownerId: string, input: {
     return prisma.salonPackage.update({ where: { id: existing.id }, data });
   }
   return prisma.salonPackage.create({ data: { ...data, salonId: salon.id } });
+}
+
+export async function setPackageActive(ownerId: string, packageId: string, active: boolean) {
+  await requireApprovedProvider(ownerId);
+  const salon = await ownerSalon(ownerId);
+  const existing = await prisma.salonPackage.findFirst({ where: { id: packageId, salonId: salon.id } });
+  if (!existing) throw new AppError("Package not found.", 404, "NOT_FOUND");
+  return prisma.salonPackage.update({ where: { id: existing.id }, data: { active } });
+}
+
+export async function deletePackage(ownerId: string, packageId: string) {
+  await requireApprovedProvider(ownerId);
+  const salon = await ownerSalon(ownerId);
+  const existing = await prisma.salonPackage.findFirst({ where: { id: packageId, salonId: salon.id } });
+  if (!existing) throw new AppError("Package not found.", 404, "NOT_FOUND");
+  const purchases = await prisma.salonPackagePurchase.count({ where: { packageId: existing.id } });
+  if (purchases > 0) {
+    throw new AppError("This package has existing member purchases and cannot be deleted. Deactivate it instead.", 409, "HAS_PURCHASES");
+  }
+  await prisma.salonPackage.delete({ where: { id: existing.id } });
+  return { deleted: true, id: existing.id };
 }
 
 export async function addBlockedDate(ownerId: string, date: string, reason?: string) {

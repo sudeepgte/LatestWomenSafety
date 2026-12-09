@@ -16,7 +16,7 @@ export const metadata = {
 export default async function PaymentsPage() {
   const user = await requirePageUser(["MEMBER"]);
   const orders = await prisma.paymentOrder.findMany({
-    where: { userId: user.id },
+    where: { userId: user.id, status: { in: ["PAID", "REFUNDED", "PARTIALLY_REFUNDED"] } },
     orderBy: { createdAt: "desc" },
     include: {
       refunds: true,

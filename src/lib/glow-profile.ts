@@ -1,5 +1,13 @@
 export const GLOW_POLICY_VERSION = "glow-partner-terms-2026-12";
 
+export function normalizeImageIds(imageFileIds: unknown, imageFileId?: string | null): string[] {
+  const fromArray = Array.isArray(imageFileIds)
+    ? imageFileIds.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+    : [];
+  const merged = [...fromArray, ...(imageFileId ? [imageFileId] : [])];
+  return Array.from(new Set(merged));
+}
+
 export const GLOW_CATEGORIES = [
   "Hair Styling",
   "Haircuts",

@@ -939,6 +939,7 @@ model SalonService {
   active      Boolean  @default(true)
   subcategory String?
   imageFileId String?
+  imageFileIds Json?
   instructions String  @default("")
   homePriceMinor Int?
   assigneeIds Json?
@@ -963,6 +964,8 @@ model SalonOffer {
   minOrderMinor Int?
   serviceIds    Json?
   packageIds    Json?
+  imageFileId   String?
+  imageFileIds  Json?
 }
 
 model SalonPackage {
@@ -974,6 +977,7 @@ model SalonPackage {
   priceMinor  Int
   active      Boolean @default(true)
   imageFileId  String?
+  imageFileIds Json?
   validityDays Int     @default(90)
   terms        String  @default("")
   included     Json?

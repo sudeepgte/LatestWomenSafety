@@ -57,6 +57,7 @@ type DocItem = {
   kind: string;
   fileId: string;
   createdAt: string | Date;
+  fileExists?: boolean;
   file: { id: string; fileName: string; mimeType: string; sizeBytes: number };
 };
 
@@ -161,6 +162,7 @@ export function GlowApplicationClient({ request, salon, profile, assessment, act
   const [dialogError, setDialogError] = useState("");
   const [busy, setBusy] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<DocItem | null>(null);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [copiedRef, setCopiedRef] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
@@ -648,7 +650,10 @@ export function GlowApplicationClient({ request, salon, profile, assessment, act
                           <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="text-xs font-black text-[#0f172a]">{doc.kind.replaceAll("_", " ")}</span>
-                              <TonePill label="Submitted" tone="warning" />
+                              <TonePill
+                                label={doc.fileExists === false ? "File Missing" : "Submitted"}
+                                tone={doc.fileExists === false ? "error" : "warning"}
+                              />
                             </div>
                             <p className="truncate text-xs text-[#475569] [overflow-wrap:anywhere]">
                               {doc.file.fileName} · {doc.file.mimeType} · {fmtBytes(doc.file.sizeBytes)}
@@ -664,15 +669,22 @@ export function GlowApplicationClient({ request, salon, profile, assessment, act
                               <Eye className="h-3.5 w-3.5" />
                               <span>Preview</span>
                             </button>
-                            <a
-                              href={`/api/files/${doc.fileId}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#0f172a] px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                              <span>Open</span>
-                            </a>
+                            {doc.fileExists === false ? (
+                              <span className="inline-flex cursor-not-allowed items-center gap-1 rounded-lg bg-slate-200 px-3 py-1.5 text-xs font-bold text-slate-500">
+                                <Download className="h-3.5 w-3.5" />
+                                <span>Missing</span>
+                              </span>
+                            ) : (
+                              <a
+                                href={`/api/files/${doc.fileId}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#0f172a] px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                <span>Open</span>
+                              </a>
+                            )}
                           </div>
                         </div>
                       ))}
@@ -696,11 +708,19 @@ export function GlowApplicationClient({ request, salon, profile, assessment, act
                           className="group relative aspect-[4/3] overflow-hidden rounded-xl border border-[#e2e8f0] bg-slate-100 text-left"
                         >
                           {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={`/api/files/${g.fileId}`}
-                            alt={g.caption || `Gallery image ${idx + 1}`}
-                            className="h-full w-full object-cover transition group-hover:scale-105"
-                          />
+                          {failedImages[g.id] ? (
+                            <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-slate-100 p-2 text-center text-[11px] font-medium text-[#64748b]">
+                              <ImageIcon className="h-5 w-5 text-[#94a3b8]" />
+                              <span>File missing on disk</span>
+                            </div>
+                          ) : (
+                            <img
+                              src={`/api/files/${g.fileId}`}
+                              alt={g.caption || `Gallery image ${idx + 1}`}
+                              onError={() => setFailedImages((prev) => ({ ...prev, [g.id]: true }))}
+                              className="h-full w-full object-cover transition group-hover:scale-105"
+                            />
+                          )}
                           {g.isCover ? (
                             <span className="absolute top-2 left-2 rounded-full bg-[#f43f5e] px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
                               Cover
@@ -927,8 +947,16 @@ export function GlowApplicationClient({ request, salon, profile, assessment, act
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-auto bg-slate-50 p-4">
-              {previewDoc.file.mimeType.startsWith("image/") ? (
+                            <div className="flex-1 overflow-auto bg-slate-50 p-4">
+              {previewDoc.fileExists === false ? (
+                <div className="flex h-56 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[#fecdd3] bg-white p-6 text-center">
+                  <FileText className="h-8 w-8 text-[#e11d48]" />
+                  <p className="text-sm font-bold text-[#0f172a]">File missing on disk</p>
+                  <p className="max-w-md text-xs text-[#64748b]">
+                    This document&apos;s physical file is not present in <code>storage/private</code> (likely lost before the storage path fix). Ask the partner to re-upload it on <strong>/salons/profile</strong>.
+                  </p>
+                </div>
+              ) : previewDoc.file.mimeType.startsWith("image/") ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={`/api/files/${previewDoc.fileId}`} alt={previewDoc.file.fileName} className="mx-auto max-h-[70vh] rounded-xl object-contain" />
               ) : (

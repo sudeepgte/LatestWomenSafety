@@ -90,6 +90,10 @@ input.has-left-icon {
 input.has-right-icon {
   padding-right: 2.75rem !important;
 }
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+  display: none;
+}
 textarea { min-height: 96px; }
 input:focus, select:focus, textarea:focus {
   outline: none;
