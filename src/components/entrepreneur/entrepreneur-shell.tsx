@@ -4,7 +4,7 @@ import {
   entrepreneurApprovedNavGroups,
   entrepreneurOnboardingNavGroups,
 } from "@/features/entrepreneur/nav";
-import { mergeEntrepreneurProfile } from "@/lib/entrepreneur-profile";
+import { assessEntrepreneurProfile, mergeEntrepreneurProfile } from "@/lib/entrepreneur-profile";
 import { requirePageUser } from "@/server/auth/page-guard";
 import { prisma } from "@/server/database/prisma";
 
@@ -24,8 +24,10 @@ export async function EntrepreneurShell({ children }: { children: React.ReactNod
     phone: user.phone || "",
   });
 
+  const assessment = assessEntrepreneurProfile(data);
   const avatarUrl = data.personal.portraitFileId ? `/api/files/${data.personal.portraitFileId}` : null;
-  const isApproved = verification?.status === "APPROVED";
+  const verificationStatus = verification?.status || "INCOMPLETE";
+  const isApproved = verificationStatus === "APPROVED" && user.status === "ACTIVE";
   const groups = isApproved ? entrepreneurApprovedNavGroups : entrepreneurOnboardingNavGroups;
   const lockedHrefs = isApproved ? [] : ENTREPRENEUR_LOCKED_WHEN_NOT_APPROVED;
 
@@ -35,6 +37,9 @@ export async function EntrepreneurShell({ children }: { children: React.ReactNod
       name={user.name}
       businessName={data.business.businessName || "Entrepreneur"}
       avatarUrl={avatarUrl}
+      verificationStatus={verificationStatus}
+      userStatus={user.status}
+      completionPercentage={assessment.percentage}
       groups={groups}
       lockedHrefs={lockedHrefs}
       logoutRedirect="/entrepreneur/login?signedOut=1"

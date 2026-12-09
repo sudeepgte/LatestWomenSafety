@@ -280,10 +280,12 @@ export function EntrepreneurRegisterForm() {
             name="phone"
             type="tel"
             inputMode="numeric"
+            maxLength={10}
             required
             value={values.phone}
             onChange={(e) => {
-              setValues((v) => ({ ...v, phone: e.target.value }));
+              const digits = e.target.value.replace(/\D/g, "").slice(0, 10);
+              setValues((v) => ({ ...v, phone: digits }));
               setErrors((prev) => ({ ...prev, phone: undefined }));
             }}
             placeholder="10-digit mobile number"

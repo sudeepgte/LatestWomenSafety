@@ -445,25 +445,29 @@ export async function submitEntrepreneurProfile(userId: string) {
 
 export async function listAdminEntrepreneurs(status?: string, q?: string) {
   const validStatuses: VerificationStatus[] = ["PENDING_REVIEW", "APPROVED", "REJECTED", "CHANGES_REQUESTED"];
+  const isSuspendedFilter = status === "SUSPENDED";
   const filterStatus =
-    status && validStatuses.includes(status as VerificationStatus) ? (status as VerificationStatus) : undefined;
+    !isSuspendedFilter && status && validStatuses.includes(status as VerificationStatus)
+      ? (status as VerificationStatus)
+      : undefined;
 
   const rows = await prisma.verificationRequest.findMany({
     where: {
       module: "ENTREPRENEURS",
       ...(filterStatus ? { status: filterStatus } : {}),
-      ...(q?.trim()
-        ? {
-            user: {
+      user: {
+        ...(isSuspendedFilter ? { status: "SUSPENDED" } : filterStatus === "APPROVED" ? { status: { not: "SUSPENDED" } } : {}),
+        ...(q?.trim()
+          ? {
               OR: [
                 { name: { contains: q.trim(), mode: "insensitive" } },
                 { email: { contains: q.trim(), mode: "insensitive" } },
                 { phone: { contains: q.trim(), mode: "insensitive" } },
                 { entrepreneurProfile: { businessName: { contains: q.trim(), mode: "insensitive" } } },
               ],
-            },
-          }
-        : {}),
+            }
+          : {}),
+      },
     },
     include: {
       user: {
@@ -472,6 +476,7 @@ export async function listAdminEntrepreneurs(status?: string, q?: string) {
           name: true,
           email: true,
           phone: true,
+          status: true,
           createdAt: true,
           entrepreneurProfile: true,
         },
@@ -487,6 +492,10 @@ export async function listAdminEntrepreneurs(status?: string, q?: string) {
       phone: row.user.phone || "",
     });
     const assessment = assessEntrepreneurProfile(merged);
+    const docsCount =
+      (merged.documents.aadhaarMasked || merged.documents.aadhaarEncrypted ? 1 : 0) +
+      (merged.documents.panNumber ? 1 : 0) +
+      (merged.documents.pitchDeckFileId ? 1 : 0);
     return {
       requestId: row.id,
       userId: row.user.id,
@@ -495,13 +504,72 @@ export async function listAdminEntrepreneurs(status?: string, q?: string) {
       email: merged.contact.email || row.user.email,
       phone: merged.contact.phone || row.user.phone || "—",
       category: merged.business.category || row.user.entrepreneurProfile?.category || "—",
+      portraitFileId: merged.personal.portraitFileId || null,
+      city: merged.location.city === "Other" ? merged.location.customCity : merged.location.city || "",
+      state: merged.location.state || "",
+      docsCount,
       completionPercentage: assessment.percentage,
       submittedAt: row.submittedAt,
       updatedAt: row.updatedAt,
-      status: row.status,
+      status: row.user.status === "SUSPENDED" ? "SUSPENDED" : row.status,
+      userStatus: row.user.status,
       reviewNote: row.reviewNote,
     };
   });
+}
+
+export async function getAdminEntrepreneurOverview() {
+  const [
+    allRequests,
+    suspendedCount,
+    totalProposals,
+    proposalsUnderReview,
+    investorInterests,
+    fundingTxCount,
+    recentProposals,
+  ] = await Promise.all([
+    prisma.verificationRequest.groupBy({
+      by: ["status"],
+      where: { module: "ENTREPRENEURS" },
+      _count: true,
+    }),
+    prisma.user.count({ where: { role: "ENTREPRENEUR", status: "SUSPENDED" } }),
+    prisma.proposal.count(),
+    prisma.proposal.count({ where: { status: { in: ["SUBMITTED", "UNDER_REVIEW"] } } }),
+    prisma.investorInterest.count(),
+    prisma.fundingTransaction.count(),
+    prisma.proposal.findMany({
+      take: 5,
+      orderBy: { updatedAt: "desc" },
+      include: { entrepreneur: { include: { user: { select: { name: true } } } } },
+    }),
+  ]);
+
+  const statusMap: Record<string, number> = {};
+  for (const r of allRequests) statusMap[r.status] = r._count;
+
+  const recentApps = (await listAdminEntrepreneurs()).slice(0, 6);
+
+  return {
+    totalEntrepreneurs: Object.values(statusMap).reduce((a, b) => a + b, 0),
+    pending: statusMap.PENDING_REVIEW || 0,
+    verified: statusMap.APPROVED || 0,
+    changesRequested: statusMap.CHANGES_REQUESTED || 0,
+    rejected: statusMap.REJECTED || 0,
+    suspended: suspendedCount,
+    totalProposals,
+    proposalsUnderReview,
+    investorInterests,
+    fundingTxCount,
+    recentApps,
+    recentProposals: recentProposals.map((p) => ({
+      id: p.id,
+      title: p.title,
+      status: p.status,
+      entrepreneurName: p.entrepreneur.user.name,
+      updatedAt: p.updatedAt,
+    })),
+  };
 }
 
 export async function getAdminEntrepreneurDetail(userId: string) {

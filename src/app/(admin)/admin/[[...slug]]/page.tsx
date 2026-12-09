@@ -15,7 +15,7 @@ import type { EventHostProfessionalData } from "@/lib/event-host-profile";
 import { FitnessAdminOverview, FitnessAttendanceAdmin, FitnessBookingsAdmin, FitnessClassesAdmin, FitnessFeedbackAdmin, FitnessPackagesAdmin, FitnessSessionsAdmin, FitnessTrainerQueue, FitnessTransactionsAdmin, TrainerApplication } from "@/components/admin/fitness-admin-panels";
 import { MartialAdminOverview, MartialAttendanceAdmin, MartialBatchesAdmin, MartialCentreApplication, MartialCentreQueue, MartialComplaintsAdmin, MartialEnrollmentsAdmin, MartialGradingAdmin } from "@/components/admin/martial-admin-panels";
 import { EnterpriseAdminDashboardView } from "@/components/admin/enterprise-admin-dashboard-view";
-import { AdminEntrepreneurDetailClient, AdminEntrepreneurListClient } from "@/components/admin/entrepreneur-admin-panels";
+import { AdminEntrepreneurDetailClient, AdminEntrepreneurListClient, AdminEntrepreneurOverviewClient } from "@/components/admin/entrepreneur-admin-panels";
 import { AdminInvestorDetailClient, AdminInvestorListClient } from "@/components/admin/investor-admin-panels";
 import {
   AdminFundingCoordinationPanel,
@@ -24,7 +24,7 @@ import {
   AdminProposalReviewPanel,
   AdminRefundDisputePanel,
 } from "@/components/admin/funding-admin-panels";
-import { getAdminEntrepreneurDetail, listAdminEntrepreneurs } from "@/server/services/entrepreneur-service";
+import { getAdminEntrepreneurDetail, getAdminEntrepreneurOverview, listAdminEntrepreneurs } from "@/server/services/entrepreneur-service";
 import { getAdminInvestorDetail, listAdminInvestors } from "@/server/services/investor-service";
 import { getAdminFundingOverview, listAdminProposals } from "@/server/services/funding-service";
 import { AdminMembersClient } from "@/components/admin/admin-members-client";
@@ -198,6 +198,13 @@ export default async function AdminPage({
           "glow-appointments",
           "glow-reviews",
           "glow-application",
+          "entrepreneur-overview",
+          "pending-entrepreneurs",
+          "verified-entrepreneurs",
+          "changes-requested-entrepreneurs",
+          "rejected-entrepreneurs",
+          "suspended-entrepreneurs",
+          "entrepreneur-application",
         ].includes(key) && (
           <div>
             <h1 className="text-3xl font-black text-[var(--navy)] capitalize tracking-tight">
@@ -277,7 +284,12 @@ export default async function AdminPage({
         {key === "glow-reviews" ? <GlowAdminReviews query={query} /> : null}
         {key === "event-host-application" && slug[1] ? <EventHostApplication userId={slug[1]} /> : null}
         {key === "event-detail" && slug[1] ? <EventDetailAdmin eventId={slug[1]} /> : null}
-        {key === "pending-entrepreneurs" ? <EntrepreneurVerificationQueue /> : null}
+        {key === "entrepreneur-overview" ? <EntrepreneurAdminOverview /> : null}
+        {key === "pending-entrepreneurs" ? <EntrepreneurVerificationQueue status="PENDING_REVIEW" /> : null}
+        {key === "verified-entrepreneurs" ? <EntrepreneurVerificationQueue status="APPROVED" /> : null}
+        {key === "changes-requested-entrepreneurs" ? <EntrepreneurVerificationQueue status="CHANGES_REQUESTED" /> : null}
+        {key === "rejected-entrepreneurs" ? <EntrepreneurVerificationQueue status="REJECTED" /> : null}
+        {key === "suspended-entrepreneurs" ? <EntrepreneurVerificationQueue status="SUSPENDED" /> : null}
         {key === "entrepreneur-application" && slug[1] ? <EntrepreneurApplicationDetail userId={slug[1]} /> : null}
         {key === "investors" ? <InvestorVerificationQueue /> : null}
         {key === "investor-application" && slug[1] ? <InvestorApplicationDetail userId={slug[1]} /> : null}
@@ -298,9 +310,14 @@ export default async function AdminPage({
   );
 }
 
-async function EntrepreneurVerificationQueue() {
-  const rows = await listAdminEntrepreneurs();
-  return <AdminEntrepreneurListClient initialRows={rows} />;
+async function EntrepreneurAdminOverview() {
+  const data = await getAdminEntrepreneurOverview();
+  return <AdminEntrepreneurOverviewClient data={data} />;
+}
+
+async function EntrepreneurVerificationQueue({ status }: { status: string }) {
+  const rows = await listAdminEntrepreneurs(status);
+  return <AdminEntrepreneurListClient initialRows={rows} defaultStatus={status} />;
 }
 
 async function InvestorVerificationQueue() {
