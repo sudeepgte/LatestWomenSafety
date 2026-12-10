@@ -30,6 +30,16 @@ import {
   ChevronRight,
   CheckCircle2,
   Lock,
+  Sparkle,
+  Search,
+  Clapperboard,
+  CircleDot,
+  Users,
+  UserPlus,
+  Bookmark,
+  FileText,
+  UserCheck,
+  ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 import { BrandLogo } from "@/components/common/brand-logo";
@@ -92,6 +102,20 @@ export const MEMBER_NAV_GROUPS: NavGroup[] = [
   },
 ];
 
+export const CREATOR_HUB_SUBNAV: NavItem[] = [
+  { href: "/dashboard/creator-hub", label: "Community Feed", icon: Sparkle, exact: true },
+  { href: "/dashboard/creator-hub/explore", label: "Explore", icon: Search },
+  { href: "/dashboard/creator-hub/reels", label: "Reels", icon: Clapperboard },
+  { href: "/dashboard/creator-hub/stories", label: "Stories", icon: CircleDot },
+  { href: "/dashboard/creator-hub/groups", label: "My Groups", icon: Users },
+  { href: "/dashboard/creator-hub/messages", label: "Messages", icon: MessageSquare },
+  { href: "/dashboard/creator-hub/requests", label: "Follow Requests", icon: UserPlus },
+  { href: "/dashboard/creator-hub/saved", label: "Saved Content", icon: Bookmark },
+  { href: "/dashboard/creator-hub/my-content", label: "My Content", icon: FileText },
+  { href: "/dashboard/creator-hub/profile/me", label: "My Profile", icon: UserCheck },
+  { href: "/dashboard/creator-hub/settings", label: "Privacy & Safety", icon: ShieldCheck },
+];
+
 function isRouteActive(pathname: string, href: string, exact?: boolean): boolean {
   if (exact || href === "/dashboard" || href === "/profile" || href === "/doctors") {
     return pathname === href;
@@ -120,12 +144,16 @@ export function MemberShell({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [creatorHubOpen, setCreatorHubOpen] = useState(() => pathname.startsWith("/dashboard/creator-hub"));
   const [activeSection, setActiveSection] = useState<"overview" | "explore-services">("overview");
 
   // Close menus on route change
   useEffect(() => {
     setSidebarOpen(false);
     setAccountMenuOpen(false);
+    if (pathname.startsWith("/dashboard/creator-hub")) {
+      setCreatorHubOpen(true);
+    }
   }, [pathname]);
 
   // Synchronize dashboard Overview vs Explore Services active state and hash scrolling
@@ -178,7 +206,7 @@ export function MemberShell({
   }, [pathname]);
 
   // Find active item
-  const allItems = MEMBER_NAV_GROUPS.flatMap((g) => g.items);
+  const allItems = [...MEMBER_NAV_GROUPS.flatMap((g) => g.items), ...CREATOR_HUB_SUBNAV];
   const isItemActive = (item: NavItem) => {
     if (item.href === "/dashboard") {
       return pathname === "/dashboard" && activeSection === "overview";
@@ -186,10 +214,17 @@ export function MemberShell({
     if (item.href === "/dashboard#explore-services") {
       return pathname === "/dashboard" && activeSection === "explore-services";
     }
+    if (item.href === "/dashboard/creator-hub/profile/me" && pathname.startsWith("/dashboard/creator-hub/profile/")) {
+      return pathname === "/dashboard/creator-hub/profile/me";
+    }
     return isRouteActive(pathname, item.href, item.exact);
   };
   const activeItem = allItems.find((item) => isItemActive(item));
-  const currentTitle = activeItem ? activeItem.label : "Member Workspace";
+  const currentTitle = activeItem
+    ? activeItem.label
+    : pathname.startsWith("/dashboard/creator-hub")
+      ? "Creator Hub"
+      : "Member Workspace";
 
   const initials = name
     .split(" ")
@@ -317,6 +352,82 @@ export function MemberShell({
                   );
                 })}
               </div>
+              {group.label === "MY WORKSPACE" && (
+                <div className="mt-2 pt-2 border-t border-[#f1f5f9]">
+                  {collapsed ? (
+                    <Link
+                      href="/dashboard/creator-hub"
+                      title="Creator Hub"
+                      className={`group relative flex min-h-[42px] items-center justify-center rounded-xl px-0 py-2 text-xs font-semibold transition-all ${
+                        pathname.startsWith("/dashboard/creator-hub")
+                          ? "bg-[#fff1f2] text-[#f43f5e] shadow-xs font-bold"
+                          : "text-[#334155] hover:bg-[#f8fafc] hover:text-[#0f172a]"
+                      }`}
+                    >
+                      <Sparkle className="h-4 w-4 shrink-0" />
+                      <div className="pointer-events-none absolute left-full ml-2 hidden whitespace-nowrap rounded-lg bg-[#0f172a] px-2.5 py-1 text-[11px] font-medium text-white shadow-md group-hover:block z-50">
+                        Creator Hub
+                      </div>
+                    </Link>
+                  ) : (
+                    <div>
+                      <button
+                        type="button"
+                        aria-expanded={creatorHubOpen}
+                        onClick={() => setCreatorHubOpen((v) => !v)}
+                        className={`group relative flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-semibold transition-all ${
+                          pathname.startsWith("/dashboard/creator-hub")
+                            ? "bg-[#fff1f2] text-[#f43f5e] font-bold"
+                            : "text-[#334155] hover:bg-[#f8fafc] hover:text-[#0f172a]"
+                        }`}
+                      >
+                        <Sparkle
+                          className={`h-4 w-4 shrink-0 ${
+                            pathname.startsWith("/dashboard/creator-hub")
+                              ? "text-[#f43f5e]"
+                              : "text-[#64748b] group-hover:text-[#0f172a]"
+                          }`}
+                        />
+                        <span className="truncate">Creator Hub</span>
+                        <ChevronDown
+                          className={`ml-auto h-3.5 w-3.5 text-[#64748b] transition-transform ${
+                            creatorHubOpen ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+
+                      {creatorHubOpen && (
+                        <div className="mt-1 ml-3 space-y-0.5 border-l border-[#e2e8f0] pl-2.5">
+                          {CREATOR_HUB_SUBNAV.map((sub) => {
+                            const SubIcon = sub.icon;
+                            const subActive = isItemActive(sub);
+                            return (
+                              <Link
+                                key={sub.href}
+                                href={sub.href}
+                                aria-current={subActive ? "page" : undefined}
+                                onClick={() => setSidebarOpen(false)}
+                                className={`flex min-h-[36px] items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs transition-all ${
+                                  subActive
+                                    ? "bg-[#fff1f2] font-bold text-[#e11d48]"
+                                    : "font-medium text-[#475569] hover:bg-[#f8fafc] hover:text-[#0f172a]"
+                                }`}
+                              >
+                                <SubIcon
+                                  className={`h-3.5 w-3.5 shrink-0 ${
+                                    subActive ? "text-[#e11d48]" : "text-[#94a3b8]"
+                                  }`}
+                                />
+                                <span className="truncate">{sub.label}</span>
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           ))}
 

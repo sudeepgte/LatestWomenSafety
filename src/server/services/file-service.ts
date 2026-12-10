@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { AppError } from "@/lib/errors";
@@ -42,17 +42,46 @@ const SOS_PROOF_MIMES = new Set([
   "image/webp",
 ]);
 
+const VIDEO_MIMES = new Map<string, string[]>([
+  ["video/mp4", ["ftyp"]],
+  ["video/quicktime", ["ftyp"]],
+  ["video/webm", ["\u001a\u0045\u00df\u00a3"]],
+]);
+
+const CREATOR_HUB_IMAGE_PURPOSES = new Set([
+  "creator_hub_image",
+  "creator_hub_avatar",
+  "creator_hub_cover",
+  "creator_hub_group_media",
+]);
+
+const CREATOR_HUB_VIDEO_PURPOSES = new Set(["creator_hub_video"]);
+
 function maxBytesForPurpose(purpose?: string): number {
-  if (purpose === "entrepreneur_pitch_deck") return 50 * 1024 * 1024;
+  if (purpose === "entrepreneur_pitch_deck" || purpose === "creator_hub_video") return 50 * 1024 * 1024;
   if (purpose === "sos_proof") return 25 * 1024 * 1024;
-  if (purpose === "entrepreneur_logo" || purpose === "entrepreneur_showcase" || purpose === "chat_attachment" || purpose === "chat_voice") {
+  if (
+    purpose === "entrepreneur_logo" ||
+    purpose === "entrepreneur_showcase" ||
+    purpose === "chat_attachment" ||
+    purpose === "chat_voice" ||
+    purpose === "creator_hub_image" ||
+    purpose === "creator_hub_avatar" ||
+    purpose === "creator_hub_cover" ||
+    purpose === "creator_hub_group_media" ||
+    purpose === "creator_hub_chat_media"
+  ) {
     return 10 * 1024 * 1024;
   }
   return MAX_BYTES;
 }
 
 function rootDir() {
-  return path.join(process.cwd(), "storage", "private");
+  const cwd = process.cwd();
+  if (cwd.endsWith(path.join(".next", "standalone"))) {
+    return path.resolve(cwd, "..", "..", "storage", "private");
+  }
+  return path.join(cwd, "storage", "private");
 }
 
 export function assertUpload(bytes: Buffer, mimeType: string, fileName: string, purpose?: string) {
@@ -61,6 +90,16 @@ export function assertUpload(bytes: Buffer, mimeType: string, fileName: string, 
     const limitMb = Math.round(limitBytes / (1024 * 1024));
     throw new AppError(`Files must be between 1 byte and ${limitMb} MB.`, 400, "INVALID_FILE");
   }
+  const baseMime = mimeType.split(";")[0].trim().toLowerCase();
+  if (!/^[\w.\- ()]{1,120}$/.test(fileName)) {
+    throw new AppError("Use a simpler file name.", 400, "INVALID_FILE");
+  }
+  if (purpose === "glow_media") {
+    if (!baseMime.startsWith("image/")) {
+      throw new AppError("Upload an image file.", 400, "INVALID_FILE");
+    }
+    return;
+  }
   if (purpose === "avatar" && mimeType !== "image/jpeg" && mimeType !== "image/png") {
     throw new AppError("Profile photo must be a JPG or PNG image.", 400, "INVALID_FILE");
   }
@@ -68,14 +107,14 @@ export function assertUpload(bytes: Buffer, mimeType: string, fileName: string, 
     (purpose === "entrepreneur_logo" ||
       purpose === "entrepreneur_showcase" ||
       purpose === "doctor_gallery" ||
-      purpose === "lawyer_gallery") &&
+      purpose === "lawyer_gallery" ||
+      (purpose && CREATOR_HUB_IMAGE_PURPOSES.has(purpose))) &&
     mimeType !== "image/jpeg" &&
     mimeType !== "image/png" &&
     mimeType !== "image/webp"
   ) {
     throw new AppError("Upload a JPG, PNG, or WEBP image.", 400, "INVALID_FILE");
   }
-  const baseMime = mimeType.split(";")[0].trim().toLowerCase();
   if (purpose === "sos_proof") {
     if (!SOS_PROOF_MIMES.has(baseMime)) {
       throw new AppError("Unsupported SOS evidence file format.", 400, "INVALID_FILE");
@@ -87,35 +126,38 @@ export function assertUpload(bytes: Buffer, mimeType: string, fileName: string, 
         throw new AppError("The SOS media file contents do not match its type.", 400, "INVALID_FILE");
       }
     }
-    if (!/^[\w.\- ()]{1,120}$/.test(fileName)) {
-      throw new AppError("Use a simpler file name.", 400, "INVALID_FILE");
-    }
     return;
+  }
+  if (purpose && CREATOR_HUB_VIDEO_PURPOSES.has(purpose) && !VIDEO_MIMES.has(baseMime)) {
+    throw new AppError("Upload an MP4, MOV, or WEBM video.", 400, "INVALID_FILE");
   }
   const signatures =
     ALLOWED.get(baseMime) ??
     (purpose === "entrepreneur_pitch_deck" ? PPT_MIMES.get(baseMime) : undefined) ??
-    (purpose === "chat_voice" ? AUDIO_MIMES.get(baseMime) : undefined);
+    (purpose === "chat_voice" ? AUDIO_MIMES.get(baseMime) : undefined) ??
+    ((purpose && (CREATOR_HUB_VIDEO_PURPOSES.has(purpose) || purpose === "creator_hub_chat_media"))
+      ? VIDEO_MIMES.get(baseMime)
+      : undefined);
   if (!signatures) {
     throw new AppError(
       purpose === "entrepreneur_pitch_deck"
         ? "Upload a PDF, PPT, PPTX, JPG, PNG, or WEBP file."
         : purpose === "chat_voice"
           ? "Unsupported audio format."
-          : "Upload a PDF, JPEG, or PNG file.",
+          : purpose && CREATOR_HUB_VIDEO_PURPOSES.has(purpose)
+            ? "Upload an MP4, MOV, or WEBM video."
+            : "Upload a PDF, JPEG, or PNG file.",
       400,
       "INVALID_FILE",
     );
   }
   const header = bytes.subarray(0, 16).toString("latin1");
-  if (!signatures.some((signature) => header.startsWith(signature))) {
+  const isFtypVideo = (baseMime === "video/mp4" || baseMime === "video/quicktime") && header.slice(4, 8) === "ftyp";
+  if (!isFtypVideo && !signatures.some((signature) => header.startsWith(signature))) {
     throw new AppError("The file contents do not match its type.", 400, "INVALID_FILE");
   }
   if (mimeType === "image/webp" && !bytes.subarray(0, 16).toString("latin1").includes("WEBP")) {
     throw new AppError("The file contents do not match its type.", 400, "INVALID_FILE");
-  }
-  if (!/^[\w.\- ()]{1,120}$/.test(fileName)) {
-    throw new AppError("Use a simpler file name.", 400, "INVALID_FILE");
   }
 }
 
@@ -143,6 +185,24 @@ export async function savePrivateFile(input: {
       visibility: input.visibility ?? "PRIVATE",
     },
   });
+}
+
+export async function storedFileExists(storageKey: string): Promise<boolean> {
+  if (storageKey.includes("..") || path.isAbsolute(storageKey)) return false;
+  const candidates = [
+    path.join(rootDir(), storageKey),
+    path.join(process.cwd(), ".next", "standalone", "storage", "private", storageKey),
+    path.resolve(process.cwd(), "..", "..", "storage", "private", storageKey),
+  ];
+  for (const candidate of candidates) {
+    try {
+      await access(candidate);
+      return true;
+    } catch {
+      // try next storage location
+    }
+  }
+  return false;
 }
 
 export async function readStoredFile(storageKey: string) {

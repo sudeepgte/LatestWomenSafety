@@ -194,6 +194,8 @@ export function GlowCommandCentre({ data: initialData }: { data: DashboardPayloa
 
   const independent = data.salon.providerType === "INDEPENDENT";
   const avatarId = data.salon.photoFileId || data.salon.logoFileId;
+  const [coverFailed, setCoverFailed] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const initials =
     data.salon.name
       .split(" ")
@@ -281,23 +283,33 @@ export function GlowCommandCentre({ data: initialData }: { data: DashboardPayloa
     <div className="min-w-0 space-y-6 pb-8">
       {/* SECTION 1: Compact Premium Welcome Hero */}
       <section className="relative overflow-hidden rounded-3xl border border-[#fecdd3] bg-white shadow-xs">
-        {data.salon.coverFileId ? (
+        {data.salon.coverFileId && !coverFailed ? (
           <div className="relative h-24 w-full overflow-hidden">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={`/api/files/${data.salon.coverFileId}`} alt="" className="h-full w-full object-cover opacity-85" />
+            <img
+              src={`/api/files/${data.salon.coverFileId}`}
+              alt=""
+              onError={() => setCoverFailed(true)}
+              className="h-full w-full object-cover opacity-85"
+            />
             <div className="absolute inset-0 bg-gradient-to-t from-white via-white/40 to-transparent" />
           </div>
         ) : (
           <div className="h-3 w-full bg-gradient-to-r from-[#f43f5e] via-[#fb7185] to-[#fda4af]" />
         )}
 
-        <div className={`px-5 pb-5 sm:px-6 ${data.salon.coverFileId ? "-mt-8 relative" : "pt-5"}`}>
+        <div className={`px-5 pb-5 sm:px-6 ${data.salon.coverFileId && !coverFailed ? "-mt-8 relative" : "pt-5"}`}>
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex min-w-0 items-start gap-4">
               <div className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-2xl border-2 border-white bg-[#fff1f2] text-lg font-black text-[#e11d48] shadow-sm sm:h-18 sm:w-18">
-                {avatarId ? (
+                {avatarId && !avatarFailed ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={`/api/files/${avatarId}`} alt={data.salon.name} className="h-full w-full object-cover" />
+                  <img
+                    src={`/api/files/${avatarId}`}
+                    alt={data.salon.name}
+                    onError={() => setAvatarFailed(true)}
+                    className="h-full w-full object-cover"
+                  />
                 ) : (
                   initials
                 )}

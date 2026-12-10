@@ -47,8 +47,10 @@ const nextConfig: NextConfig = {
   ),
   async headers() {
     return [
+
       { source: "/:path*", headers: makeSecurityHeaders("'none'") },
       { source: "/api/files/:path*", headers: makeSecurityHeaders("'self'") },
+
     ];
   },
   async redirects() {

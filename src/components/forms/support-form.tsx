@@ -12,12 +12,13 @@ export function SupportForm() {
       className="mt-6 grid gap-3"
       onSubmit={async (event) => {
         event.preventDefault();
-        const form = new FormData(event.currentTarget);
+        const formEl = event.currentTarget;
+        const form = new FormData(formEl);
         setPending(true);
         try {
           await api("/api/support", { method: "POST", body: JSON.stringify({ subject: form.get("subject"), body: form.get("body") }) });
           push("Support request opened.");
-          event.currentTarget.reset();
+          formEl.reset();
         } catch (error) {
           push(error instanceof Error ? error.message : "Sign in to open a request.", "err");
         } finally {

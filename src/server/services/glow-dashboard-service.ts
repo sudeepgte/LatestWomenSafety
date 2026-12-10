@@ -34,7 +34,7 @@ async function salonFor(ownerId: string) {
       stylists: true,
       offers: true,
       packages: true,
-      gallery: { orderBy: { sortOrder: "asc" }, take: 1 },
+      gallery: { where: { isCover: true }, take: 1 },
       blockedDates: true,
     },
   });
