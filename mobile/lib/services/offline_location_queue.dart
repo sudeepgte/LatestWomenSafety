@@ -137,6 +137,11 @@ class OfflineLocationQueue {
             body: {
               'latitude': point.latitude,
               'longitude': point.longitude,
+              'recordedAt': DateTime.fromMillisecondsSinceEpoch(
+                point.timestampEpochMs,
+                isUtc: true,
+              ).toIso8601String(),
+              'isOfflineSync': true,
             },
             timeout: const Duration(seconds: 6),
           );
@@ -144,9 +149,13 @@ class OfflineLocationQueue {
             _inMemoryQueue.remove(point);
             flushedCount++;
           } else {
-            // Server rejected this specific point (e.g. SOS cancelled/invalid)
-            final err = res['error']?.toString() ?? '';
-            if (err.contains('not active') || err.contains('not found') || res['_status'] == 404) {
+            // Server rejected this specific point (e.g. SOS cancelled/ended/invalid)
+            final err = res['error']?.toString().toLowerCase() ?? '';
+            if (err.contains('not active') ||
+                err.contains('ended') ||
+                err.contains('not found') ||
+                res['_status'] == 404 ||
+                res['_status'] == 400) {
               _inMemoryQueue.remove(point);
             } else {
               break; // Network / transient failure, stop loop

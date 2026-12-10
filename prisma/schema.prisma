@@ -203,7 +203,42 @@ enum NotificationType {
   MEETING_REQUEST
   REFUND
   SETTLEMENT
+  SOS_ALERT
+  SOS_UPDATE
   GENERAL
+}
+
+enum SosSessionStatus {
+  INITIATING
+  ACTIVE
+  ACCEPTED
+  ESCALATED
+  CANCELLED
+  RESOLVED
+  FAILED
+}
+
+enum SosResponseStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  NO_RESPONSE
+  ON_THE_WAY
+}
+
+enum SosDeliveryStatus {
+  PENDING
+  QUEUED
+  SUBMITTED
+  DELIVERED
+  FAILED
+  SKIPPED_UNCONFIGURED
+}
+
+enum SosEvidenceKind {
+  VIDEO
+  AUDIO
+  PHOTO
 }
 
 enum FileVisibility {
@@ -282,6 +317,8 @@ model User {
   fundingActivities    FundingActivity[]
   commissionRulesCreated CommissionRule[] @relation("CommissionRuleAuthor")
   trustedContacts      TrustedContact[]
+  sosSessions          SosSession[]     @relation("SosOwner")
+  sosContactAlerts     SosContactAlert[] @relation("SosResponder")
 
   @@index([role, status])
 }
@@ -1942,4 +1979,100 @@ model Testimonial {
   quote     String
   isDemo    Boolean @default(true)
   published Boolean @default(true)
+}
+
+model SosSession {
+  id                String              @id @default(cuid())
+  userId            String
+  user              User                @relation("SosOwner", fields: [userId], references: [id], onDelete: Cascade)
+  status            SosSessionStatus    @default(ACTIVE)
+  latitude          Float?
+  longitude         Float?
+  accuracy          Float?
+  locationAvailable Boolean             @default(false)
+  mapsLink          String?
+  lastLocationAt    DateTime?
+  lastSequence      Int                 @default(0)
+  activatedAt       DateTime            @default(now())
+  endedAt           DateTime?
+  escalatedAt       DateTime?
+  endedBy           String?
+  endReason         String?
+  idempotencyKey    String?             @unique
+  autoCallPhone     String?
+  audioFileId       String?
+  videoFileId       String?
+  isTest            Boolean             @default(false)
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  locations         SosLocationUpdate[]
+  contactAlerts     SosContactAlert[]
+  evidence          SosEvidence[]
+  statusHistory     SosStatusEvent[]
+
+  @@index([userId, status])
+  @@index([status, activatedAt])
+}
+
+model SosLocationUpdate {
+  id            String     @id @default(cuid())
+  sessionId     String
+  session       SosSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  latitude      Float
+  longitude     Float
+  accuracy      Float?
+  sequence      Int?
+  recordedAt    DateTime
+  receivedAt    DateTime   @default(now())
+  isOfflineSync Boolean    @default(false)
+
+  @@index([sessionId, recordedAt])
+}
+
+model SosContactAlert {
+  id               String            @id @default(cuid())
+  sessionId        String
+  session          SosSession        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  trustedContactId String?
+  contactName      String
+  contactPhone     String
+  contactEmail     String?
+  relation         String?
+  responderUserId  String?
+  responderUser    User?             @relation("SosResponder", fields: [responderUserId], references: [id], onDelete: SetNull)
+  responseToken    String            @unique
+  responseStatus   SosResponseStatus @default(PENDING)
+  respondedAt      DateTime?
+  responseMessage  String?
+  channel          String
+  deliveryStatus   SosDeliveryStatus @default(PENDING)
+  deliveryNote     String?
+  notifiedAt       DateTime          @default(now())
+
+  @@index([sessionId])
+  @@index([responderUserId, responseStatus])
+}
+
+model SosEvidence {
+  id        String          @id @default(cuid())
+  sessionId String
+  session   SosSession      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  fileId    String
+  kind      SosEvidenceKind
+  createdAt DateTime        @default(now())
+
+  @@index([sessionId])
+}
+
+model SosStatusEvent {
+  id         String            @id @default(cuid())
+  sessionId  String
+  session    SosSession        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  fromStatus SosSessionStatus?
+  toStatus   SosSessionStatus
+  actorId    String?
+  reason     String?
+  createdAt  DateTime          @default(now())
+
+  @@index([sessionId, createdAt])
 }

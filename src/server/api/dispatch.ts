@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { AppError } from "@/lib/errors";
 import { sandboxProof } from "@/server/services/payment-service";
+import { getAdminSosSessionDetail, listAdminSosSessions, resolveAdminSosSession } from "@/server/services/sos-service";
 import { requireAdmin, requireUser, toPublicUser } from "@/server/auth/session";
 import { clearSession } from "@/server/auth/session";
 import { readJson } from "@/server/validate";
@@ -1721,6 +1722,19 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       z.object({ decision: z.enum(["APPROVED", "REJECTED", "CHANGES_REQUESTED"]), note: z.string().max(1000).optional() }),
     );
     return reviewInvestorProfile(admin.id, c, body.decision, body.note);
+  }
+  if (key === "GET admin/sos" || key === "GET admin/sos-alerts") {
+    await requireAdmin();
+    return { sessions: await listAdminSosSessions(search(request).get("status") || undefined) };
+  }
+  if (a === "admin" && b === "sos" && c && !d && method === "GET") {
+    const admin = await requireAdmin();
+    return getAdminSosSessionDetail(admin.id, c);
+  }
+  if (a === "admin" && b === "sos" && c && d === "resolve" && method === "POST") {
+    const admin = await requireAdmin();
+    const body = await readJson(request, z.object({ reason: z.string().min(5).max(500) }));
+    return resolveAdminSosSession(admin.id, c, body.reason);
   }
   if (key === "GET admin/funding/overview") {
     await requireAdmin();

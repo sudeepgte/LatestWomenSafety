@@ -58,6 +58,18 @@ import { saveEntrepreneurDraft } from "@/server/services/entrepreneur-service";
 import { saveInvestorDraft } from "@/server/services/investor-service";
 import { exploreOpportunities, getEntrepreneurDashboardData, getProposalForInvestor, submitInvestorInterest } from "@/server/services/funding-service";
 import { adminOverview } from "@/server/services/admin-service";
+import {
+  attachSosEvidence,
+  cancelSos,
+  getActiveSos,
+  getIncomingSosAlerts,
+  getSosHistory,
+  getSosStatus,
+  recordSosLocation,
+  respondToIncomingSos,
+  trackSosForResponder,
+  triggerSos,
+} from "@/server/services/sos-service";
 import { publicId, publicIds, resolveId } from "@/server/mobile/alias";
 import {
   deferredMessage,
@@ -729,11 +741,278 @@ export async function handleMobileApi(request: Request, path: string[]): Promise
     await syncEmergency(user.id);
     return { contact: await contactCard(created), message: "Contact saved." };
   }
+  if (a === "me" && b === "trusted-contacts" && c && method === "PUT") {
+    if (user.role !== "MEMBER") throw new AppError("Emergency contacts belong on a member profile.", 403, "FORBIDDEN");
+    const id = await resolveId("contact", c);
+    const existing = await prisma.trustedContact.findFirst({ where: { id, userId: user.id } });
+    if (!existing) throw new AppError("Contact not found.", 404, "NOT_FOUND");
+    const updated = await prisma.trustedContact.update({
+      where: { id },
+      data: {
+        name: str(body, "name") || existing.name,
+        phone: str(body, "phone", "phoneNumber") || existing.phone,
+        email: body.email !== undefined ? str(body, "email") || null : existing.email,
+        relation: body.relation !== undefined || body.relationship !== undefined ? str(body, "relation", "relationship") || null : existing.relation,
+        whatsapp: body.whatsappNumber !== undefined ? str(body, "whatsappNumber") || null : existing.whatsapp,
+        notifySms: body.canReceiveSMS !== undefined ? Boolean(body.canReceiveSMS) : existing.notifySms,
+        notifyEmail: body.canReceiveEmail !== undefined ? Boolean(body.canReceiveEmail) : existing.notifyEmail,
+        notifyCall: body.canReceiveCall !== undefined ? Boolean(body.canReceiveCall) : existing.notifyCall,
+        notifyWhatsapp: body.canReceiveWhatsApp !== undefined ? Boolean(body.canReceiveWhatsApp) : existing.notifyWhatsapp,
+      },
+    });
+    await syncEmergency(user.id);
+    return { contact: await contactCard(updated), message: "Contact updated." };
+  }
   if (a === "me" && b === "trusted-contacts" && c && method === "DELETE") {
     const id = await resolveId("contact", c);
     await prisma.trustedContact.deleteMany({ where: { id, userId: user.id } });
     await syncEmergency(user.id);
     return { message: "Contact removed." };
+  }
+
+  if (key === "GET sos/active") {
+    const active = await getActiveSos(user.id);
+    if (!active) return { success: true, active: false };
+    const sosId = await publicId("sos", active.id);
+    const contactsAccepted = active.contactAlerts.filter((a) => a.responseStatus === "ACCEPTED").length;
+    return {
+      success: true,
+      active: true,
+      sosId,
+      status: active.status,
+      activatedAt: active.activatedAt,
+      latitude: active.latitude,
+      longitude: active.longitude,
+      locationAvailable: active.locationAvailable,
+      mapsLink: active.mapsLink,
+      lastLocationAt: active.lastLocationAt,
+      autoCallPhone: active.autoCallPhone,
+      contactsNotified: active.contactAlerts.length,
+      contactsAccepted,
+      volunteersAlerted: 0,
+    };
+  }
+
+  if (key === "POST sos/trigger") {
+    const triggered = await triggerSos(user.id, {
+      latitude: body.latitude,
+      longitude: body.longitude,
+      accuracy: body.accuracy,
+      idempotencyKey: str(body, "idempotencyKey") || undefined,
+      isTest: Boolean(body.isTest),
+    });
+    const sosId = await publicId("sos", triggered.session.id);
+    return {
+      success: true,
+      sosId,
+      alertId: sosId,
+      status: triggered.session.status,
+      activatedAt: triggered.session.activatedAt,
+      locationAvailable: triggered.session.locationAvailable,
+      contactsNotified: triggered.session.contactAlerts.length,
+      volunteersAlerted: 0,
+      autoCallPhone: triggered.session.autoCallPhone,
+      mapsLink: triggered.session.mapsLink,
+      smsConfigured: triggered.smsConfigured,
+      alreadyActive: triggered.alreadyActive,
+      whatsappShares: triggered.whatsappShares,
+      message: triggered.alreadyActive
+        ? "Resumed existing active SOS session."
+        : triggered.session.contactAlerts.length > 0
+          ? "SOS session activated and emergency contact alerts processed."
+          : "SOS session activated. Add trusted contacts to notify them.",
+    };
+  }
+
+  if (a === "sos" && b === "status" && c && method === "GET") {
+    const sessionId = await resolveId("sos", c);
+    const s = await getSosStatus(user.id, sessionId);
+    const sosId = await publicId("sos", s.id);
+    const contactsAccepted = s.contactAlerts.filter((item) => item.responseStatus === "ACCEPTED").length;
+    const contactsRejected = s.contactAlerts.filter((item) => item.responseStatus === "REJECTED").length;
+    const contactsPending = s.contactAlerts.filter((item) => item.responseStatus === "PENDING").length;
+    return {
+      success: true,
+      sosId,
+      status: s.status,
+      activatedAt: s.activatedAt,
+      endedAt: s.endedAt,
+      endedBy: s.endedBy,
+      latitude: s.latitude,
+      longitude: s.longitude,
+      accuracy: s.accuracy,
+      locationAvailable: s.locationAvailable,
+      mapsLink: s.mapsLink,
+      lastLocationAt: s.lastLocationAt,
+      locationCount: s._count.locations,
+      totalContacts: s.contactAlerts.length,
+      contactsAccepted,
+      contactsRejected,
+      contactsPending,
+      isEscalated: s.status === "ESCALATED",
+      autoCallPhone: s.autoCallPhone,
+      audioPath: s.audioFileId ? `/api/files/${s.audioFileId}` : null,
+      videoPath: s.videoFileId ? `/api/files/${s.videoFileId}` : null,
+      evidenceCount: s.evidence.length,
+      smsConfigured: false,
+      contacts: s.contactAlerts.map((item) => ({
+        name: item.contactName,
+        relation: item.relation,
+        phone: item.contactPhone,
+        status: item.responseStatus,
+        deliveryStatus: item.deliveryStatus,
+        deliveryNote: item.deliveryNote,
+        channel: item.channel,
+        notifiedAt: item.notifiedAt,
+        respondedAt: item.respondedAt,
+        message: item.responseMessage,
+      })),
+      volunteers: [],
+      volunteersAlerted: 0,
+      volunteersAccepted: 0,
+      volunteersDeclined: 0,
+      volunteersPending: 0,
+    };
+  }
+
+  if (a === "sos" && b === "cancel" && c && method === "POST") {
+    const sessionId = await resolveId("sos", c);
+    const res = await cancelSos(user.id, sessionId, str(body, "reason"));
+    return {
+      success: true,
+      alreadyEnded: res.alreadyEnded,
+      status: res.session.status,
+      endedAt: res.session.endedAt,
+      message: res.alreadyEnded ? "SOS session already ended." : "SOS session ended.",
+    };
+  }
+
+  if (a === "sos" && b === "location" && c && method === "POST") {
+    const sessionId = await resolveId("sos", c);
+    const res = await recordSosLocation(user.id, sessionId, {
+      latitude: body.latitude,
+      longitude: body.longitude,
+      accuracy: body.accuracy,
+      sequence: body.sequence,
+      recordedAt: body.recordedAt ?? body.timestamp,
+      isOfflineSync: body.isOfflineSync,
+    });
+    return {
+      success: true,
+      sosId: await publicId("sos", res.session.id),
+      latitude: res.session.latitude,
+      longitude: res.session.longitude,
+      mapsLink: res.session.mapsLink,
+      ignoredAsStale: res.ignoredAsStale,
+      message: res.ignoredAsStale ? "Stale location update recorded." : "Location updated.",
+    };
+  }
+
+  if (key === "GET sos/history") {
+    const url = new URL(request.url);
+    const page = Number(url.searchParams.get("page") || 1);
+    const limit = Number(url.searchParams.get("limit") || 20);
+    const data = await getSosHistory(user.id, page, limit);
+    const ids = await publicIds("sos", data.sessions.map((s) => s.id));
+    return {
+      success: true,
+      total: data.total,
+      page: data.page,
+      limit: data.limit,
+      history: data.sessions.map((s) => ({
+        sosId: ids.get(s.id),
+        status: s.status,
+        activatedAt: s.activatedAt,
+        endedAt: s.endedAt,
+        endedBy: s.endedBy,
+        locationAvailable: s.locationAvailable,
+        latitude: s.latitude,
+        longitude: s.longitude,
+        mapsLink: s.mapsLink,
+        contactsNotified: s.contactAlerts.length,
+        contactsAccepted: s.contactAlerts.filter((a) => a.responseStatus === "ACCEPTED").length,
+        locationCount: s._count.locations,
+        evidenceCount: s._count.evidence,
+        hasAudio: Boolean(s.audioFileId),
+        hasVideo: Boolean(s.videoFileId),
+      })),
+    };
+  }
+
+  if (key === "GET sos/incoming") {
+    const alerts = await getIncomingSosAlerts(user.id);
+    const ids = await publicIds("sos", alerts.map((a) => a.sessionId));
+    return {
+      success: true,
+      alerts: alerts.map((a) => ({
+        sosId: ids.get(a.sessionId),
+        senderName: a.session.user.name,
+        senderPhone: a.session.user.phone || "",
+        latitude: a.session.latitude,
+        longitude: a.session.longitude,
+        locationAvailable: a.session.locationAvailable,
+        mapsLink: a.session.mapsLink,
+        status: a.session.status,
+        responseStatus: a.responseStatus,
+        activatedAt: a.session.activatedAt,
+      })),
+    };
+  }
+
+  if (a === "sos" && b === "incoming" && c && d === "respond" && method === "POST") {
+    const sessionId = await resolveId("sos", c);
+    const actionRaw = str(body, "action").toUpperCase();
+    if (actionRaw !== "ACCEPT" && actionRaw !== "REJECT") {
+      throw new AppError("Action must be ACCEPT or REJECT.", 400, "INVALID_ACTION");
+    }
+    const updated = await respondToIncomingSos(user.id, sessionId, actionRaw, str(body, "message"));
+    return {
+      success: true,
+      sosId: await publicId("sos", sessionId),
+      responseStatus: updated.responseStatus,
+    };
+  }
+
+  if (a === "sos" && b === "track" && c && method === "GET") {
+    const sessionId = await resolveId("sos", c);
+    const tracked = await trackSosForResponder(user.id, sessionId);
+    const s = tracked.session;
+    return {
+      success: true,
+      active: s.status === "ACTIVE" || s.status === "ACCEPTED" || s.status === "ESCALATED",
+      status: s.status,
+      senderName: s.user.name,
+      latitude: s.latitude,
+      longitude: s.longitude,
+      locationAvailable: s.locationAvailable,
+      mapsLink: s.mapsLink,
+      lastLocationAt: s.lastLocationAt,
+      isStale: tracked.isStale,
+    };
+  }
+
+  if (a === "sos" && b && c === "proof" && method === "POST") {
+    const sessionId = await resolveId("sos", b);
+    const form = await request.formData();
+    const file = form.get("file");
+    const kind = String(form.get("kind") || "video");
+    if (!(file instanceof File)) throw new AppError("Choose a media file to upload.", 400, "INVALID_FILE");
+    const bytes = Buffer.from(await file.arrayBuffer());
+    const saved = await attachSosEvidence(
+      user.id,
+      sessionId,
+      {
+        bytes,
+        mimeType: file.type || (kind === "audio" ? "audio/mp4" : "video/mp4"),
+        fileName: file.name || (kind === "audio" ? "sos_audio.m4a" : "sos_video.mp4"),
+      },
+      kind,
+    );
+    return {
+      success: true,
+      url: `/api/files/${saved.fileId}`,
+      kind: saved.kind.toLowerCase(),
+    };
   }
 
   if (key === "GET landing/notifications" || key === "GET notifications") {

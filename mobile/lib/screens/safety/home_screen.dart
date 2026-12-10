@@ -14,6 +14,7 @@ import '../../services/sos_proof_recorder.dart';
 import '../../services/sos_service.dart';
 import '../../widgets/safety_map.dart';
 import '../user/profile_screen.dart';
+import 'sos_history_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -39,6 +40,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _autoCallPhone;
   String? _mapsLink;
   int _contactCount = 0;
+  List<Map<String, dynamic>> _whatsappShares = [];
 
   late SosService _sos;
 
@@ -59,6 +61,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _bootstrap() async {
     setState(() => _bootstrapping = true);
     try {
+      await _sos.flushPendingCancels();
       await _loadContactCount();
       final active = await _sos.getActive();
       if (!mounted) return;
@@ -272,26 +275,29 @@ class _HomeScreenState extends State<HomeScreen> {
     final pos = await _currentPosition();
     if (!mounted) return;
     if (pos == null) {
-      setState(() {
-        _triggering = false;
-        _banner ??= 'Location permission / GPS required for SOS';
-      });
-      return;
+      setState(() => _banner = 'GPS unavailable — sending SOS alert without coordinates…');
+    } else {
+      setState(() => _banner = 'Sending emergency alerts…');
     }
 
-    setState(() => _banner = 'Sending emergency alerts…');
     try {
       final res = await _sos.trigger(
-        latitude: pos.latitude,
-        longitude: pos.longitude,
+        latitude: pos?.latitude,
+        longitude: pos?.longitude,
+        accuracy: pos?.accuracy,
       );
       if (!mounted) return;
       if (res['success'] == true) {
         final id = _asInt(res['sosId']);
+        final rawShares = res['whatsappShares'];
+        final shares = rawShares is List
+            ? rawShares.map((e) => Map<String, dynamic>.from(e as Map)).toList()
+            : <Map<String, dynamic>>[];
         setState(() {
           _activeSosId = id;
           _autoCallPhone = res['autoCallPhone']?.toString();
           _mapsLink = res['mapsLink']?.toString();
+          _whatsappShares = shares;
           _triggering = false;
           _banner = res['alreadyActive'] == true
               ? (res['message']?.toString() ?? 'SOS already active')
@@ -305,9 +311,6 @@ class _HomeScreenState extends State<HomeScreen> {
           ));
           await _refreshStatus();
           _startPolling();
-          if (res['alreadyActive'] != true) {
-            await _autoAlertChannels(res);
-          }
         }
       } else if (res['_status'] == 401) {
         setState(() {
@@ -329,58 +332,26 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  /// Auto-dial trusted contact (or 100), then open WhatsApp with live location.
-  /// SMS + email are already sent by the backend during /api/sos/trigger.
-  Future<void> _autoAlertChannels(Map<String, dynamic> res) async {
-    var phone = _autoCallPhone;
-    if (phone == null || phone.isEmpty || phone == 'null') {
-      phone = '100';
-      _autoCallPhone = phone;
-    }
-
-    setState(() => _banner = 'Auto-calling $phone…');
-    await _callEmergency();
-
-    final shares = res['whatsappShares'];
-    if (shares is! List || shares.isEmpty) {
-      if (mounted) {
-        setState(() {
-          _banner =
-              '${_banner ?? 'SOS active'} · SMS/email sent by server when configured';
-        });
-      }
+  Future<void> _openWhatsAppShare() async {
+    if (_whatsappShares.isEmpty) {
+      _showSnack('No WhatsApp share link available.');
       return;
     }
-
-    // Open first WhatsApp chat with pre-filled SOS + location (user taps Send once).
-    // Silent multi-send needs WhatsApp Business API — not available on-device.
-    final first = Map<String, dynamic>.from(shares.first as Map);
+    final first = _whatsappShares.first;
     final waRaw = first['whatsappNumber']?.toString() ?? '';
     final digits = waRaw.replaceAll(RegExp(r'\D'), '');
-    if (digits.isEmpty) return;
-
+    if (digits.isEmpty) {
+      _showSnack('Contact phone number is missing.');
+      return;
+    }
     final withCountry = digits.length == 10 ? '91$digits' : digits;
     final text = first['message']?.toString() ??
-        'Your friend is in danger. Act fast.\nLive location: ${_mapsLink ?? ''}';
-    final uri = Uri.parse(
-      'https://wa.me/$withCountry?text=${Uri.encodeComponent(text)}',
-    );
-
-    if (!mounted) return;
-    setState(() {
-      _banner =
-          'Opening WhatsApp for ${first['name'] ?? 'contact'} with your live location…';
-    });
-    await Future<void>.delayed(const Duration(milliseconds: 600));
+        'EMERGENCY SOS! ${_mapsLink != null ? 'Live location: $_mapsLink' : 'GPS location unavailable.'}';
+    final uri = Uri.parse('https://wa.me/$withCountry?text=${Uri.encodeComponent(text)}');
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
-
-    // Queue remaining WhatsApp shares as quick actions via snackbar hint
-    if (shares.length > 1 && mounted) {
-      _showSnack(
-        '${shares.length - 1} more WhatsApp contact(s) — open Trusted Contacts or share Maps again if needed',
-      );
+    } else {
+      _showSnack('WhatsApp is not installed on this device.');
     }
   }
 
@@ -442,13 +413,32 @@ class _HomeScreenState extends State<HomeScreen> {
       final api = context.read<AuthState>().api;
       await SosProofRecorder.instance.stop(upload: true, api: api);
       if (!mounted) return;
+      if (res['success'] == true) {
+        setState(() {
+          _activeSosId = null;
+          _status = null;
+          _banner = res['message']?.toString() ?? 'SOS ended on server';
+        });
+      } else {
+        await _sos.queuePendingCancel(id);
+        setState(() {
+          _activeSosId = null;
+          _status = null;
+          _banner = 'Local tracking stopped. Server termination queued for sync.';
+        });
+      }
+    } catch (_) {
+      _stopPolling();
+      unawaited(BackgroundLocationService.instance.stopSosTracking());
+      final api = context.read<AuthState>().api;
+      await SosProofRecorder.instance.stop(upload: false, api: api);
+      await _sos.queuePendingCancel(id);
+      if (!mounted) return;
       setState(() {
         _activeSosId = null;
         _status = null;
-        _banner = res['message']?.toString() ?? 'SOS cancelled';
+        _banner = 'Offline: local tracking stopped. Server cancel queued to sync when online.';
       });
-    } catch (e) {
-      _showSnack('Cancel failed: $e');
     }
   }
 
@@ -475,6 +465,15 @@ class _HomeScreenState extends State<HomeScreen> {
         foregroundColor: _isActive ? Colors.white : null,
         actions: [
           IconButton(
+            tooltip: 'SOS History',
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const SosHistoryScreen()),
+              );
+            },
+            icon: const Icon(Icons.history_outlined),
+          ),
+          IconButton(
             tooltip: 'Trusted contacts',
             onPressed: _openProfileAndRefresh,
             icon: const Icon(Icons.contacts_outlined),
@@ -490,8 +489,10 @@ class _HomeScreenState extends State<HomeScreen> {
               status: _status,
               sosId: _activeSosId!,
               autoCallPhone: _autoCallPhone,
+              hasWhatsappShare: _whatsappShares.isNotEmpty,
               onCall: _callEmergency,
               onMaps: _openMaps,
+              onWhatsApp: _openWhatsAppShare,
               onCancel: _cancelActiveSos,
               onRefresh: _refreshStatus,
             )
@@ -749,7 +750,7 @@ class _IdleSosBody extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             Text(
-              '15-second countdown before alert is sent',
+              '5-second countdown before alert is sent',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.black54),
             ),
@@ -776,16 +777,20 @@ class _ActiveSosBody extends StatelessWidget {
     required this.sosId,
     required this.onCall,
     required this.onMaps,
+    required this.onWhatsApp,
     required this.onCancel,
     required this.onRefresh,
+    this.hasWhatsappShare = false,
     this.autoCallPhone,
   });
 
   final Map<String, dynamic>? status;
   final int sosId;
   final String? autoCallPhone;
+  final bool hasWhatsappShare;
   final VoidCallback onCall;
   final VoidCallback onMaps;
+  final VoidCallback onWhatsApp;
   final VoidCallback onCancel;
   final Future<void> Function() onRefresh;
 
@@ -897,6 +902,14 @@ class _ActiveSosBody extends StatelessWidget {
               ),
             ],
           ),
+          if (hasWhatsappShare) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: onWhatsApp,
+              icon: const Icon(Icons.share_outlined),
+              label: const Text('Share Live Location via WhatsApp'),
+            ),
+          ],
           const SizedBox(height: 20),
           const Text(
             'Contact responses',
@@ -990,6 +1003,8 @@ class _ResponseTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final name = data['name']?.toString() ?? 'Unknown';
     final status = data['status']?.toString() ?? 'PENDING';
+    final deliveryStatus = data['deliveryStatus']?.toString();
+    final deliveryNote = data['deliveryNote']?.toString();
     final subtitle = isVolunteer
         ? data['phone']?.toString()
         : '${data['relation'] ?? ''} ${data['phone'] ?? ''}'.trim();
@@ -1020,6 +1035,11 @@ class _ResponseTile extends StatelessWidget {
                 Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
                 if (subtitle != null && subtitle.isNotEmpty)
                   Text(subtitle, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                if (deliveryStatus != null && deliveryStatus.isNotEmpty)
+                  Text(
+                    'Delivery: $deliveryStatus${deliveryNote != null && deliveryNote.isNotEmpty ? ' — $deliveryNote' : ''}',
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                  ),
               ],
             ),
           ),

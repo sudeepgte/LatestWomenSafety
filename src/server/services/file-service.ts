@@ -3,6 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/server/database/prisma";
+import { audit } from "@/server/services/audit-service";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const ALLOWED = new Map<string, string[]>([
@@ -25,8 +26,25 @@ const AUDIO_MIMES = new Map<string, string[]>([
   ["audio/mpeg", ["ID3", "\u00ff\u00fb", "\u00ff\u00f3", "\u00ff\u00f2"]],
 ]);
 
+const SOS_PROOF_MIMES = new Set([
+  "video/mp4",
+  "video/webm",
+  "audio/mp4",
+  "audio/m4a",
+  "audio/x-m4a",
+  "audio/aac",
+  "audio/mpeg",
+  "audio/webm",
+  "audio/ogg",
+  "audio/wav",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+
 function maxBytesForPurpose(purpose?: string): number {
   if (purpose === "entrepreneur_pitch_deck") return 50 * 1024 * 1024;
+  if (purpose === "sos_proof") return 25 * 1024 * 1024;
   if (purpose === "entrepreneur_logo" || purpose === "entrepreneur_showcase" || purpose === "chat_attachment" || purpose === "chat_voice") {
     return 10 * 1024 * 1024;
   }
@@ -58,6 +76,22 @@ export function assertUpload(bytes: Buffer, mimeType: string, fileName: string, 
     throw new AppError("Upload a JPG, PNG, or WEBP image.", 400, "INVALID_FILE");
   }
   const baseMime = mimeType.split(";")[0].trim().toLowerCase();
+  if (purpose === "sos_proof") {
+    if (!SOS_PROOF_MIMES.has(baseMime)) {
+      throw new AppError("Unsupported SOS evidence file format.", 400, "INVALID_FILE");
+    }
+    const isIsoBmff = baseMime === "video/mp4" || baseMime === "audio/mp4" || baseMime === "audio/m4a" || baseMime === "audio/x-m4a";
+    if (isIsoBmff) {
+      const boxType = bytes.subarray(4, 8).toString("latin1");
+      if (boxType !== "ftyp" && boxType !== "mdat" && boxType !== "moov") {
+        throw new AppError("The SOS media file contents do not match its type.", 400, "INVALID_FILE");
+      }
+    }
+    if (!/^[\w.\- ()]{1,120}$/.test(fileName)) {
+      throw new AppError("Use a simpler file name.", 400, "INVALID_FILE");
+    }
+    return;
+  }
   const signatures =
     ALLOWED.get(baseMime) ??
     (purpose === "entrepreneur_pitch_deck" ? PPT_MIMES.get(baseMime) : undefined) ??
@@ -134,7 +168,18 @@ export async function getOwnedFile(fileId: string, userId: string, allowAdmin: b
   const file = await prisma.uploadedFile.findUnique({ where: { id: fileId } });
   if (!file) throw new AppError("File not found.", 404, "NOT_FOUND");
   if (file.visibility === "PUBLIC") return file;
-  if (file.ownerId === userId || allowAdmin) return file;
+  if (file.ownerId === userId) return file;
+  if (allowAdmin) {
+    if (file.purpose === "sos_proof") {
+      await audit({
+        actorId: userId,
+        action: "ADMIN_SOS_EVIDENCE_ACCESSED",
+        resourceType: "UploadedFile",
+        resourceId: file.id,
+      });
+    }
+    return file;
+  }
 
   // Check verification document ownership
   const sharedDocument = await prisma.verificationDocument.findFirst({

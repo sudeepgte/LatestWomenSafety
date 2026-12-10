@@ -12,6 +12,7 @@ import {
   Users,
   Wallet,
   Settings,
+  ShieldAlert,
 } from "lucide-react";
 
 export interface AdminChildNavItem {
@@ -222,6 +223,12 @@ export const ADMIN_NAVIGATION: AdminNavSection[] = [
           { id: "transactions", label: "Transactions", href: "/admin/transactions" },
           { id: "commission-management", label: "Commission Management", href: "/admin/commission-management" },
         ],
+      },
+      {
+        id: "safety-sos",
+        label: "Safety & SOS",
+        icon: ShieldAlert,
+        href: "/admin/sos",
       },
       {
         id: "system-management",
