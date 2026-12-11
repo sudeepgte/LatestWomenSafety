@@ -765,7 +765,9 @@ export function EventHostOnboardingForm() {
               <StatusBadge status={verificationStatus} />
             </div>
             <p className="mt-1 text-xs text-muted">
-              Complete all 11 sections to unlock event creation and publishing privileges.
+              {verificationStatus === "APPROVED"
+                ? "Verification is approved. You can continue completing the remaining profile sections."
+                : "Complete all 11 sections to unlock event creation and publishing privileges."}
             </p>
           </div>
 

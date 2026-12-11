@@ -8,6 +8,11 @@ export const eventHostNavGroups: NavGroup[] = [
       { href: "/women-events/organizer/events", label: "My Events", icon: "calendar" },
       { href: "/women-events/host/create-event", label: "Create Event", icon: "createEvent" },
       { href: "/women-events/organizer/drafts", label: "Draft Events", icon: "drafts" },
+    ],
+  },
+  {
+    label: "EVENT MANAGEMENT",
+    items: [
       { href: "/women-events/organizer/registrations", label: "Attendees", icon: "patients" },
       { href: "/women-events/organizer/scanner", label: "QR Scanner", icon: "verification" },
       { href: "/women-events/organizer/notifications", label: "Notifications", icon: "notifications" },

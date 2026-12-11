@@ -75,6 +75,7 @@ import {
   GlowAdminReviews,
   GlowAdminServices,
 } from "@/components/admin/glow-admin-panels";
+import { CreatorHubAdminPanel } from "@/components/admin/creator-hub-admin-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -189,6 +190,12 @@ export default async function AdminPage({
             endDate={query.endDate}
           />
         ) : null}
+        {key === "creator-hub-overview" ? <CreatorHubAdminPanel section="overview" /> : null}
+        {key === "creator-hub-reports" ? <CreatorHubAdminPanel section="reports" /> : null}
+        {key === "creator-hub-content" ? <CreatorHubAdminPanel section="content" /> : null}
+        {key === "creator-hub-groups" ? <CreatorHubAdminPanel section="groups" /> : null}
+        {key === "creator-hub-restricted" ? <CreatorHubAdminPanel section="restricted" /> : null}
+        {key === "creator-hub-history" ? <CreatorHubAdminPanel section="history" /> : null}
         {key === "doctor-overview" ? <DoctorOverview range={query.range} startDate={query.startDate} endDate={query.endDate} /> : null}
         {key === "pending-doctors" ? <DoctorQueue status="PENDING_REVIEW" query={query} /> : null}
         {key === "verified-doctors" ? <DoctorQueue status="APPROVED" query={query} /> : null}

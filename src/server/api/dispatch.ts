@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { AppError } from "@/lib/errors";
 import { sandboxProof } from "@/server/services/payment-service";
+import { getAdminSosSessionDetail, listAdminSosSessions, resolveAdminSosSession } from "@/server/services/sos-service";
 import { requireAdmin, requireUser, toPublicUser } from "@/server/auth/session";
 import { clearSession } from "@/server/auth/session";
 import { readJson } from "@/server/validate";
@@ -87,6 +88,9 @@ import {
   getHostOnboardingDraft,
   hostDashboardData,
   listEvents,
+  listHostEvents,
+  listHostNotifications,
+  listHostRecentEvents,
   myRegistrations,
   registerForEvent,
   reviewEvent,
@@ -100,6 +104,7 @@ import * as venture from "@/server/services/venture-service";
 import { handleFitnessApi } from "@/server/api/fitness-routes";
 import { handleMartialApi } from "@/server/api/martial-routes";
 import { handleAdminOpsApi } from "@/server/api/admin-ops-routes";
+import { handleCreatorHubApi } from "@/server/api/creator-hub-routes";
 import { handleDoctorAdminApi } from "@/server/api/doctor-admin-routes";
 import { handleLawyerAdminApi } from "@/server/api/lawyer-admin-routes";
 import { issueCheckInCode, redeemCheckIn } from "@/server/services/checkin-service";
@@ -155,6 +160,8 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   if (lawyerAdminResult !== undefined) return lawyerAdminResult;
   const adminOpsResult = await handleAdminOpsApi(request, path, method);
   if (adminOpsResult !== undefined) return adminOpsResult;
+  const creatorHubResult = await handleCreatorHubApi(request, path, method);
+  if (creatorHubResult !== undefined) return creatorHubResult;
 
   if (key === "GET health") {
     const { getSystemHealth } = await import("@/server/services/health-service");
@@ -1146,6 +1153,9 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     return saveHostProfile((await requireUser(["EVENT_HOST"])).id, await readJson(request, eventHostProfileSaveSchema));
   }
   if (key === "GET women-events/host/dashboard") return hostDashboardData((await requireUser(["EVENT_HOST"])).id);
+  if (key === "GET women-events/host/events") return listHostEvents((await requireUser(["EVENT_HOST"])).id, search(request));
+  if (key === "GET women-events/host/recent-events") return listHostRecentEvents((await requireUser(["EVENT_HOST"])).id, search(request));
+  if (key === "GET women-events/host/notifications") return listHostNotifications((await requireUser(["EVENT_HOST"])).id, search(request));
   if (key === "POST women-events/host/acknowledge-approval") {
     return acknowledgeHostApprovalPopup((await requireUser(["EVENT_HOST"])).id);
   }
@@ -1741,6 +1751,19 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
       z.object({ decision: z.enum(["APPROVED", "REJECTED", "CHANGES_REQUESTED"]), note: z.string().max(1000).optional() }),
     );
     return reviewInvestorProfile(admin.id, c, body.decision, body.note);
+  }
+  if (key === "GET admin/sos" || key === "GET admin/sos-alerts") {
+    await requireAdmin();
+    return { sessions: await listAdminSosSessions(search(request).get("status") || undefined) };
+  }
+  if (a === "admin" && b === "sos" && c && !d && method === "GET") {
+    const admin = await requireAdmin();
+    return getAdminSosSessionDetail(admin.id, c);
+  }
+  if (a === "admin" && b === "sos" && c && d === "resolve" && method === "POST") {
+    const admin = await requireAdmin();
+    const body = await readJson(request, z.object({ reason: z.string().min(5).max(500) }));
+    return resolveAdminSosSession(admin.id, c, body.reason);
   }
   if (key === "GET admin/funding/overview") {
     await requireAdmin();

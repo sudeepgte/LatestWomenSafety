@@ -48,6 +48,7 @@ enum ModuleKey {
   EVENTS
   ENTREPRENEURS
   INVESTORS
+  CREATOR_HUB
 }
 
 enum BookingStatus {
@@ -203,7 +204,42 @@ enum NotificationType {
   MEETING_REQUEST
   REFUND
   SETTLEMENT
+  SOS_ALERT
+  SOS_UPDATE
   GENERAL
+}
+
+enum SosSessionStatus {
+  INITIATING
+  ACTIVE
+  ACCEPTED
+  ESCALATED
+  CANCELLED
+  RESOLVED
+  FAILED
+}
+
+enum SosResponseStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  NO_RESPONSE
+  ON_THE_WAY
+}
+
+enum SosDeliveryStatus {
+  PENDING
+  QUEUED
+  SUBMITTED
+  DELIVERED
+  FAILED
+  SKIPPED_UNCONFIGURED
+}
+
+enum SosEvidenceKind {
+  VIDEO
+  AUDIO
+  PHOTO
 }
 
 enum FileVisibility {
@@ -282,6 +318,40 @@ model User {
   fundingActivities    FundingActivity[]
   commissionRulesCreated CommissionRule[] @relation("CommissionRuleAuthor")
   trustedContacts      TrustedContact[]
+  sosSessions          SosSession[]     @relation("SosOwner")
+  sosContactAlerts     SosContactAlert[] @relation("SosResponder")
+
+  socialProfile             SocialProfile?
+  socialPrivacySettings     SocialPrivacySettings?
+  socialPosts               SocialPost[]
+  socialHiddenPosts         SocialHiddenPost[]
+  socialStories             SocialStory[]
+  socialStoryViews          SocialStoryView[]
+  socialStoryReactions      SocialStoryReaction[]
+  followRequestsSent        FollowRequest[]          @relation("FollowRequestsSent")
+  followRequestsReceived    FollowRequest[]          @relation("FollowRequestsReceived")
+  followingRelationships    FollowRelationship[]     @relation("FollowerUsers")
+  followerRelationships     FollowRelationship[]     @relation("FollowingUsers")
+  socialLikes               SocialLike[]
+  socialComments            SocialComment[]
+  socialCommentLikes        SocialCommentLike[]
+  savedCollections          SavedCollection[]
+  savedContents             SavedContent[]
+  ownedCommunityGroups      CommunityGroup[]         @relation("CommunityGroupOwner")
+  groupMemberships          GroupMembership[]
+  groupInvitationsSent      GroupInvitation[]        @relation("GroupInvitationsSent")
+  groupInvitationsReceived  GroupInvitation[]        @relation("GroupInvitationsReceived")
+  groupJoinRequests         GroupJoinRequest[]
+  blocksInitiated           MemberBlock[]            @relation("BlocksInitiated")
+  blocksReceived            MemberBlock[]            @relation("BlocksReceived")
+  mutesInitiated            MemberMute[]             @relation("MutesInitiated")
+  mutesReceived             MemberMute[]             @relation("MutesReceived")
+  socialConversationStates  SocialConversationUserState[]
+  socialMessageReactions    SocialMessageReaction[]
+  socialMessageHides        SocialMessageHide[]
+  contentReportsFiled       ContentReport[]          @relation("ContentReportsFiled")
+  contentReportsReviewed    ContentReport[]          @relation("ContentReportsReviewed")
+  socialModerationActions   SocialModerationAction[] @relation("SocialModerationAdmin")
 
   @@index([role, status])
 }
@@ -1819,6 +1889,8 @@ model Conversation {
   createdAt    DateTime @default(now())
   participants ConversationParticipant[]
   messages     Message[]
+  socialMeta   SocialConversationMeta?
+  socialStates SocialConversationUserState[]
 
   @@unique([module, subjectType, subjectId])
 }
@@ -1835,16 +1907,51 @@ model ConversationParticipant {
 }
 
 model Message {
-  id             String       @id @default(cuid())
-  conversationId String
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  senderId       String
-  sender         User         @relation(fields: [senderId], references: [id])
-  body           String
-  createdAt      DateTime     @default(now())
-  readAt         DateTime?
+  id              String                  @id @default(cuid())
+  conversationId  String
+  conversation    Conversation            @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId        String
+  sender          User                    @relation(fields: [senderId], references: [id])
+  body            String
+  createdAt       DateTime                @default(now())
+  readAt          DateTime?
+  deliveredAt     DateTime?
+  editedAt        DateTime?
+  unsentAt        DateTime?
+  replyToId       String?
+  replyTo         Message?                @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies         Message[]               @relation("MessageReplies")
+  forwarded       Boolean                 @default(false)
+  clientId        String?
+  pinned          Boolean                 @default(false)
+  socialReactions SocialMessageReaction[]
+  hides           SocialMessageHide[]
 
   @@index([conversationId, createdAt])
+  @@index([senderId, clientId])
+}
+
+model SocialMessageReaction {
+  id        String   @id @default(cuid())
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emoji     String
+  createdAt DateTime @default(now())
+
+  @@unique([messageId, userId, emoji])
+  @@index([messageId])
+}
+
+model SocialMessageHide {
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([messageId, userId])
 }
 
 model Attendance {
@@ -1946,4 +2053,676 @@ model Testimonial {
   quote     String
   isDemo    Boolean @default(true)
   published Boolean @default(true)
+}
+
+model SosSession {
+  id                String              @id @default(cuid())
+  userId            String
+  user              User                @relation("SosOwner", fields: [userId], references: [id], onDelete: Cascade)
+  status            SosSessionStatus    @default(ACTIVE)
+  latitude          Float?
+  longitude         Float?
+  accuracy          Float?
+  locationAvailable Boolean             @default(false)
+  mapsLink          String?
+  lastLocationAt    DateTime?
+  lastSequence      Int                 @default(0)
+  activatedAt       DateTime            @default(now())
+  endedAt           DateTime?
+  escalatedAt       DateTime?
+  endedBy           String?
+  endReason         String?
+  idempotencyKey    String?             @unique
+  autoCallPhone     String?
+  audioFileId       String?
+  videoFileId       String?
+  isTest            Boolean             @default(false)
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  locations         SosLocationUpdate[]
+  contactAlerts     SosContactAlert[]
+  evidence          SosEvidence[]
+  statusHistory     SosStatusEvent[]
+
+  @@index([userId, status])
+  @@index([status, activatedAt])
+}
+
+model SosLocationUpdate {
+  id            String     @id @default(cuid())
+  sessionId     String
+  session       SosSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  latitude      Float
+  longitude     Float
+  accuracy      Float?
+  sequence      Int?
+  recordedAt    DateTime
+  receivedAt    DateTime   @default(now())
+  isOfflineSync Boolean    @default(false)
+
+  @@index([sessionId, recordedAt])
+}
+
+model SosContactAlert {
+  id               String            @id @default(cuid())
+  sessionId        String
+  session          SosSession        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  trustedContactId String?
+  contactName      String
+  contactPhone     String
+  contactEmail     String?
+  relation         String?
+  responderUserId  String?
+  responderUser    User?             @relation("SosResponder", fields: [responderUserId], references: [id], onDelete: SetNull)
+  responseToken    String            @unique
+  responseStatus   SosResponseStatus @default(PENDING)
+  respondedAt      DateTime?
+  responseMessage  String?
+  channel          String
+  deliveryStatus   SosDeliveryStatus @default(PENDING)
+  deliveryNote     String?
+  notifiedAt       DateTime          @default(now())
+
+  @@index([sessionId])
+  @@index([responderUserId, responseStatus])
+}
+
+model SosEvidence {
+  id        String          @id @default(cuid())
+  sessionId String
+  session   SosSession      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  fileId    String
+  kind      SosEvidenceKind
+  createdAt DateTime        @default(now())
+
+  @@index([sessionId])
+}
+
+model SosStatusEvent {
+  id         String            @id @default(cuid())
+  sessionId  String
+  session    SosSession        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  fromStatus SosSessionStatus?
+  toStatus   SosSessionStatus
+  actorId    String?
+  reason     String?
+  createdAt  DateTime          @default(now())
+
+  @@index([sessionId, createdAt])
+}
+
+// ============================================================================
+// CREATOR HUB (WOMEN-CENTRIC SOCIAL & COMMUNITY PLATFORM)
+// ============================================================================
+
+enum SocialAudience {
+  COMMUNITY
+  FOLLOWERS
+  ONLY_ME
+  GROUP
+}
+
+enum SocialContentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+  HIDDEN
+  REMOVED
+}
+
+enum SocialPostKind {
+  TEXT
+  IMAGE
+  MULTI_IMAGE
+  VIDEO
+  REEL
+  GROUP_POST
+}
+
+enum FollowRequestStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  CANCELLED
+}
+
+enum GroupPrivacyType {
+  COMMUNITY
+  PRIVATE
+  INVITE_ONLY
+}
+
+enum GroupMemberRole {
+  OWNER
+  ADMIN
+  MODERATOR
+  MEMBER
+}
+
+enum GroupInviteStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  CANCELLED
+}
+
+enum ReportTargetType {
+  POST
+  REEL
+  STORY
+  COMMENT
+  MESSAGE
+  GROUP
+  MEMBER
+}
+
+enum ReportCategory {
+  HARASSMENT
+  BULLYING
+  HATE_SPEECH
+  INAPPROPRIATE_CONTENT
+  SPAM
+  IMPERSONATION
+  THREATENING_BEHAVIOR
+  PRIVACY_VIOLATION
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  UNDER_REVIEW
+  DISMISSED
+  ACTION_TAKEN
+  ESCALATED
+}
+
+enum SocialModerationActionType {
+  DISMISS_REPORT
+  HIDE_CONTENT
+  REMOVE_CONTENT
+  RESTORE_CONTENT
+  WARN_MEMBER
+  RESTRICT_CREATOR_HUB
+  SUSPEND_SOCIAL_ACTIVITY
+  UNRESTRICT_MEMBER
+  ARCHIVE_GROUP
+  DELETE_GROUP
+  RESTRICT_POSTING
+  RESTRICT_REELS
+  RESTRICT_STORIES
+  RESTRICT_COMMENTS
+  RESTRICT_MESSAGING
+  RESTRICT_GROUP_CREATION
+  RESTORE_GROUP
+  START_REVIEW
+  ESCALATE_REPORT
+}
+
+model SocialProfile {
+  id                String    @id @default(cuid())
+  userId            String    @unique
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  username          String    @unique
+  displayName       String
+  bio               String?
+  coverFileId       String?
+  interestsJson     Json?
+  isPrivate         Boolean   @default(true)
+  creatorRestricted     Boolean   @default(false)
+  restrictedReason      String?
+  restrictedUntil       DateTime?
+  restrictPosting       Boolean   @default(false)
+  restrictReels         Boolean   @default(false)
+  restrictStories       Boolean   @default(false)
+  restrictComments      Boolean   @default(false)
+  restrictMessaging     Boolean   @default(false)
+  restrictGroupCreation Boolean   @default(false)
+  warningCount          Int       @default(0)
+  lastWarnedAt          DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([username])
+}
+
+model SocialPrivacySettings {
+  id                   String         @id @default(cuid())
+  userId               String         @unique
+  user                 User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountPrivacy       String         @default("PRIVATE") // PRIVATE | COMMUNITY
+  defaultPostAudience  SocialAudience @default(FOLLOWERS)
+  defaultReelAudience  SocialAudience @default(FOLLOWERS)
+  defaultStoryAudience SocialAudience @default(FOLLOWERS)
+  allowMessageRequests String         @default("MUTUALS") // MUTUALS | FOLLOWERS | COMMUNITY
+  allowComments        String         @default("FOLLOWERS") // EVERYONE | FOLLOWERS | NONE
+  allowGroupInvites    String         @default("FOLLOWERS") // FOLLOWERS | COMMUNITY | NONE
+  allowMentions        String         @default("FOLLOWERS") // FOLLOWERS | COMMUNITY | NONE
+  allowStoryReplies    String         @default("FOLLOWERS") // FOLLOWERS | COMMUNITY | NONE
+  allowStoryReactions  String         @default("FOLLOWERS") // FOLLOWERS | COMMUNITY | NONE
+  allowCalls           String         @default("FOLLOWERS") // MUTUALS | FOLLOWERS | COMMUNITY | NONE
+  showActivityStatus   Boolean        @default(true)
+  showReadReceipts     Boolean        @default(true)
+  updatedAt            DateTime       @updatedAt
+}
+
+model SocialPost {
+  id               String              @id @default(cuid())
+  authorId         String
+  author           User                @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  kind             SocialPostKind      @default(TEXT)
+  caption          String
+  category         String              @default("Women Empowerment")
+  hashtags         String[]            @default([])
+  mentions         String[]            @default([])
+  audience         SocialAudience      @default(FOLLOWERS)
+  status           SocialContentStatus @default(PUBLISHED)
+  groupId          String?
+  group            CommunityGroup?     @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  commentsDisabled Boolean             @default(false)
+  moderationNote   String?
+  likeCount        Int                 @default(0)
+  commentCount     Int                 @default(0)
+  shareCount       Int                 @default(0)
+  saveCount        Int                 @default(0)
+  viewCount        Int                 @default(0)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  media            SocialPostMedia[]
+  likes            SocialLike[]
+  comments         SocialComment[]
+  savedBy          SavedContent[]
+  hiddenBy         SocialHiddenPost[]
+
+  @@index([status, audience, createdAt])
+  @@index([authorId, status, createdAt])
+  @@index([groupId, status, createdAt])
+  @@index([kind, status, createdAt])
+}
+
+model SocialPostMedia {
+  id              String     @id @default(cuid())
+  postId          String
+  post            SocialPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  fileId          String
+  mediaType       String     // IMAGE | VIDEO
+  thumbnailFileId String?
+  durationSeconds Int?
+  width           Int?
+  height          Int?
+  sortOrder       Int        @default(0)
+
+  @@index([postId, sortOrder])
+}
+
+model SocialHiddenPost {
+  userId    String
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  postId    String
+  post      SocialPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  createdAt DateTime   @default(now())
+
+  @@id([userId, postId])
+}
+
+model SocialStory {
+  id            String                @id @default(cuid())
+  authorId      String
+  author        User                  @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  mediaFileId   String?
+  mediaType     String                @default("TEXT") // IMAGE | VIDEO | TEXT
+  caption       String?
+  textContent   String?
+  bgTheme       String                @default("rose")
+  hashtags      String[]              @default([])
+  mentions      String[]              @default([])
+  styleMetadata Json?
+  audience      SocialAudience        @default(FOLLOWERS)
+  status        SocialContentStatus   @default(PUBLISHED)
+  expiresAt     DateTime
+  createdAt     DateTime              @default(now())
+  views         SocialStoryView[]
+  reactions     SocialStoryReaction[]
+
+  @@index([status, expiresAt, createdAt])
+  @@index([authorId, expiresAt])
+}
+
+model SocialStoryView {
+  storyId  String
+  story    SocialStory @relation(fields: [storyId], references: [id], onDelete: Cascade)
+  viewerId String
+  viewer   User        @relation(fields: [viewerId], references: [id], onDelete: Cascade)
+  viewedAt DateTime    @default(now())
+
+  @@id([storyId, viewerId])
+}
+
+model SocialStoryReaction {
+  id        String      @id @default(cuid())
+  storyId   String
+  story     SocialStory @relation(fields: [storyId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emoji     String
+  createdAt DateTime    @default(now())
+
+  @@unique([storyId, userId])
+}
+
+model FollowRequest {
+  id          String              @id @default(cuid())
+  requesterId String
+  requester   User                @relation("FollowRequestsSent", fields: [requesterId], references: [id], onDelete: Cascade)
+  targetId    String
+  target      User                @relation("FollowRequestsReceived", fields: [targetId], references: [id], onDelete: Cascade)
+  status      FollowRequestStatus @default(PENDING)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@unique([requesterId, targetId])
+  @@index([targetId, status])
+}
+
+model FollowRelationship {
+  id          String   @id @default(cuid())
+  followerId  String
+  follower    User     @relation("FollowerUsers", fields: [followerId], references: [id], onDelete: Cascade)
+  followingId String
+  following   User     @relation("FollowingUsers", fields: [followingId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+
+  @@unique([followerId, followingId])
+  @@index([followerId])
+  @@index([followingId])
+}
+
+model SocialLike {
+  id        String     @id @default(cuid())
+  postId    String
+  post      SocialPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime   @default(now())
+
+  @@unique([postId, userId])
+  @@index([userId])
+}
+
+model SocialComment {
+  id        String              @id @default(cuid())
+  postId    String
+  post      SocialPost          @relation(fields: [postId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User                @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parentId  String?
+  parent    SocialComment?      @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies   SocialComment[]     @relation("CommentReplies")
+  body      String
+  mentions  String[]            @default([])
+  isDeleted Boolean             @default(false)
+  likeCount Int                 @default(0)
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+  likes     SocialCommentLike[]
+
+  @@index([postId, parentId, createdAt])
+}
+
+model SocialCommentLike {
+  commentId String
+  comment   SocialComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime      @default(now())
+
+  @@id([commentId, userId])
+}
+
+model SavedCollection {
+  id        String         @id @default(cuid())
+  ownerId   String
+  owner     User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name      String
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  items     SavedContent[]
+
+  @@unique([ownerId, name])
+}
+
+model SavedContent {
+  id           String           @id @default(cuid())
+  userId       String
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  postId       String
+  post         SocialPost       @relation(fields: [postId], references: [id], onDelete: Cascade)
+  collectionId String?
+  collection   SavedCollection? @relation(fields: [collectionId], references: [id], onDelete: SetNull)
+  createdAt    DateTime         @default(now())
+
+  @@unique([userId, postId])
+  @@index([userId, createdAt])
+}
+
+model CommunityGroup {
+  id                 String             @id @default(cuid())
+  name               String
+  slug               String             @unique
+  description        String
+  category           String
+  privacy            GroupPrivacyType   @default(COMMUNITY)
+  guidelines         String?
+  avatarFileId       String?
+  coverFileId        String?
+  ownerId            String
+  owner              User               @relation("CommunityGroupOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  status             String             @default("ACTIVE") // ACTIVE | ARCHIVED | REMOVED
+  pinnedAnnouncement String?
+  memberCount        Int                @default(1)
+  whoCanSend         String             @default("MEMBERS")
+  whoCanInvite       String             @default("ADMINS")
+  whoCanEdit         String             @default("ADMINS")
+  whoCanPin          String             @default("ADMINS")
+  whoCanShareMedia   String             @default("MEMBERS")
+  whoCanCall         String             @default("ADMINS")
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  members            GroupMembership[]
+  invitations        GroupInvitation[]
+  joinRequests       GroupJoinRequest[]
+  posts              SocialPost[]
+  conversations      SocialConversationMeta[]
+
+  @@index([status, privacy, category])
+}
+
+model GroupMembership {
+  id       String          @id @default(cuid())
+  groupId  String
+  group    CommunityGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  userId   String
+  user     User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role     GroupMemberRole @default(MEMBER)
+  muted    Boolean         @default(false)
+  joinedAt DateTime        @default(now())
+
+  @@unique([groupId, userId])
+  @@index([userId])
+}
+
+model GroupInvitation {
+  id        String            @id @default(cuid())
+  groupId   String
+  group     CommunityGroup    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  inviterId String
+  inviter   User              @relation("GroupInvitationsSent", fields: [inviterId], references: [id], onDelete: Cascade)
+  inviteeId String
+  invitee   User              @relation("GroupInvitationsReceived", fields: [inviteeId], references: [id], onDelete: Cascade)
+  status    GroupInviteStatus @default(PENDING)
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+
+  @@unique([groupId, inviteeId])
+  @@index([inviteeId, status])
+}
+
+model GroupJoinRequest {
+  id        String            @id @default(cuid())
+  groupId   String
+  group     CommunityGroup    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status    GroupInviteStatus @default(PENDING)
+  note      String?
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+
+  @@unique([groupId, userId])
+  @@index([groupId, status])
+}
+
+model MemberBlock {
+  blockerId String
+  blocker   User     @relation("BlocksInitiated", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockedId String
+  blocked   User     @relation("BlocksReceived", fields: [blockedId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([blockerId, blockedId])
+  @@index([blockedId])
+}
+
+model MemberMute {
+  muterId   String
+  muter     User     @relation("MutesInitiated", fields: [muterId], references: [id], onDelete: Cascade)
+  mutedId   String
+  muted     User     @relation("MutesReceived", fields: [mutedId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([muterId, mutedId])
+}
+
+model SocialConversationMeta {
+  conversationId String          @id
+  conversation   Conversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  kind           String          @default("DIRECT") // DIRECT | GROUP
+  groupId        String?
+  group          CommunityGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  status         String          @default("ACTIVE") // ACTIVE | REQUEST_PENDING | DECLINED
+  initiatorId    String?
+  createdAt      DateTime        @default(now())
+}
+
+model SocialConversationUserState {
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  muted          Boolean      @default(false)
+  archived       Boolean      @default(false)
+  pinned         Boolean      @default(false)
+  mutedUntil     DateTime?
+  clearedAt      DateTime?
+  deletedAt      DateTime?
+  markedUnread   Boolean      @default(false)
+
+  @@id([conversationId, userId])
+}
+
+model ContentReport {
+  id               String           @id @default(cuid())
+  reporterId       String
+  reporter         User             @relation("ContentReportsFiled", fields: [reporterId], references: [id], onDelete: Cascade)
+  targetType       ReportTargetType
+  targetId         String
+  targetAuthorId   String?
+  category         ReportCategory
+  explanation      String?
+  evidenceSnapshot Json?
+  priority         String           @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  assignedAdminId  String?
+  status           ReportStatus     @default(OPEN)
+  reviewedById     String?
+  reviewedBy       User?            @relation("ContentReportsReviewed", fields: [reviewedById], references: [id], onDelete: SetNull)
+  resolutionNote   String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  actions          SocialModerationAction[]
+
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+}
+
+model SocialCallSession {
+  id               String    @id
+  conversationId   String
+  callerId         String
+  calleeId         String
+  callType         String
+  status           String
+  startedAt        DateTime?
+  endedAt          DateTime?
+  durationSeconds  Int?
+  createdAt        DateTime  @default(now())
+
+  @@index([conversationId, createdAt])
+  @@index([calleeId, status])
+}
+
+model SocialModerationAction {
+  id           String                     @id @default(cuid())
+  adminId      String
+  admin        User                       @relation("SocialModerationAdmin", fields: [adminId], references: [id], onDelete: Cascade)
+  reportId     String?
+  report       ContentReport?             @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  targetType   ReportTargetType
+  targetId     String
+  targetUserId String?
+  action       SocialModerationActionType
+  reason       String
+  createdAt    DateTime                   @default(now())
+
+  @@index([targetUserId, createdAt])
+  @@index([createdAt])
+}
+
+model CreatorHubPlatformConfig {
+  id                       String         @id @default("default")
+  creatorHubEnabled        Boolean        @default(true)
+  defaultAccountPrivacy    String         @default("PRIVATE")
+  allowPublicAccounts      Boolean        @default(true)
+  defaultPostAudience      SocialAudience @default(FOLLOWERS)
+  defaultReelAudience      SocialAudience @default(FOLLOWERS)
+  defaultStoryAudience     SocialAudience @default(FOLLOWERS)
+  allowDirectMessaging     Boolean        @default(true)
+  allowGroupMessaging      Boolean        @default(true)
+  allowComments            Boolean        @default(true)
+  allowReactions           Boolean        @default(true)
+  allowStoryReplies        Boolean        @default(true)
+  allowStoryReactions      Boolean        @default(true)
+  allowHashtags            Boolean        @default(true)
+  allowMentions            Boolean        @default(true)
+  allowContentSharing      Boolean        @default(true)
+  allowCommunityCreation   Boolean        @default(true)
+  allowMemberDiscovery     Boolean        @default(true)
+  restrictedHashtags       String[]       @default([])
+  maxImageSizeMb           Int            @default(10)
+  maxVideoSizeMb           Int            @default(50)
+  maxReelDurationSec       Int            @default(90)
+  maxStoryVideoDurationSec Int            @default(30)
+  guidelinesText           String         @default("Respect every member's privacy, boundaries, and personal stories. Zero tolerance for harassment, bullying, hate speech, or non-consensual sharing.")
+  guidelinesStatus         String         @default("PUBLISHED")
+  updatedById              String?
+  updatedAt                DateTime       @updatedAt
+}
+
+model CreatorHubAnnouncement {
+  id          String    @id @default(cuid())
+  title       String
+  message     String
+  audience    String    @default("ALL_MEMBERS") // ALL_MEMBERS | CREATORS | GROUP_OWNERS
+  status      String    @default("DRAFT") // DRAFT | PUBLISHED
+  createdById String
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
 }

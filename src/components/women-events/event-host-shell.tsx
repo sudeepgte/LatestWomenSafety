@@ -17,7 +17,7 @@ export async function EventHostShell({ children }: { children: React.ReactNode }
   const pData = (host?.professionalData as EventHostProfessionalData | null) ?? null;
   const avatarFileId = pData?.visuals?.profilePhotoFileId;
   const avatarUrl = avatarFileId ? `/api/files/${avatarFileId}` : null;
-  const organizationType = pData?.identity?.organizationType?.trim() || "Women Events Host";
+  const organizationType = pData?.identity?.organizationType?.trim() || "Event host";
 
   const isApproved = verification?.status === "APPROVED";
   const lockedHrefs = isApproved ? [] : EVENT_HOST_LOCKED_WHEN_NOT_APPROVED;
@@ -35,6 +35,12 @@ export async function EventHostShell({ children }: { children: React.ReactNode }
       links={allLinks}
       groups={eventHostNavGroups}
       lockedHrefs={lockedHrefs}
+      appearance="events"
+      headerTitle="Event workspace"
+      breadcrumbs={[{ label: "Women Events", href: "/women-events/organizer/dashboard" }]}
+      autoBreadcrumb
+      profileHref="/women-events/organizer/profile-completion"
+      logoutRedirect="/women-events/host/login?signedOut=1"
     >
       {children}
     </DashboardShell>

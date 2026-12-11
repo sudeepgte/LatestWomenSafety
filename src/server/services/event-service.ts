@@ -13,6 +13,7 @@ import { pageMeta, pageParams } from "@/lib/pagination";
 import { encryptSensitive, maskAccountNumber } from "@/lib/secrets";
 import { hmacSha256, signaturesMatch } from "@/lib/signatures";
 import { prisma } from "@/server/database/prisma";
+import type { EventStatus, Prisma } from "@prisma/client";
 import { CACHE_PREFIX, cacheTtl, stableQuery, withCache } from "@/server/redis/cache";
 import { invalidateMarketplace } from "@/server/redis/invalidate";
 import { enqueue } from "@/server/services/job-service";
@@ -374,6 +375,168 @@ export async function acknowledgeHostApprovalPopup(userId: string) {
   return { acknowledged: true };
 }
 
+const HOST_EVENT_STATUSES = new Set<EventStatus>([
+  "DRAFT",
+  "PENDING_REVIEW",
+  "CHANGES_REQUESTED",
+  "REJECTED",
+  "PUBLISHED",
+  "CANCELLED",
+  "COMPLETED",
+]);
+
+const HOST_EVENT_PAGE_SIZES = new Set([5, 10, 20, 50]);
+
+function hostEventDisplayStatus(status: EventStatus, endsAt: Date, now: Date) {
+  if (status === "PUBLISHED" && endsAt.getTime() < now.getTime()) return "COMPLETED";
+  return status;
+}
+
+function hostEventSort(sort: string | null): Prisma.EventOrderByWithRelationInput[] {
+  if (sort === "oldest") return [{ createdAt: "asc" }, { id: "asc" }];
+  if (sort === "start_asc") return [{ startsAt: "asc" }, { id: "asc" }];
+  if (sort === "start_desc") return [{ startsAt: "desc" }, { id: "desc" }];
+  if (sort === "title") return [{ title: "asc" }, { id: "asc" }];
+  return [{ createdAt: "desc" }, { id: "desc" }];
+}
+
+function completedWhere(now: Date): Prisma.EventWhereInput {
+  return {
+    OR: [{ status: "COMPLETED" }, { status: "PUBLISHED", endsAt: { lt: now } }],
+  };
+}
+
+export async function listHostEvents(userId: string, search: URLSearchParams) {
+  const { host } = await requireApprovedEventHost(userId);
+  const now = new Date();
+  const rawPage = Number.parseInt(search.get("page") || "1", 10);
+  const requestedPage = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+  const rawSize = Number.parseInt(search.get("pageSize") || "10", 10);
+  const pageSize = HOST_EVENT_PAGE_SIZES.has(rawSize) ? rawSize : 10;
+  const tab = search.get("tab") || "all";
+  const q = (search.get("q") || "").trim().slice(0, 120);
+  const category = (search.get("category") || "").trim();
+  const mode = (search.get("mode") || "").trim().toUpperCase();
+  const ticket = (search.get("ticket") || "").trim().toUpperCase();
+  const statusParam = (search.get("status") || "").trim().toUpperCase();
+  const sort = search.get("sort") || "newest";
+
+  const shared: Prisma.EventWhereInput[] = [{ hostId: host.id }];
+  if (q) {
+    shared.push({
+      OR: [
+        { title: { contains: q, mode: "insensitive" } },
+        { category: { contains: q, mode: "insensitive" } },
+      ],
+    });
+  }
+  if (category && category.toLowerCase() !== "all" && category.toLowerCase() !== "all categories") {
+    shared.push({ category: { equals: category, mode: "insensitive" } });
+  }
+  if (mode === "IN_PERSON" || mode === "OFFLINE") shared.push({ mode: { in: ["OFFLINE", "IN_PERSON"] } });
+  else if (mode === "ONLINE" || mode === "HYBRID") shared.push({ mode });
+  if (ticket === "PAID") shared.push({ tickets: { some: { priceMinor: { gt: 0 } } } });
+  if (ticket === "FREE") shared.push({ tickets: { none: { priceMinor: { gt: 0 } } } });
+
+  const statusFilter: Prisma.EventWhereInput[] = [];
+  if (tab === "published") statusFilter.push({ status: "PUBLISHED", endsAt: { gte: now } });
+  else if (tab === "pending") statusFilter.push({ status: { in: ["PENDING_REVIEW", "CHANGES_REQUESTED"] } });
+  else if (tab === "drafts") statusFilter.push({ status: "DRAFT" });
+  else if (tab === "completed") statusFilter.push(completedWhere(now));
+  else if (tab === "cancelled") statusFilter.push({ status: "CANCELLED" });
+  else if (HOST_EVENT_STATUSES.has(statusParam as EventStatus)) {
+    if (statusParam === "COMPLETED") statusFilter.push(completedWhere(now));
+    else if (statusParam === "PUBLISHED") statusFilter.push({ status: "PUBLISHED", endsAt: { gte: now } });
+    else statusFilter.push({ status: statusParam as EventStatus });
+  }
+
+  const where: Prisma.EventWhereInput = { AND: [...shared, ...statusFilter] };
+  const countBase: Prisma.EventWhereInput = { AND: shared };
+  const total = await prisma.event.count({ where });
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(requestedPage, pageCount);
+  const skip = (page - 1) * pageSize;
+
+  const [rows, categories, allCount, publishedCount, pendingCount, draftCount, completedCount, cancelledCount] = await Promise.all([
+    prisma.event.findMany({
+      where,
+      include: { tickets: { select: { priceMinor: true } } },
+      orderBy: hostEventSort(sort),
+      skip,
+      take: pageSize,
+    }),
+    prisma.event.findMany({
+      where: { hostId: host.id },
+      distinct: ["category"],
+      select: { category: true },
+      orderBy: { category: "asc" },
+    }),
+    prisma.event.count({ where: countBase }),
+    prisma.event.count({ where: { AND: [countBase, { status: "PUBLISHED", endsAt: { gte: now } }] } }),
+    prisma.event.count({ where: { AND: [countBase, { status: { in: ["PENDING_REVIEW", "CHANGES_REQUESTED"] } }] } }),
+    prisma.event.count({ where: { AND: [countBase, { status: "DRAFT" }] } }),
+    prisma.event.count({ where: { AND: [countBase, completedWhere(now)] } }),
+    prisma.event.count({ where: { AND: [countBase, { status: "CANCELLED" }] } }),
+  ]);
+
+  return {
+    items: rows.map((event) => {
+      const prices = event.tickets.map((ticketRow) => ticketRow.priceMinor);
+      const minPriceMinor = prices.length ? Math.min(...prices) : 0;
+      const paid = prices.some((price) => price > 0);
+      return {
+        id: event.id,
+        title: event.title,
+        category: event.category,
+        startsAt: event.startsAt.toISOString(),
+        endsAt: event.endsAt.toISOString(),
+        mode: event.mode,
+        status: event.status,
+        displayStatus: hostEventDisplayStatus(event.status, event.endsAt, now),
+        coverImage: event.coverImage,
+        reviewNote: event.reviewNote,
+        ticketType: paid ? "PAID" : "FREE",
+        minPriceMinor,
+      };
+    }),
+    categories: categories.map((row) => row.category).filter(Boolean),
+    total,
+    page,
+    pageSize,
+    pageCount,
+    counts: {
+      all: allCount,
+      published: publishedCount,
+      pending: pendingCount,
+      drafts: draftCount,
+      completed: completedCount,
+      cancelled: cancelledCount,
+    },
+  };
+}
+
+export async function listHostRecentEvents(userId: string, search: URLSearchParams) {
+  return listHostEvents(userId, search);
+}
+
+export async function listHostNotifications(userId: string, search: URLSearchParams) {
+  const rawPage = Number.parseInt(search.get("page") || "1", 10);
+  const requestedPage = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+  const rawSize = Number.parseInt(search.get("pageSize") || "10", 10);
+  const pageSize = HOST_EVENT_PAGE_SIZES.has(rawSize) ? rawSize : 10;
+  const where = { userId, archivedAt: null };
+  const total = await prisma.notification.count({ where });
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(requestedPage, pageCount);
+  const items = await prisma.notification.findMany({
+    where,
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    skip: (page - 1) * pageSize,
+    take: pageSize,
+  });
+  return { items, total, page, pageSize, pageCount };
+}
+
 export async function hostDashboardData(userId: string) {
   const [host, verification, recentNotifications] = await Promise.all([
     prisma.eventHostProfile.findUnique({ where: { userId } }),
@@ -384,7 +547,7 @@ export async function hostDashboardData(userId: string) {
     prisma.notification.findMany({
       where: { userId, archivedAt: null },
       orderBy: { createdAt: "desc" },
-      take: 6,
+      take: 40,
     }),
   ]);
 

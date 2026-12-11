@@ -1,6 +1,5 @@
 /** Paths the Flutter app still calls that are outside the approved mobile release. */
 const DEFERRED_ROOTS = new Set([
-  "sos",
   "buddy",
   "journey",
   "reminders",
@@ -27,8 +26,8 @@ export function isDeferredMobilePath(path: string[]) {
 
 export function deferredMessage(path: string[]) {
   const root = path[0] || "";
-  if (root === "sos" || root === "journey" || root === "buddy" || root === "danger-points") {
-    return "Emergency safety tools are preserved in the app but are not active in this release. If you are in danger, use your phone's emergency dialer.";
+  if (root === "journey" || root === "buddy" || root === "danger-points") {
+    return "This safety tool is preserved in the app but is not active in this release. If you are in danger, use SOS or your phone's emergency dialer.";
   }
   if (root === "investor" && (path[1] === "subscribe" || path.includes("create-order") || path.includes("verify-payment") || path.includes("withdraw"))) {
     return "Live investments, withdrawals, and direct investor payments are not enabled. Use Express Interest so an administrator can review it.";

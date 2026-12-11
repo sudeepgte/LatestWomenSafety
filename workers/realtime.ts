@@ -134,7 +134,19 @@ io.on("connection", (socket) => {
     });
   });
 
-  // WebRTC Call Signaling
+  async function authorizedCallPeer(callId: string, targetUserId: string) {
+    if (!callId || !targetUserId) return null;
+    const call = await prisma.socialCallSession.findUnique({ where: { id: callId } });
+    if (!call) return null;
+    const participant = call.callerId === userId || call.calleeId === userId;
+    const targetIsPeer = call.callerId === targetUserId || call.calleeId === targetUserId;
+    if (!participant || !targetIsPeer || targetUserId === userId) return null;
+    if (["ENDED", "DECLINED", "MISSED", "FAILED", "BUSY"].includes(call.status) && call.status !== "RINGING") {
+      if (!["RINGING", "CONNECTING", "CONNECTED"].includes(call.status)) return null;
+    }
+    return call;
+  }
+
   socket.on(
     "call:initiate",
     async (data: {
@@ -146,10 +158,9 @@ io.on("connection", (socket) => {
       callerAvatarFileId?: string | null;
     }) => {
       if (!data?.callId || !data?.conversationId || !data?.targetUserId) return;
-      const okCaller = await isConversationParticipant(data.conversationId, userId);
-      const okCallee = await isConversationParticipant(data.conversationId, data.targetUserId);
-      if (!okCaller || !okCallee) {
-        socket.emit("call:error", { callId: data.callId, message: "Not authorized for this conversation." });
+      const call = await authorizedCallPeer(data.callId, data.targetUserId);
+      if (!call || call.callerId !== userId || call.conversationId !== data.conversationId) {
+        socket.emit("call:error", { callId: data.callId, message: "Not authorized for this call." });
         return;
       }
       const targetOnline = (onlineSockets.get(data.targetUserId)?.size ?? 0) > 0;
@@ -168,43 +179,45 @@ io.on("connection", (socket) => {
     },
   );
 
-  socket.on("call:accept", (data: { callId: string; targetUserId: string }) => {
-    if (!data?.callId || !data?.targetUserId) return;
+  socket.on("call:accept", async (data: { callId: string; targetUserId: string }) => {
+    if (!(await authorizedCallPeer(data?.callId, data?.targetUserId))) return;
     io.to(`user:${data.targetUserId}`).emit("call:accepted", { callId: data.callId, byUserId: userId });
   });
 
-  socket.on("call:decline", (data: { callId: string; targetUserId: string }) => {
-    if (!data?.callId || !data?.targetUserId) return;
+  socket.on("call:decline", async (data: { callId: string; targetUserId: string }) => {
+    if (!(await authorizedCallPeer(data?.callId, data?.targetUserId))) return;
     io.to(`user:${data.targetUserId}`).emit("call:declined", { callId: data.callId, byUserId: userId });
   });
 
-  socket.on("call:cancel", (data: { callId: string; targetUserId: string }) => {
-    if (!data?.callId || !data?.targetUserId) return;
+  socket.on("call:cancel", async (data: { callId: string; targetUserId: string }) => {
+    if (!(await authorizedCallPeer(data?.callId, data?.targetUserId))) return;
     io.to(`user:${data.targetUserId}`).emit("call:cancelled", { callId: data.callId, byUserId: userId });
   });
 
-  socket.on("call:busy", (data: { callId: string; targetUserId: string }) => {
-    if (!data?.callId || !data?.targetUserId) return;
+  socket.on("call:busy", async (data: { callId: string; targetUserId: string }) => {
+    if (!(await authorizedCallPeer(data?.callId, data?.targetUserId))) return;
     io.to(`user:${data.targetUserId}`).emit("call:busy", { callId: data.callId, byUserId: userId });
   });
 
-  socket.on("call:end", (data: { callId: string; targetUserId: string }) => {
-    if (!data?.callId || !data?.targetUserId) return;
-    io.to(`user:${data.targetUserId}`).emit("call:ended", { callId: data.callId, byUserId: userId });
+  socket.on("call:end", async (data: { callId: string; targetUserId: string }) => {
+    const call = await prisma.socialCallSession.findUnique({ where: { id: data?.callId || "" } });
+    if (!call || (call.callerId !== userId && call.calleeId !== userId)) return;
+    const peer = call.callerId === userId ? call.calleeId : call.callerId;
+    io.to(`user:${peer}`).emit("call:ended", { callId: data.callId, byUserId: userId });
   });
 
-  socket.on("webrtc:offer", (data: { callId: string; targetUserId: string; sdp: unknown }) => {
-    if (!data?.callId || !data?.targetUserId || !data?.sdp) return;
+  socket.on("webrtc:offer", async (data: { callId: string; targetUserId: string; sdp: unknown }) => {
+    if (!data?.sdp || !(await authorizedCallPeer(data.callId, data.targetUserId))) return;
     io.to(`user:${data.targetUserId}`).emit("webrtc:offer", { callId: data.callId, fromUserId: userId, sdp: data.sdp });
   });
 
-  socket.on("webrtc:answer", (data: { callId: string; targetUserId: string; sdp: unknown }) => {
-    if (!data?.callId || !data?.targetUserId || !data?.sdp) return;
+  socket.on("webrtc:answer", async (data: { callId: string; targetUserId: string; sdp: unknown }) => {
+    if (!data?.sdp || !(await authorizedCallPeer(data.callId, data.targetUserId))) return;
     io.to(`user:${data.targetUserId}`).emit("webrtc:answer", { callId: data.callId, fromUserId: userId, sdp: data.sdp });
   });
 
-  socket.on("webrtc:ice-candidate", (data: { callId: string; targetUserId: string; candidate: unknown }) => {
-    if (!data?.callId || !data?.targetUserId || !data?.candidate) return;
+  socket.on("webrtc:ice-candidate", async (data: { callId: string; targetUserId: string; candidate: unknown }) => {
+    if (!data?.candidate || !(await authorizedCallPeer(data.callId, data.targetUserId))) return;
     io.to(`user:${data.targetUserId}`).emit("webrtc:ice-candidate", {
       callId: data.callId,
       fromUserId: userId,
@@ -230,6 +243,8 @@ subscribeUserEvents((userId, event) => {
   io.to(`user:${userId}`).emit("update", event);
   if (event.kind === "chat_message") {
     io.to(`user:${userId}`).emit("chat:message", event.payload);
+  } else if (event.kind === "call_signal") {
+    io.to(`user:${userId}`).emit("call:signal", event);
   } else if (event.kind === "chat_read") {
     io.to(`user:${userId}`).emit("chat:read", {
       conversationId: event.conversationId,

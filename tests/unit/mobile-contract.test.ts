@@ -18,11 +18,12 @@ describe("mobile contract", () => {
     expect(isMobileClient(new Request("http://localhost:3000/api/auth/health"))).toBe(false);
   });
 
-  it("keeps SOS and legacy modules deferred", () => {
-    expect(isDeferredMobilePath(["sos", "trigger"])).toBe(true);
+  it("enables SOS while keeping legacy modules deferred", () => {
+    expect(isDeferredMobilePath(["sos", "trigger"])).toBe(false);
+    expect(isDeferredMobilePath(["buddy"])).toBe(true);
     expect(isDeferredMobilePath(["marketplace", "jobs", "login"])).toBe(true);
     expect(isDeferredMobilePath(["doctors"])).toBe(false);
-    expect(deferredMessage(["sos", "trigger"])).toMatch(/emergency dialer/i);
+    expect(deferredMessage(["journey"])).toMatch(/emergency dialer/i);
   });
 
   it("parses Flutter appointment times as India local time", () => {

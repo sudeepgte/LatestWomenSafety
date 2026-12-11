@@ -15,6 +15,7 @@ const MODULE_ROLE: Record<ModuleKey, UserRole> = {
   EVENTS: "EVENT_HOST",
   ENTREPRENEURS: "ENTREPRENEUR",
   INVESTORS: "INVESTOR",
+  CREATOR_HUB: "MEMBER",
 };
 
 export async function adminOverview() {

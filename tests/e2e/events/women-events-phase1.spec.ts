@@ -255,7 +255,7 @@ test.describe.serial("Women Events Module - Phase 1 End-to-End", () => {
     await page.locator("textarea").fill(
       "Hands-on self-defense training, situational awareness drills, and legal rights briefing for working women and students.",
     );
-    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
 
     // Step 2: Date & Location (future date)
     const futureDate = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -267,10 +267,10 @@ test.describe.serial("Women Events Module - Phase 1 End-to-End", () => {
     await page.locator("#event-city").click();
     await page.locator('input[placeholder="Search city or district..."]').fill("Mumbai");
     await page.getByRole("option", { name: "Mumbai", exact: true }).click();
-    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
 
     // Step 3: Fee & Capacity
-    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
 
     // Step 4: Banner & Save Draft
     await page.locator('input[type="file"]').setInputFiles({ name: "banner.png", mimeType: "image/png", buffer: TINY_PNG });

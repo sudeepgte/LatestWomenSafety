@@ -1,0 +1,15 @@
+{
+  "cookies": [
+    {
+      "name": "fdf_session_member",
+      "value": "N4OfmrRrhg5W5PskScIRWaEJ6YQTiRKTfKmjL99XkQk",
+      "domain": "localhost",
+      "path": "/",
+      "expires": 1797499827.795539,
+      "httpOnly": true,
+      "secure": false,
+      "sameSite": "Lax"
+    }
+  ],
+  "origins": []
+}

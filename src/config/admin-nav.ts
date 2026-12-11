@@ -12,6 +12,8 @@ import {
   Users,
   Wallet,
   Settings,
+  ShieldAlert,
+  Sparkle,
 } from "lucide-react";
 
 export interface AdminChildNavItem {
@@ -200,6 +202,20 @@ export const ADMIN_NAVIGATION: AdminNavSection[] = [
           { id: "funding-reports", label: "Funding Reports & Logs", href: "/admin/funding-reports" },
         ],
       },
+      {
+        id: "creator-hub",
+        label: "Creator Hub",
+        icon: Sparkle,
+        badgeKey: "openCreatorReports",
+        children: [
+          { id: "creator-hub-overview", label: "Overview", href: "/admin/creator-hub-overview" },
+          { id: "creator-hub-reports", label: "Moderation Queue", href: "/admin/creator-hub-reports", badgeKey: "openCreatorReports" },
+          { id: "creator-hub-content", label: "Posts & Reels", href: "/admin/creator-hub-content" },
+          { id: "creator-hub-groups", label: "Community Groups", href: "/admin/creator-hub-groups" },
+          { id: "creator-hub-restricted", label: "Restricted Accounts", href: "/admin/creator-hub-restricted" },
+          { id: "creator-hub-history", label: "Moderation History", href: "/admin/creator-hub-history" },
+        ],
+      },
     ],
   },
   {
@@ -222,6 +238,12 @@ export const ADMIN_NAVIGATION: AdminNavSection[] = [
           { id: "transactions", label: "Transactions", href: "/admin/transactions" },
           { id: "commission-management", label: "Commission Management", href: "/admin/commission-management" },
         ],
+      },
+      {
+        id: "safety-sos",
+        label: "Safety & SOS",
+        icon: ShieldAlert,
+        href: "/admin/sos",
       },
       {
         id: "system-management",

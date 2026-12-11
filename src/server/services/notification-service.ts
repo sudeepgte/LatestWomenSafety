@@ -11,6 +11,8 @@ const ALWAYS_IN_APP = new Set<NotificationType>([
   "PAYMENT_SUCCESS",
   "PAYMENT_FAILED",
   "REFUND",
+  "SOS_ALERT",
+  "SOS_UPDATE",
 ]);
 
 export async function notify(input: {

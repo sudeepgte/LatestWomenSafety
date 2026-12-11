@@ -3,6 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { AppError } from "@/lib/errors";
 import { prisma } from "@/server/database/prisma";
+import { audit } from "@/server/services/audit-service";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const ALLOWED = new Map<string, string[]>([
@@ -25,9 +26,51 @@ const AUDIO_MIMES = new Map<string, string[]>([
   ["audio/mpeg", ["ID3", "\u00ff\u00fb", "\u00ff\u00f3", "\u00ff\u00f2"]],
 ]);
 
+const SOS_PROOF_MIMES = new Set([
+  "video/mp4",
+  "video/webm",
+  "audio/mp4",
+  "audio/m4a",
+  "audio/x-m4a",
+  "audio/aac",
+  "audio/mpeg",
+  "audio/webm",
+  "audio/ogg",
+  "audio/wav",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+
+const VIDEO_MIMES = new Map<string, string[]>([
+  ["video/mp4", ["ftyp"]],
+  ["video/quicktime", ["ftyp"]],
+  ["video/webm", ["\u001a\u0045\u00df\u00a3"]],
+]);
+
+const CREATOR_HUB_IMAGE_PURPOSES = new Set([
+  "creator_hub_image",
+  "creator_hub_avatar",
+  "creator_hub_cover",
+  "creator_hub_group_media",
+]);
+
+const CREATOR_HUB_VIDEO_PURPOSES = new Set(["creator_hub_video"]);
+
 function maxBytesForPurpose(purpose?: string): number {
-  if (purpose === "entrepreneur_pitch_deck") return 50 * 1024 * 1024;
-  if (purpose === "entrepreneur_logo" || purpose === "entrepreneur_showcase" || purpose === "chat_attachment" || purpose === "chat_voice") {
+  if (purpose === "entrepreneur_pitch_deck" || purpose === "creator_hub_video") return 50 * 1024 * 1024;
+  if (purpose === "sos_proof") return 25 * 1024 * 1024;
+  if (
+    purpose === "entrepreneur_logo" ||
+    purpose === "entrepreneur_showcase" ||
+    purpose === "chat_attachment" ||
+    purpose === "chat_voice" ||
+    purpose === "creator_hub_image" ||
+    purpose === "creator_hub_avatar" ||
+    purpose === "creator_hub_cover" ||
+    purpose === "creator_hub_group_media" ||
+    purpose === "creator_hub_chat_media"
+  ) {
     return 10 * 1024 * 1024;
   }
   return MAX_BYTES;
@@ -64,30 +107,53 @@ export function assertUpload(bytes: Buffer, mimeType: string, fileName: string, 
     (purpose === "entrepreneur_logo" ||
       purpose === "entrepreneur_showcase" ||
       purpose === "doctor_gallery" ||
-      purpose === "lawyer_gallery") &&
+      purpose === "lawyer_gallery" ||
+      (purpose && CREATOR_HUB_IMAGE_PURPOSES.has(purpose))) &&
     mimeType !== "image/jpeg" &&
     mimeType !== "image/png" &&
     mimeType !== "image/webp"
   ) {
     throw new AppError("Upload a JPG, PNG, or WEBP image.", 400, "INVALID_FILE");
   }
+  if (purpose === "sos_proof") {
+    if (!SOS_PROOF_MIMES.has(baseMime)) {
+      throw new AppError("Unsupported SOS evidence file format.", 400, "INVALID_FILE");
+    }
+    const isIsoBmff = baseMime === "video/mp4" || baseMime === "audio/mp4" || baseMime === "audio/m4a" || baseMime === "audio/x-m4a";
+    if (isIsoBmff) {
+      const boxType = bytes.subarray(4, 8).toString("latin1");
+      if (boxType !== "ftyp" && boxType !== "mdat" && boxType !== "moov") {
+        throw new AppError("The SOS media file contents do not match its type.", 400, "INVALID_FILE");
+      }
+    }
+    return;
+  }
+  if (purpose && CREATOR_HUB_VIDEO_PURPOSES.has(purpose) && !VIDEO_MIMES.has(baseMime)) {
+    throw new AppError("Upload an MP4, MOV, or WEBM video.", 400, "INVALID_FILE");
+  }
   const signatures =
     ALLOWED.get(baseMime) ??
     (purpose === "entrepreneur_pitch_deck" ? PPT_MIMES.get(baseMime) : undefined) ??
-    (purpose === "chat_voice" ? AUDIO_MIMES.get(baseMime) : undefined);
+    (purpose === "chat_voice" ? AUDIO_MIMES.get(baseMime) : undefined) ??
+    ((purpose && (CREATOR_HUB_VIDEO_PURPOSES.has(purpose) || purpose === "creator_hub_chat_media"))
+      ? VIDEO_MIMES.get(baseMime) ?? (purpose === "creator_hub_chat_media" ? AUDIO_MIMES.get(baseMime) : undefined)
+      : undefined);
   if (!signatures) {
     throw new AppError(
       purpose === "entrepreneur_pitch_deck"
         ? "Upload a PDF, PPT, PPTX, JPG, PNG, or WEBP file."
         : purpose === "chat_voice"
           ? "Unsupported audio format."
-          : "Upload a PDF, JPEG, or PNG file.",
+          : purpose && CREATOR_HUB_VIDEO_PURPOSES.has(purpose)
+            ? "Upload an MP4, MOV, or WEBM video."
+            : "Upload a PDF, JPEG, or PNG file.",
       400,
       "INVALID_FILE",
     );
   }
   const header = bytes.subarray(0, 16).toString("latin1");
-  if (!signatures.some((signature) => header.startsWith(signature))) {
+  const isFtypVideo = (baseMime === "video/mp4" || baseMime === "video/quicktime") && header.slice(4, 8) === "ftyp";
+  if (!isFtypVideo && !signatures.some((signature) => header.startsWith(signature))) {
     throw new AppError("The file contents do not match its type.", 400, "INVALID_FILE");
   }
   if (mimeType === "image/webp" && !bytes.subarray(0, 16).toString("latin1").includes("WEBP")) {
@@ -162,7 +228,18 @@ export async function getOwnedFile(fileId: string, userId: string, allowAdmin: b
   const file = await prisma.uploadedFile.findUnique({ where: { id: fileId } });
   if (!file) throw new AppError("File not found.", 404, "NOT_FOUND");
   if (file.visibility === "PUBLIC") return file;
-  if (file.ownerId === userId || allowAdmin) return file;
+  if (file.ownerId === userId) return file;
+  if (allowAdmin) {
+    if (file.purpose === "sos_proof") {
+      await audit({
+        actorId: userId,
+        action: "ADMIN_SOS_EVIDENCE_ACCESSED",
+        resourceType: "UploadedFile",
+        resourceId: file.id,
+      });
+    }
+    return file;
+  }
 
   // Check verification document ownership
   const sharedDocument = await prisma.verificationDocument.findFirst({

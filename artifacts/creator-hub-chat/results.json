@@ -1,0 +1,172 @@
+[
+  {
+    "name": "login three QA members",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "start direct conversation",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "send message",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "receive message without refresh",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "typing indicator",
+    "status": "pass",
+    "detail": "visible"
+  },
+  {
+    "name": "emoji insertion",
+    "status": "pass",
+    "detail": "😂"
+  },
+  {
+    "name": "message reaction",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "reply to message",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "edit message",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "forward dialog",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "forward message",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "delete for me",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "delete for me stays visible to recipient",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "unsend message",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "voice message",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "mute conversation",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "conversation search",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "outgoing voice call UI",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "incoming voice call",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "voice call connection",
+    "status": "pass",
+    "detail": "Connected"
+  },
+  {
+    "name": "incoming video call",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "video call connection",
+    "status": "fail",
+    "detail": "connected=0 videos=0 remote=false"
+  },
+  {
+    "name": "create group",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "send group message",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "group details",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "accept group invitation",
+    "status": "pass",
+    "detail": "1 accepted"
+  },
+  {
+    "name": "group visible to invited member",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "receive group message",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "unauthorized member cannot see group before invite",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "mobile inbox overflow",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "overflow 320",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "overflow 360",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "overflow 375",
+    "status": "pass",
+    "detail": ""
+  },
+  {
+    "name": "browser run",
+    "status": "fail",
+    "detail": "page.waitForTimeout: Target page, context or browser has been closed\n    at C:\\Users\\user\\Desktop\\WomenSafety\\scripts\\chat-qa-browser.mjs:364:18"
+  }
+]

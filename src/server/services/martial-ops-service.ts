@@ -1043,7 +1043,7 @@ export async function myMartialEnrollments(memberId: string) {
     where: { memberId },
     include: {
       batch: { include: { program: { include: { centre: true } }, instructor: true } },
-      beltProgress: true,
+      beltProgress: { orderBy: { awardedAt: "desc" } },
       certificates: true,
       exams: { orderBy: { examDate: "desc" } },
       attendanceMarks: { orderBy: { occurrenceDate: "desc" } },
@@ -1109,7 +1109,18 @@ export async function myMartialEnrollments(memberId: string) {
           notes: m.notes,
         })),
       },
-      exams: row.exams.map((exam) => ({ id: exam.id, discipline: exam.discipline, targetRank: exam.targetRank, examDate: exam.examDate, status: exam.status, overallScore: exam.overallScore, feedback: exam.feedback, promoted: exam.promoted })),
+      exams: row.exams.map((exam) => ({
+        id: exam.id,
+        discipline: exam.discipline,
+        currentRank: exam.currentRank,
+        targetRank: exam.targetRank,
+        examDate: exam.examDate,
+        examinerName: exam.examinerName,
+        status: exam.status,
+        overallScore: exam.overallScore,
+        feedback: exam.feedback,
+        promoted: exam.promoted,
+      })),
       certificates: row.certificates.map((item) => ({ id: item.id, reference: item.reference, rank: item.rank, discipline: item.discipline, fileId: item.fileId, issuedAt: item.issuedAt })),
       beltProgress: row.beltProgress,
       canPay: row.applicationStatus === "APPROVED" && row.status === "PENDING_PAYMENT" && !row.trial,
@@ -1176,36 +1187,67 @@ export async function getCentreStudent(ownerId: string, enrollmentId: string) {
       member: { include: { memberProfile: true } },
       batch: { include: { program: { include: { centre: true } }, instructor: true, enrollments: true } },
       paymentOrder: true,
+      beltProgress: { orderBy: { awardedAt: "desc" } },
+      attendanceMarks: { select: { status: true } },
     },
   });
   if (!row) throw new AppError("Application not found.", 404, "NOT_FOUND");
   const snap = (row.snapshot && typeof row.snapshot === "object" ? row.snapshot : {}) as Record<string, string>;
   const held = row.batch.enrollments.filter((item) => ACTIVE_ENROLLMENT.includes(item.status as (typeof ACTIVE_ENROLLMENT)[number]) || (item.applicationStatus === "APPROVED" && item.status === "PENDING_PAYMENT")).length;
+  const mp = row.member.memberProfile;
+  const recordedMarks = row.attendanceMarks.length;
+  const presentMarks = row.attendanceMarks.filter((m) => m.status === "PRESENT" || m.status === "LATE").length;
   return {
     id: row.id,
     reference: row.reference,
     applicationStatus: row.applicationStatus,
     enrollmentStatus: row.status,
-    paymentStatus: row.paymentOrder?.status || "UNPAID",
+    paymentStatus: row.paymentOrder?.status || (row.trial ? "TRIAL" : row.paidAt ? "PAID" : "UNPAID"),
     amountMinor: row.amountMinor,
+    paidAt: row.paidAt,
+    createdAt: row.createdAt,
     rejectionReason: row.rejectionReason,
     proposedStart: row.proposedStart,
+    slotTime: snap.slotTime || `${formatClock(row.batch.startMinute)}–${formatClock(row.batch.endMinute)}`,
     trial: row.trial,
+    currentRank: row.currentRank,
     student: {
+      id: row.member.id,
       name: row.member.name,
       email: row.member.email,
       phone: row.member.phone,
-      dateOfBirth: row.member.memberProfile?.dateOfBirth,
-      gender: row.member.memberProfile?.gender,
-      address: row.member.memberProfile?.mapAddress,
-      emergencyName: snap.emergencyName,
-      emergencyPhone: snap.emergencyPhone,
+      emailVerified: row.member.emailVerified,
+      phoneVerified: row.member.phoneVerified,
+      accountStatus: row.member.status,
+      memberSince: row.member.createdAt,
+      dateOfBirth: mp?.dateOfBirth ?? null,
+      gender: mp?.gender ?? null,
+      city: mp?.city ?? null,
+      address: mp?.mapAddress ?? null,
+      bio: mp?.bio ?? null,
+      avatarKey: mp?.avatarKey ?? null,
+      profileCompleted: mp?.profileCompleted ?? false,
+      emergencyName: snap.emergencyName || mp?.emergencyName || null,
+      emergencyPhone: snap.emergencyPhone || mp?.emergencyPhone || null,
+      emergencyRelationship: mp?.emergencyRelationship ?? null,
+      emergencyLocation: mp?.emergencyLocation ?? null,
     },
     batch: serializeBatch(row.batch),
     seatsRemaining: Math.max(0, row.batch.capacity - held),
     goals: { experience: snap.experience, skillLevel: snap.skillLevel, goal: snap.goal, motivation: snap.motivation },
     health: { medical: snap.medical, allergies: snap.allergies, injuryNotes: snap.injuryNotes },
     fees: batchMoney(row.batch),
+    beltProgress: row.beltProgress.map((bp) => ({
+      id: bp.id,
+      belt: bp.belt,
+      notes: bp.notes,
+      awardedAt: bp.awardedAt,
+    })),
+    attendance: {
+      recorded: recordedMarks,
+      present: presentMarks,
+      rate: recordedMarks ? Math.round((presentMarks / recordedMarks) * 100) : null,
+    },
   };
 }
 
@@ -2059,6 +2101,66 @@ export async function promoteExam(ownerId: string, examId: string) {
     console.error("[martial] promoteExam audit failed:", err),
   );
   return certificate;
+}
+
+export async function assignBelt(
+  ownerId: string,
+  input: { enrollmentId: string; discipline: string; targetRank: string; notes?: string; examinerName?: string },
+) {
+  await assertCentreOperational(ownerId);
+  const enrollment = await prisma.enrollment.findFirst({
+    where: {
+      id: input.enrollmentId,
+      status: { in: [...ACTIVE_ENROLLMENT] },
+      batch: { program: { centre: { ownerId } } },
+    },
+    include: {
+      member: { select: { id: true, name: true } },
+      batch: { include: { program: { include: { centre: true } } } },
+    },
+  });
+  if (!enrollment) throw new AppError("Choose an eligible trainee.", 404, "NOT_FOUND");
+  const ranks = ranksFor(input.discipline);
+  if (!ranks.includes(input.targetRank)) {
+    throw new AppError("Choose a rank that belongs to this discipline.", 400, "VALIDATION_ERROR");
+  }
+  const centre = enrollment.batch.program.centre;
+  const noteParts = [
+    input.notes?.trim() || "",
+    input.examinerName?.trim() ? `Assigned by ${input.examinerName.trim()}` : "",
+  ].filter(Boolean);
+  const noteText = noteParts.join(" · ") || `Assigned by ${centre.name}`;
+
+  const progress = await prisma.$transaction(async (tx) => {
+    await tx.enrollment.update({
+      where: { id: enrollment.id },
+      data: { currentRank: input.targetRank },
+    });
+    return tx.beltProgress.create({
+      data: {
+        enrollmentId: enrollment.id,
+        belt: input.targetRank,
+        notes: noteText,
+      },
+    });
+  });
+
+  await notify({
+    userId: enrollment.memberId,
+    type: "APPROVED",
+    title: "Belt assigned",
+    body: `${centre.name} assigned ${input.targetRank} (${input.discipline}) to your profile.`,
+    href: "/centres/my-enrollments?tab=grading",
+  }).catch((err) => console.error("[martial] assignBelt notify failed:", err));
+  await audit({
+    actorId: ownerId,
+    action: "BELT_ASSIGNED",
+    resourceType: "BeltProgress",
+    resourceId: progress.id,
+    metadata: { enrollmentId: enrollment.id, belt: input.targetRank, discipline: input.discipline },
+  }).catch((err) => console.error("[martial] assignBelt audit failed:", err));
+
+  return { enrollmentId: enrollment.id, currentRank: input.targetRank, progress };
 }
 
 export async function listExams(ownerId: string) {

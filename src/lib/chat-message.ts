@@ -12,11 +12,20 @@ export type ChatCallPayload = {
   durationSeconds?: number;
 };
 
+export type ChatSharedContentPayload = {
+  postId: string;
+  contentType: "POST" | "REEL" | "STORY";
+  creatorName: string;
+  captionPreview: string;
+  thumbnailFileId?: string | null;
+};
+
 export type ParsedChatMessage =
   | { kind: "TEXT"; text: string }
   | { kind: "ATTACHMENT"; text: string; attachment: ChatAttachmentPayload }
   | { kind: "VOICE"; text: string; attachment: ChatAttachmentPayload; durationSeconds: number }
-  | { kind: "CALL"; text: string; call: ChatCallPayload };
+  | { kind: "CALL"; text: string; call: ChatCallPayload }
+  | { kind: "SHARED_CONTENT"; text: string; shared: ChatSharedContentPayload };
 
 const PREFIX = "__FDF_MSG__:";
 
@@ -45,5 +54,8 @@ export function messagePreviewText(raw: string): string {
   if (parsed.kind === "ATTACHMENT") return `Attachment: ${parsed.attachment.fileName}`;
   if (parsed.kind === "VOICE") return `Voice message (${parsed.durationSeconds}s)`;
   if (parsed.kind === "CALL") return parsed.text;
+  if (parsed.kind === "SHARED_CONTENT") {
+    return `Shared ${parsed.shared.contentType === "REEL" ? "a reel" : "a post"} by ${parsed.shared.creatorName}`;
+  }
   return parsed.text;
 }

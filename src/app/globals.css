@@ -100,6 +100,23 @@ input:focus, select:focus, textarea:focus {
   border-color: var(--primary-button);
   box-shadow: 0 0 0 3px var(--rose-light);
 }
+textarea.story-canvas-input,
+textarea.story-canvas-input:focus,
+textarea.caption-bare-textarea,
+textarea.caption-bare-textarea:focus {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+  min-height: 0 !important;
+}
+input.story-reply-input,
+input.story-reply-input:focus {
+  background: rgba(255, 255, 255, 0.12) !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+  box-shadow: none !important;
+  color: #ffffff !important;
+}
 label { color: var(--navy); font-weight: 600; }
 
 a.bg-brand, button.bg-brand {
