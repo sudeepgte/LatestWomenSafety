@@ -7,6 +7,7 @@ import {
   adminOverview,
   archiveInstructor,
   assertCentreOperational,
+  assignBelt,
   attendanceHistory,
   centreFinance,
   centreSummary,
@@ -233,6 +234,17 @@ export async function handleMartialApi(request: Request, path: string[], method:
       targetRank: z.string(),
       examDate: z.string(),
       examinerName: z.string().optional(),
+    })));
+  }
+  if (key === "POST martial-arts/centre/grading/assign") {
+    const user = await requireUser(["MARTIAL_ARTS_CENTRE"]);
+    await assertCentreOperational(user.id);
+    return assignBelt(user.id, await readJson(request, z.object({
+      enrollmentId: z.string(),
+      discipline: z.string(),
+      targetRank: z.string(),
+      notes: z.string().max(400).optional(),
+      examinerName: z.string().max(120).optional(),
     })));
   }
   if (a === "martial-arts" && b === "centre" && c === "grading" && d && method === "POST") {
