@@ -34,6 +34,18 @@ export default async function Page({
         ...item,
         paidAt: item.paidAt ? item.paidAt.toISOString() : null,
         proposedStart: item.proposedStart ? item.proposedStart.toISOString().slice(0, 10) : null,
+        exams: item.exams.map((exam) => ({
+          ...exam,
+          examDate: exam.examDate ? exam.examDate.toISOString() : null,
+        })),
+        certificates: item.certificates.map((cert) => ({
+          ...cert,
+          issuedAt: cert.issuedAt ? cert.issuedAt.toISOString() : null,
+        })),
+        beltProgress: item.beltProgress.map((bp) => ({
+          ...bp,
+          awardedAt: bp.awardedAt ? bp.awardedAt.toISOString() : null,
+        })),
       }))}
       initialBatches={available.batches}
       initialComplaints={complaints.map((c) => ({

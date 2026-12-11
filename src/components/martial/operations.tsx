@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import {
   AlertCircle,
@@ -970,11 +971,62 @@ export function StudentBoard() {
   );
 }
 
+function formatProfileDate(value: unknown) {
+  if (!value) return "Not provided";
+  const d = new Date(String(value));
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toISOString().slice(0, 10);
+}
+
+function calcAgeFromDob(value: unknown) {
+  if (!value) return null;
+  const dob = new Date(String(value));
+  if (Number.isNaN(dob.getTime())) return null;
+  const diff = Date.now() - dob.getTime();
+  const age = Math.floor(diff / (365.25 * 24 * 60 * 60 * 1000));
+  return age >= 0 && age < 120 ? age : null;
+}
+
 function ReviewDrawer({ data, reason, setReason, onClose, onDone }: { data: Record<string, unknown>; reason: string; setReason: (value: string) => void; onClose: () => void; onDone: () => Promise<void> }) {
   const id = String(data.id);
-  const student = data.student as { name: string; email: string; phone: string | null };
-  const goals = data.goals as Record<string, string>;
-  const health = data.health as Record<string, string>;
+  const student = (data.student || {}) as {
+    name: string;
+    email: string;
+    phone: string | null;
+    emailVerified?: boolean;
+    phoneVerified?: boolean;
+    accountStatus?: string;
+    memberSince?: string | null;
+    dateOfBirth?: string | null;
+    gender?: string | null;
+    city?: string | null;
+    address?: string | null;
+    bio?: string | null;
+    profileCompleted?: boolean;
+    emergencyName?: string | null;
+    emergencyPhone?: string | null;
+    emergencyRelationship?: string | null;
+    emergencyLocation?: string | null;
+  };
+  const batch = (data.batch || {}) as {
+    name?: string;
+    discipline?: string;
+    trainingMode?: string;
+    instructorName?: string;
+    days?: string[];
+  };
+  const goals = (data.goals || {}) as Record<string, string | undefined>;
+  const health = (data.health || {}) as Record<string, string | undefined>;
+  const beltProgress = (Array.isArray(data.beltProgress) ? data.beltProgress : []) as Array<{
+    id: string;
+    belt: string;
+    notes: string | null;
+    awardedAt: string;
+  }>;
+  const attendance = (data.attendance || null) as { recorded: number; present: number; rate: number | null } | null;
+  const age = calcAgeFromDob(student.dateOfBirth);
+  const appStatus = String(data.applicationStatus || "");
+  const enrollStatus = String(data.enrollmentStatus || "");
   const [busy, setBusy] = useState(false);
   const [drawerError, setDrawerError] = useState("");
 
@@ -995,26 +1047,258 @@ function ReviewDrawer({ data, reason, setReason, onClose, onDone }: { data: Reco
       setBusy(false);
     }
   }
+
   return (
-    <div className="fixed inset-0 z-50 grid justify-end bg-[#0f172a]/40">
-      <aside className="h-full w-full max-w-lg overflow-y-auto bg-white p-6 shadow-xl">
-        <h2 className="text-xl font-bold text-[#0f172a]">{student.name}</h2>
-        <p className="text-sm text-[#64748b]">{student.email} · {student.phone || "No phone"}</p>
-        {drawerError ? (
-          <div role="alert" className="mt-3 rounded-xl border border-[#fecdd3] bg-[#fff1f2] p-3 text-xs font-semibold text-[#e11d48]">
-            {drawerError}
+    <div className="fixed inset-0 z-50 flex justify-end bg-[#0f172a]/40 backdrop-blur-[1px]">
+      <aside className="flex h-dvh max-h-dvh w-full max-w-xl flex-col overflow-hidden bg-white shadow-2xl">
+        {/* Drawer Header */}
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#e2e8f0] bg-[#f8fafc] px-6 py-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#0f172a] text-base font-black text-white">
+              {(student.name || "S").slice(0, 2).toUpperCase()}
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-black text-[#0f172a]">{student.name}</h2>
+                {student.profileCompleted ? (
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                    Profile Complete
+                  </span>
+                ) : null}
+              </div>
+              <p className="text-xs text-[#64748b]">
+                {student.email}
+                {student.emailVerified ? " ✓" : ""} · {student.phone || "No phone"}
+                {student.phoneVerified ? " ✓" : ""}
+              </p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                <span className="rounded-full bg-[#fff1f2] px-2.5 py-0.5 text-[11px] font-bold text-[#e11d48]">
+                  {APP_STATUS_LABELS[appStatus] || appStatus}
+                </span>
+                <span className="rounded-full bg-[#f1f5f9] px-2.5 py-0.5 text-[11px] font-bold text-[#334155]">
+                  {ENROLL_STATUS_LABELS[enrollStatus] || enrollStatus}
+                </span>
+                {data.reference ? (
+                  <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#64748b] ring-1 ring-[#e2e8f0]">
+                    Ref: {String(data.reference)}
+                  </span>
+                ) : null}
+              </div>
+            </div>
           </div>
-        ) : null}
-        <h3 className="mt-4 font-bold text-[#0f172a]">Goals & Background</h3>
-        <p className="text-sm text-[#334155]">{goals.goal || "Not provided"} · {goals.experience || "No prior experience noted"}</p>
-        <h3 className="mt-4 font-bold text-[#0f172a]">Health Notes</h3>
-        <p className="text-sm text-[#334155]">{health.medical || "None noted"} · Allergies: {health.allergies || "None noted"}</p>
-        <p className="mt-4 text-sm text-[#334155]">Payment is collected only after approval. Seats remaining: <strong>{String(data.seatsRemaining)}</strong></p>
-        <textarea className="mt-3 w-full rounded-xl border p-2.5 text-sm" placeholder="Decision reason (required when rejecting)" value={reason} onChange={(event) => setReason(event.target.value)} />
-        <div className="mt-4 flex flex-wrap gap-2">
-          <button disabled={busy} className="rounded-xl bg-[#f43f5e] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" type="button" onClick={() => act("approve")}>Approve</button>
-          <button disabled={busy} className="rounded-xl border border-[#fecdd3] px-4 py-2 text-sm font-semibold text-[#e11d48] disabled:opacity-60" type="button" onClick={() => act("reject")}>Reject</button>
-          <button disabled={busy} className="rounded-xl border px-4 py-2 text-sm" type="button" onClick={onClose}>Close</button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close student profile drawer"
+            className="rounded-xl border border-[#e2e8f0] bg-white p-1.5 text-[#64748b] hover:bg-[#f1f5f9] hover:text-[#0f172a]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 py-5 text-xs">
+          {drawerError ? (
+            <div role="alert" className="rounded-xl border border-[#fecdd3] bg-[#fff1f2] p-3 text-xs font-semibold text-[#e11d48]">
+              {drawerError}
+            </div>
+          ) : null}
+
+          {/* 1. Complete Personal Profile */}
+          <section className="rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-4">
+            <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#475569]">Complete Student Profile</h3>
+            <dl className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2.5">
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Full Name</dt>
+                <dd className="font-semibold text-[#0f172a]">{student.name}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Gender</dt>
+                <dd className="font-semibold text-[#0f172a]">{student.gender || "Not provided"}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Date of Birth / Age</dt>
+                <dd className="font-semibold text-[#0f172a]">
+                  {student.dateOfBirth
+                    ? `${formatProfileDate(student.dateOfBirth)}${age !== null ? ` (${age} yrs)` : ""}`
+                    : "Not provided"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">City</dt>
+                <dd className="font-semibold text-[#0f172a]">{student.city || "Not provided"}</dd>
+              </div>
+              <div className="col-span-2">
+                <dt className="text-[11px] text-[#64748b]">Address</dt>
+                <dd className="font-semibold text-[#0f172a]">{student.address || "Not provided"}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Member Since</dt>
+                <dd className="font-semibold text-[#0f172a]">{formatProfileDate(student.memberSince)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Account Status</dt>
+                <dd className="font-semibold text-[#0f172a]">{student.accountStatus || "ACTIVE"}</dd>
+              </div>
+              {student.bio ? (
+                <div className="col-span-2">
+                  <dt className="text-[11px] text-[#64748b]">Bio / About</dt>
+                  <dd className="mt-0.5 rounded-xl border border-[#e2e8f0] bg-white p-2.5 text-[#334155]">{student.bio}</dd>
+                </div>
+              ) : null}
+            </dl>
+          </section>
+
+          {/* 2. Emergency Contact */}
+          <section className="rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-4">
+            <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#475569]">Emergency Contact</h3>
+            <dl className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2">
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Contact Name</dt>
+                <dd className="font-semibold text-[#0f172a]">{student.emergencyName || "Not provided"}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Contact Phone</dt>
+                <dd className="font-semibold text-[#0f172a]">{student.emergencyPhone || "Not provided"}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Relationship</dt>
+                <dd className="font-semibold text-[#0f172a]">{student.emergencyRelationship || "Not provided"}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Location</dt>
+                <dd className="font-semibold text-[#0f172a]">{student.emergencyLocation || "Not provided"}</dd>
+              </div>
+            </dl>
+          </section>
+
+          {/* 3. Booking & Batch Details */}
+          <section className="rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-4">
+            <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#475569]">Booking &amp; Batch Details</h3>
+            <dl className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2">
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Batch</dt>
+                <dd className="font-semibold text-[#0f172a]">
+                  {batch.name || "—"} ({batch.discipline || "—"})
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Mode &amp; Instructor</dt>
+                <dd className="font-semibold text-[#0f172a]">
+                  {batch.trainingMode || "OFFLINE"} · {batch.instructorName || "Head coach"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Proposed Start &amp; Slot</dt>
+                <dd className="font-semibold text-[#0f172a]">
+                  {formatProfileDate(data.proposedStart)} · {String(data.slotTime || "—")}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Type &amp; Payment</dt>
+                <dd className="font-semibold text-[#0f172a]">
+                  {data.trial ? "Free Trial" : "Regular"} · {String(data.paymentStatus || "UNPAID")} (
+                  {formatPaise(Number(data.amountMinor || 0))})
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Current Belt / Rank</dt>
+                <dd className="font-semibold text-[#0f172a]">{String(data.currentRank || "White")}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Seats Remaining</dt>
+                <dd className="font-semibold text-[#0f172a]">{String(data.seatsRemaining ?? 0)}</dd>
+              </div>
+            </dl>
+          </section>
+
+          {/* 4. Goals & Background */}
+          <section className="rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-4">
+            <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#475569]">Goals &amp; Background</h3>
+            <dl className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2">
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Goal</dt>
+                <dd className="font-semibold text-[#0f172a]">{goals.goal || "Not provided"}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Prior Experience</dt>
+                <dd className="font-semibold text-[#0f172a]">{goals.experience || "No prior experience noted"}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Skill Level</dt>
+                <dd className="font-semibold text-[#0f172a]">{goals.skillLevel || "Not specified"}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Motivation</dt>
+                <dd className="font-semibold text-[#0f172a]">{goals.motivation || "Not provided"}</dd>
+              </div>
+            </dl>
+          </section>
+
+          {/* 5. Health & Safety Notes */}
+          <section className="rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-4">
+            <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#475569]">Health &amp; Safety Notes</h3>
+            <dl className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2">
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Medical Conditions</dt>
+                <dd className="font-semibold text-[#0f172a]">{health.medical || "None noted"}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-[#64748b]">Allergies</dt>
+                <dd className="font-semibold text-[#0f172a]">{health.allergies || "None noted"}</dd>
+              </div>
+              <div className="col-span-2">
+                <dt className="text-[11px] text-[#64748b]">Injury Notes</dt>
+                <dd className="font-semibold text-[#0f172a]">{health.injuryNotes || "None noted"}</dd>
+              </div>
+            </dl>
+          </section>
+
+          {/* 6. Attendance & Belt History (when applicable) */}
+          {(attendance && attendance.recorded > 0) || beltProgress.length > 0 ? (
+            <section className="rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-4">
+              <h3 className="text-[11px] font-bold uppercase tracking-wide text-[#475569]">Training History</h3>
+              {attendance && attendance.recorded > 0 ? (
+                <p className="mt-2 text-xs text-[#334155]">
+                  Attendance: <strong>{attendance.present}/{attendance.recorded}</strong> sessions ({attendance.rate ?? 0}%)
+                </p>
+              ) : null}
+              {beltProgress.length > 0 ? (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {beltProgress.map((bp) => (
+                    <span key={bp.id} className="rounded-full border border-[#e2e8f0] bg-white px-2.5 py-1 text-[11px] font-bold text-[#0f172a]">
+                      {bp.belt} Belt ({formatProfileDate(bp.awardedAt)})
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+        </div>
+
+        {/* Sticky Decision Footer */}
+        <div className="shrink-0 border-t border-[#e2e8f0] bg-[#f8fafc] px-6 py-4">
+          <p className="text-xs text-[#475569]">
+            Payment is collected only after approval. Seats remaining: <strong>{String(data.seatsRemaining)}</strong>
+          </p>
+          <textarea
+            className="mt-2 w-full rounded-xl border border-[#e2e8f0] bg-white p-2.5 text-sm"
+            rows={2}
+            placeholder="Decision reason (required when rejecting)"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button disabled={busy} className="rounded-xl bg-[#f43f5e] px-4 py-2 text-sm font-semibold text-white hover:bg-[#e11d48] disabled:opacity-60" type="button" onClick={() => act("approve")}>
+              Approve
+            </button>
+            <button disabled={busy} className="rounded-xl border border-[#fecdd3] bg-white px-4 py-2 text-sm font-semibold text-[#e11d48] hover:bg-[#fff1f2] disabled:opacity-60" type="button" onClick={() => act("reject")}>
+              Reject
+            </button>
+            <button disabled={busy} className="rounded-xl border border-[#e2e8f0] bg-white px-4 py-2 text-sm font-semibold text-[#334155] hover:bg-[#f1f5f9]" type="button" onClick={onClose}>
+              Close
+            </button>
+          </div>
         </div>
       </aside>
     </div>
@@ -1856,12 +2140,14 @@ export function AttendanceBoard({ batches }: { batches: { id: string; name: stri
 }
 
 export function GradingBoard({ trainees }: { trainees: { id: string; name: string; rank: string; discipline: string; attendanceCount?: number; attendanceRate?: number | null }[] }) {
+  const router = useRouter();
   const [rows, setRows] = useState<Array<{ id: string; discipline: string; currentRank: string; targetRank: string; overallScore: number | null; status: string; enrollment: { member: { name: string } }; certificate: { id: string; reference?: string; fileId?: string } | null }>>([]);
-  const [form, setForm] = useState({ enrollmentId: trainees[0]?.id || "", discipline: trainees[0]?.discipline || "Karate", targetRank: "Yellow", examDate: "", examinerName: "" });
+  const [form, setForm] = useState({ enrollmentId: trainees[0]?.id || "", discipline: trainees[0]?.discipline || "Karate", targetRank: "Yellow", examDate: "", examinerName: "", notes: "" });
   const [todayStr, setTodayStr] = useState("");
   const [scores, setScores] = useState<Record<string, number>>({});
   const [error, setError] = useState("");
   const [statusMsg, setStatusMsg] = useState("");
+  const [busy, setBusy] = useState(false);
 
   async function load() {
     setRows(await api("/api/martial-arts/centre/grading"));
@@ -1881,25 +2167,59 @@ export function GradingBoard({ trainees }: { trainees: { id: string; name: strin
     if (!form.enrollmentId) return;
     setError("");
     setStatusMsg("");
+    setBusy(true);
     try {
       await api("/api/martial-arts/centre/grading", { method: "POST", body: JSON.stringify(form) });
       await load();
+      router.refresh();
       setStatusMsg("Belt examination scheduled.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not schedule examination.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAssignBelt() {
+    if (!form.enrollmentId) return;
+    setError("");
+    setStatusMsg("");
+    setBusy(true);
+    try {
+      await api("/api/martial-arts/centre/grading/assign", {
+        method: "POST",
+        body: JSON.stringify({
+          enrollmentId: form.enrollmentId,
+          discipline: form.discipline,
+          targetRank: form.targetRank,
+          examinerName: form.examinerName || undefined,
+          notes: form.notes || undefined,
+        }),
+      });
+      await load();
+      router.refresh();
+      setStatusMsg(`Assigned ${form.targetRank} belt (${form.discipline}) to ${selectedTrainee?.name || "trainee"}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not assign belt.");
+    } finally {
+      setBusy(false);
     }
   }
 
   async function handleScore(examId: string, promote: boolean) {
     setError("");
     setStatusMsg("");
+    setBusy(true);
     try {
       const picked = Object.fromEntries(GRADING_CRITERIA.map((criterion) => [criterion, scores[`${examId}:${criterion}`] ?? 0]));
       await api(`/api/martial-arts/centre/grading/${examId}`, { method: "POST", body: JSON.stringify({ action: "score", scores: picked, promote }) });
       await load();
+      router.refresh();
       setStatusMsg(promote ? "Exam scored and belt promotion + PDF certificate recorded." : "Exam scores recorded.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not submit exam scores.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1948,8 +2268,16 @@ export function GradingBoard({ trainees }: { trainees: { id: string; name: strin
             {ranksFor(form.discipline).map((rank) => <option key={rank}>{rank}</option>)}
           </select>
           <input type="date" className="rounded-xl border border-[#e2e8f0] px-3 py-2 text-sm" min={todayStr || undefined} value={form.examDate} onChange={(event) => setForm({ ...form, examDate: event.target.value })} />
-          <input className="rounded-xl border border-[#e2e8f0] px-3 py-2 text-sm" placeholder="Examiner Name" value={form.examinerName} onChange={(event) => setForm({ ...form, examinerName: event.target.value })} />
-          <button className="rounded-xl bg-[#f43f5e] px-3 py-2 text-sm font-semibold text-white" type="submit">Schedule exam</button>
+          <input className="rounded-xl border border-[#e2e8f0] px-3 py-2 text-sm" placeholder="Examiner / Trainer Name" value={form.examinerName} onChange={(event) => setForm({ ...form, examinerName: event.target.value })} />
+          <input className="rounded-xl border border-[#e2e8f0] px-3 py-2 text-sm" placeholder="Belt assignment note (optional)" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
+          <div className="flex flex-wrap gap-2 md:col-span-3">
+            <button disabled={busy} className="rounded-xl bg-[#f43f5e] px-4 py-2 text-sm font-semibold text-white hover:bg-[#e11d48] disabled:opacity-50" type="submit">
+              Schedule exam
+            </button>
+            <button disabled={busy} className="rounded-xl bg-[#0f172a] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1e293b] disabled:opacity-50" type="button" onClick={handleAssignBelt}>
+              Assign Belt Directly
+            </button>
+          </div>
           {lowAttendance ? (
             <p className="md:col-span-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
               Advisory: Selected trainee currently has {selectedTrainee?.attendanceRate ?? 0}% recorded attendance ({selectedTrainee?.attendanceCount ?? 0} sessions). Typically trainees reach at least 60% attendance before promotion.

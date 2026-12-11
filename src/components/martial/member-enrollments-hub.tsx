@@ -140,16 +140,28 @@ export type MemberMartialEnrollmentItem = {
   exams: Array<{
     id: string;
     discipline: string;
+    currentRank?: string;
     targetRank: string;
+    examDate?: string | Date | null;
+    examinerName?: string | null;
     status: string;
     overallScore: number | null;
     feedback: string | null;
+    promoted?: boolean;
   }>;
   certificates: Array<{
     id: string;
     reference: string;
     rank: string;
+    discipline?: string;
     fileId: string | null;
+    issuedAt?: string | Date | null;
+  }>;
+  beltProgress?: Array<{
+    id: string;
+    belt: string;
+    notes: string | null;
+    awardedAt?: string | Date | null;
   }>;
   canPay: boolean;
   canReview?: boolean;
@@ -193,6 +205,7 @@ type MartialHubTab =
   | "bookings"
   | "attendance"
   | "payments"
+  | "grading"
   | "reviews";
 
 const VALID_TABS = new Set<MartialHubTab>([
@@ -202,6 +215,7 @@ const VALID_TABS = new Set<MartialHubTab>([
   "bookings",
   "attendance",
   "payments",
+  "grading",
   "reviews",
 ]);
 
@@ -374,7 +388,7 @@ export function MartialMemberEnrollmentsHub({
   useEffect(() => {
     const onFocus = () => void syncAll(false);
     window.addEventListener("focus", onFocus);
-    const timer = setInterval(() => void syncAll(false), 18_000);
+    const timer = setInterval(() => void syncAll(false), 10_000);
     let source: EventSource | null = null;
     try {
       source = new EventSource("/api/notifications/stream");
@@ -596,6 +610,27 @@ export function MartialMemberEnrollmentsHub({
     }
   }
 
+  const gradingEnrollments = useMemo(
+    () =>
+      items.filter(
+        (item) =>
+          ["CONFIRMED", "IN_PROGRESS", "COMPLETED"].includes(item.enrollmentStatus) ||
+          (item.beltProgress && item.beltProgress.length > 0) ||
+          item.exams.length > 0 ||
+          item.certificates.length > 0,
+      ),
+    [items],
+  );
+
+  const totalBeltRecords = useMemo(
+    () =>
+      items.reduce(
+        (sum, item) => sum + (item.beltProgress?.length || 0) + item.exams.length,
+        0,
+      ),
+    [items],
+  );
+
   const tabs: Array<{ key: MartialHubTab; label: string; badge?: number; icon: typeof LayoutDashboard }> = [
     { key: "all", label: "All", badge: batches.length, icon: LayoutDashboard },
     { key: "active", label: "Active Batches", badge: activeBatchesList.length, icon: Sparkles },
@@ -603,6 +638,7 @@ export function MartialMemberEnrollmentsHub({
     { key: "bookings", label: "My Bookings", badge: items.length, icon: CalendarCheck },
     { key: "attendance", label: "Attendance", badge: totalAttendanceMarks, icon: QrCode },
     { key: "payments", label: "Payments", badge: paidOrders.length, icon: CreditCard },
+    { key: "grading", label: "Belt Grading", badge: totalBeltRecords, icon: Award },
     { key: "reviews", label: "Reviews", badge: reviewsData.reviews.length, icon: Star },
   ];
 
@@ -1387,7 +1423,200 @@ export function MartialMemberEnrollmentsHub({
         </section>
       ) : null}
 
-      {/* 5. REVIEWS TAB (Rate & Review Trainer + View Trainer Replies) */}
+      {/* 5. BELT GRADING TAB */}
+      {activeTab === "grading" ? (
+        <section className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-black text-[#0f172a]">Belt Grading &amp; Rank Progress</h2>
+              <p className="text-xs text-[#64748b]">
+                Belts assigned by your training centres, scheduled examinations, assessment scores, and downloadable certificates.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void syncAll(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#e2e8f0] bg-white px-3 py-1.5 text-xs font-bold text-[#0f172a] hover:bg-[#f8fafc]"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
+          </div>
+
+          {gradingEnrollments.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-[#cbd5e1] bg-white p-10 text-center">
+              <Award className="mx-auto h-9 w-9 text-[#94a3b8]" />
+              <h3 className="mt-3 text-base font-black text-[#0f172a]">No belt grading records yet</h3>
+              <p className="mt-1 text-xs text-[#64748b]">
+                Once your booking is confirmed and a trainer assigns a belt or schedules an examination, it will appear here in real time.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab("all")}
+                className="mt-4 rounded-xl bg-[#f43f5e] px-4 py-2 text-xs font-bold text-white hover:bg-[#e11d48]"
+              >
+                Browse Batches
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {gradingEnrollments.map((item) => {
+                const beltHistory = item.beltProgress || [];
+                return (
+                  <article
+                    key={item.id}
+                    className="space-y-4 rounded-3xl border border-[#e2e8f0] bg-white p-5 shadow-sm"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0f172a] px-3 py-1 text-xs font-bold text-white">
+                            <Award className="h-3.5 w-3.5 text-amber-300" />
+                            Current Belt: {item.currentRank}
+                          </span>
+                          <span className="rounded-full bg-[#fff1f2] px-2.5 py-0.5 text-[11px] font-bold text-[#e11d48]">
+                            {item.batch.discipline}
+                          </span>
+                        </div>
+                        <h3 className="text-base font-black text-[#0f172a]">
+                          {item.centre.name}
+                          {item.centre.city ? ` · ${item.centre.city}` : ""}
+                        </h3>
+                        <p className="text-xs text-[#64748b]">
+                          Batch: <strong className="text-[#334155]">{item.batch.name}</strong>
+                          {item.batch.instructorName ? ` · Trainer: ${item.batch.instructorName}` : ""}
+                        </p>
+                      </div>
+                      <Link
+                        href={`/centres/details/${item.centre.id}`}
+                        className="rounded-xl border border-[#e2e8f0] px-3 py-1.5 text-xs font-bold text-[#0f172a] hover:bg-[#f8fafc]"
+                      >
+                        View Centre
+                      </Link>
+                    </div>
+
+                    {/* Assigned Belts History */}
+                    <div className="rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-4">
+                      <p className="text-xs font-bold uppercase tracking-wide text-[#475569]">
+                        Assigned Belts ({beltHistory.length})
+                      </p>
+                      {beltHistory.length === 0 ? (
+                        <p className="mt-1.5 text-xs text-[#64748b]">
+                          Current starting rank at {item.centre.name} is <strong>{item.currentRank}</strong>. No new belt promotions recorded yet.
+                        </p>
+                      ) : (
+                        <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                          {beltHistory.map((bp) => (
+                            <div
+                              key={bp.id}
+                              className="flex items-start justify-between gap-2 rounded-xl border border-[#e2e8f0] bg-white p-3"
+                            >
+                              <div>
+                                <p className="text-sm font-black text-[#0f172a]">{bp.belt} Belt</p>
+                                <p className="text-xs font-semibold text-[#e11d48]">
+                                  Assigned by {item.centre.name}
+                                </p>
+                                {bp.notes ? (
+                                  <p className="mt-0.5 text-[11px] text-[#64748b]">{bp.notes}</p>
+                                ) : null}
+                              </div>
+                              {bp.awardedAt ? (
+                                <span className="shrink-0 rounded-lg bg-[#f1f5f9] px-2 py-0.5 text-[11px] font-semibold text-[#475569]">
+                                  {formatDateChip(bp.awardedAt)}
+                                </span>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Belt Examinations & Scores */}
+                    {item.exams.length > 0 ? (
+                      <div className="rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-4">
+                        <p className="text-xs font-bold uppercase tracking-wide text-[#475569]">
+                          Belt Examinations &amp; Scores ({item.exams.length})
+                        </p>
+                        <div className="mt-2.5 space-y-2">
+                          {item.exams.map((exam) => (
+                            <div
+                              key={exam.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e2e8f0] bg-white p-3 text-xs"
+                            >
+                              <div>
+                                <p className="font-bold text-[#0f172a]">
+                                  {exam.currentRank ? `${exam.currentRank} → ` : "Target: "}
+                                  {exam.targetRank} ({exam.discipline})
+                                </p>
+                                <p className="text-[#64748b]">
+                                  Centre: {item.centre.name}
+                                  {exam.examDate ? ` · Exam Date: ${formatDateChip(exam.examDate)}` : ""}
+                                  {exam.examinerName ? ` · Examiner: ${exam.examinerName}` : ""}
+                                </p>
+                                {exam.feedback ? (
+                                  <p className="mt-0.5 italic text-[#475569]">&ldquo;{exam.feedback}&rdquo;</p>
+                                ) : null}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {exam.overallScore !== null ? (
+                                  <span className="rounded-lg bg-[#f1f5f9] px-2.5 py-1 font-bold text-[#0f172a]">
+                                    Score: {exam.overallScore}%
+                                  </span>
+                                ) : null}
+                                <span
+                                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                    exam.status === "PROMOTED"
+                                      ? "bg-emerald-50 text-emerald-700"
+                                      : exam.status === "FAILED"
+                                        ? "bg-rose-50 text-rose-700"
+                                        : "bg-amber-50 text-amber-800"
+                                  }`}
+                                >
+                                  {exam.status}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* Certificates */}
+                    {item.certificates.length > 0 ? (
+                      <div className="flex flex-wrap gap-2">
+                        {item.certificates.map((certificate) =>
+                          certificate.fileId ? (
+                            <a
+                              key={certificate.id}
+                              href={`/api/files/${certificate.fileId}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-[#fff1f2] px-3 py-2 text-xs font-bold text-[#9f1239] hover:bg-[#ffe4e6]"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              Download {certificate.rank} Certificate ({certificate.reference})
+                            </a>
+                          ) : (
+                            <span
+                              key={certificate.id}
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-[#fff1f2] px-3 py-2 text-xs font-bold text-[#9f1239]"
+                            >
+                              <Award className="h-3.5 w-3.5" />
+                              {certificate.rank} ({certificate.reference})
+                            </span>
+                          ),
+                        )}
+                      </div>
+                    ) : null}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {/* 6. REVIEWS TAB (Rate & Review Trainer + View Trainer Replies) */}
       {activeTab === "reviews" ? (
         <section className="grid items-start gap-6 lg:grid-cols-12">
           <div className="space-y-4 rounded-3xl border border-[#e2e8f0] bg-white p-6 lg:col-span-5">
