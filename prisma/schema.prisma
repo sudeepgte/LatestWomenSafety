@@ -1907,23 +1907,33 @@ model ConversationParticipant {
 }
 
 model Message {
-  id             String       @id @default(cuid())
-  conversationId String
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  senderId       String
-  sender         User         @relation(fields: [senderId], references: [id])
-  body           String
-  createdAt      DateTime     @default(now())
-  readAt         DateTime?
+  id              String                  @id @default(cuid())
+  conversationId  String
+  conversation    Conversation            @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId        String
+  sender          User                    @relation(fields: [senderId], references: [id])
+  body            String
+  createdAt       DateTime                @default(now())
+  readAt          DateTime?
+  deliveredAt     DateTime?
+  editedAt        DateTime?
+  unsentAt        DateTime?
+  replyToId       String?
+  replyTo         Message?                @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies         Message[]               @relation("MessageReplies")
+  forwarded       Boolean                 @default(false)
+  clientId        String?
+  pinned          Boolean                 @default(false)
   socialReactions SocialMessageReaction[]
+  hides           SocialMessageHide[]
 
   @@index([conversationId, createdAt])
+  @@index([senderId, clientId])
 }
 
 model SocialMessageReaction {
   id        String   @id @default(cuid())
   messageId String
-  deliveredAt    DateTime?
   message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1932,6 +1942,16 @@ model SocialMessageReaction {
 
   @@unique([messageId, userId, emoji])
   @@index([messageId])
+}
+
+model SocialMessageHide {
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([messageId, userId])
 }
 
 model Attendance {
@@ -2279,6 +2299,9 @@ model SocialPrivacySettings {
   allowMentions        String         @default("FOLLOWERS") // FOLLOWERS | COMMUNITY | NONE
   allowStoryReplies    String         @default("FOLLOWERS") // FOLLOWERS | COMMUNITY | NONE
   allowStoryReactions  String         @default("FOLLOWERS") // FOLLOWERS | COMMUNITY | NONE
+  allowCalls           String         @default("FOLLOWERS") // MUTUALS | FOLLOWERS | COMMUNITY | NONE
+  showActivityStatus   Boolean        @default(true)
+  showReadReceipts     Boolean        @default(true)
   updatedAt            DateTime       @updatedAt
 }
 
@@ -2299,9 +2322,6 @@ model SocialPost {
   moderationNote   String?
   likeCount        Int                 @default(0)
   commentCount     Int                 @default(0)
-  allowCalls           String         @default("FOLLOWERS") // MUTUALS | FOLLOWERS | COMMUNITY | NONE
-  showActivityStatus   Boolean        @default(true)
-  showReadReceipts     Boolean        @default(true)
   shareCount       Int                 @default(0)
   saveCount        Int                 @default(0)
   viewCount        Int                 @default(0)
@@ -2499,6 +2519,12 @@ model CommunityGroup {
   status             String             @default("ACTIVE") // ACTIVE | ARCHIVED | REMOVED
   pinnedAnnouncement String?
   memberCount        Int                @default(1)
+  whoCanSend         String             @default("MEMBERS")
+  whoCanInvite       String             @default("ADMINS")
+  whoCanEdit         String             @default("ADMINS")
+  whoCanPin          String             @default("ADMINS")
+  whoCanShareMedia   String             @default("MEMBERS")
+  whoCanCall         String             @default("ADMINS")
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
   members            GroupMembership[]
@@ -2519,12 +2545,6 @@ model GroupMembership {
   role     GroupMemberRole @default(MEMBER)
   muted    Boolean         @default(false)
   joinedAt DateTime        @default(now())
-  whoCanSend         String             @default("MEMBERS")
-  whoCanInvite       String             @default("ADMINS")
-  whoCanEdit         String             @default("ADMINS")
-  whoCanPin          String             @default("ADMINS")
-  whoCanShareMedia   String             @default("MEMBERS")
-  whoCanCall         String             @default("ADMINS")
 
   @@unique([groupId, userId])
   @@index([userId])
@@ -2600,6 +2620,11 @@ model SocialConversationUserState {
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   muted          Boolean      @default(false)
   archived       Boolean      @default(false)
+  pinned         Boolean      @default(false)
+  mutedUntil     DateTime?
+  clearedAt      DateTime?
+  deletedAt      DateTime?
+  markedUnread   Boolean      @default(false)
 
   @@id([conversationId, userId])
 }
@@ -2620,13 +2645,12 @@ model ContentReport {
   reviewedById     String?
   reviewedBy       User?            @relation("ContentReportsReviewed", fields: [reviewedById], references: [id], onDelete: SetNull)
   resolutionNote   String?
-  pinned         Boolean      @default(false)
-  mutedUntil     DateTime?
-  clearedAt      DateTime?
-  deletedAt      DateTime?
-  markedUnread   Boolean      @default(false)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  actions          SocialModerationAction[]
 
-  @@id([conversationId, userId])
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
 }
 
 model SocialCallSession {
@@ -2643,10 +2667,6 @@ model SocialCallSession {
 
   @@index([conversationId, createdAt])
   @@index([calleeId, status])
-  actions          SocialModerationAction[]
-
-  @@index([status, createdAt])
-  @@index([targetType, targetId])
 }
 
 model SocialModerationAction {
