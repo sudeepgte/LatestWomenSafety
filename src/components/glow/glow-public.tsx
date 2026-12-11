@@ -214,7 +214,7 @@ export function GlowBooker({
   const [selectedStart, setSelectedStart] = useState<string>("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-  const [paymentModal, setPaymentModal] = useState<{ orderId: string; amountMinor: number } | null>(null);
+  const [paymentModal, setPaymentModal] = useState<{ orderId: string; amountMinor: number; sandboxProof?: string | null } | null>(null);
   const [payingNow, setPayingNow] = useState(false);
   const [paymentError, setPaymentError] = useState("");
   const [confirmed, setConfirmed] = useState(false);
@@ -638,24 +638,27 @@ export function GlowBooker({
                         const endDate = new Date(slot.end);
                         const active = selectedStart === slot.start;
                         const expired = startDate.getTime() <= Date.now();
+                        const booked = (slot as { available?: boolean }).available === false;
+                        const unavailable = expired || booked;
                         return (
                           <button
                             key={`${slot.start}-${slot.stylistId || idx}`}
                             type="button"
-                            disabled={expired}
+                            disabled={unavailable}
                             aria-pressed={active}
                             onClick={() => setSelectedStart(slot.start)}
-                            className={`flex min-h-10 min-w-0 items-center justify-center rounded-xl border px-2 py-1.5 text-center text-[11px] font-bold leading-tight tabular-nums transition ${
-                              expired
+                            className={`flex min-h-10 min-w-0 flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-center text-[11px] font-bold leading-tight tabular-nums transition ${
+                              unavailable
                                 ? "cursor-not-allowed border-[#E2E8F0] bg-[#F1F5F9] text-[#94A3B8] opacity-60"
                                 : active
                                   ? "border-[#F43F5E] bg-[#F43F5E] text-white shadow-xs"
                                   : "border-[#E2E8F0] bg-white text-[#0F172A] hover:border-[#FECDD3] hover:bg-[#FFF1F2]"
                             }`}
                           >
-                            <span className="truncate">
+                            <span className={`truncate ${booked ? "line-through" : ""}`}>
                               {formatTimeShort(startDate)} – {formatTimeShort(endDate)}
                             </span>
+                            {booked ? <span className="text-[9px] font-semibold uppercase tracking-wide">Booked</span> : null}
                           </button>
                         );
                       })}
@@ -777,61 +780,8 @@ export function GlowBooker({
                 setPending(false);
                 return;
               }
-              const order = await api<{ id: string; amountMinor: number; provider: string; providerOrderId?: string | null }>(
-                `/api/payments/orders/${orderId}`,
-              );
-              const razorpayKey = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
-              if (order.provider === "RAZORPAY" && order.providerOrderId && razorpayKey) {
-                const loadScript = () =>
-                  new Promise<boolean>((resolve) => {
-                    if (typeof window !== "undefined" && (window as unknown as { Razorpay?: unknown }).Razorpay) {
-                      resolve(true);
-                      return;
-                    }
-                    const script = document.createElement("script");
-                    script.src = "https://checkout.razorpay.com/v1/checkout.js";
-                    script.onload = () => resolve(true);
-                    script.onerror = () => resolve(false);
-                    document.body.appendChild(script);
-                  });
-                const ok = await loadScript();
-                if (ok && (window as unknown as { Razorpay?: new (opts: Record<string, unknown>) => { open: () => void } }).Razorpay) {
-                  const Rzp = (window as unknown as { Razorpay: new (opts: Record<string, unknown>) => { open: () => void } }).Razorpay;
-                  const rzp = new Rzp({
-                    key: razorpayKey,
-                    amount: order.amountMinor,
-                    currency: "INR",
-                    name: "Fight D Fear · Glow Space",
-                    description: service.name,
-                    order_id: order.providerOrderId,
-                    handler: async (resp: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => {
-                      await api("/api/payments/razorpay/verify", {
-                        method: "POST",
-                        body: JSON.stringify({
-                          orderId: order.id,
-                          razorpayOrderId: resp.razorpay_order_id,
-                          razorpayPaymentId: resp.razorpay_payment_id,
-                          razorpaySignature: resp.razorpay_signature,
-                        }),
-                      });
-                      setConfirmed(true);
-                      setPending(false);
-                    },
-                    modal: {
-                      ondismiss: () => {
-                        setPending(false);
-                        setError("Payment was cancelled. Complete payment to confirm your booking.");
-                      },
-                    },
-                    theme: { color: "#F43F5E" },
-                  });
-                  rzp.open();
-                  return;
-                }
-              }
-              setPaymentError("");
-              setPaymentModal({ orderId: order.id, amountMinor: order.amountMinor });
-              setPending(false);
+              router.push(`/payments/checkout?orderId=${orderId}`);
+              return;
             } catch (err) {
               const msg = err instanceof Error ? err.message : "The appointment could not be reserved.";
               if (msg.includes("Sign in to continue") || msg.includes("UNAUTHENTICATED")) {
@@ -880,7 +830,7 @@ export function GlowBooker({
                 try {
                   await api("/api/payments/sandbox/confirm", {
                     method: "POST",
-                    body: JSON.stringify({ orderId: paymentModal.orderId }),
+                    body: JSON.stringify({ orderId: paymentModal.orderId, proof: paymentModal.sandboxProof || "" }),
                   });
                   setPaymentModal(null);
                   setConfirmed(true);
