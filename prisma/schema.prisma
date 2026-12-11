@@ -348,6 +348,7 @@ model User {
   mutesReceived             MemberMute[]             @relation("MutesReceived")
   socialConversationStates  SocialConversationUserState[]
   socialMessageReactions    SocialMessageReaction[]
+  socialMessageHides        SocialMessageHide[]
   contentReportsFiled       ContentReport[]          @relation("ContentReportsFiled")
   contentReportsReviewed    ContentReport[]          @relation("ContentReportsReviewed")
   socialModerationActions   SocialModerationAction[] @relation("SocialModerationAdmin")
@@ -1922,6 +1923,7 @@ model Message {
 model SocialMessageReaction {
   id        String   @id @default(cuid())
   messageId String
+  deliveredAt    DateTime?
   message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -2211,6 +2213,7 @@ enum ReportStatus {
   UNDER_REVIEW
   DISMISSED
   ACTION_TAKEN
+  ESCALATED
 }
 
 enum SocialModerationActionType {
@@ -2224,6 +2227,15 @@ enum SocialModerationActionType {
   UNRESTRICT_MEMBER
   ARCHIVE_GROUP
   DELETE_GROUP
+  RESTRICT_POSTING
+  RESTRICT_REELS
+  RESTRICT_STORIES
+  RESTRICT_COMMENTS
+  RESTRICT_MESSAGING
+  RESTRICT_GROUP_CREATION
+  RESTORE_GROUP
+  START_REVIEW
+  ESCALATE_REPORT
 }
 
 model SocialProfile {
@@ -2236,10 +2248,18 @@ model SocialProfile {
   coverFileId       String?
   interestsJson     Json?
   isPrivate         Boolean   @default(true)
-  creatorRestricted Boolean   @default(false)
-  restrictedReason  String?
-  restrictedUntil   DateTime?
-  createdAt         DateTime  @default(now())
+  creatorRestricted     Boolean   @default(false)
+  restrictedReason      String?
+  restrictedUntil       DateTime?
+  restrictPosting       Boolean   @default(false)
+  restrictReels         Boolean   @default(false)
+  restrictStories       Boolean   @default(false)
+  restrictComments      Boolean   @default(false)
+  restrictMessaging     Boolean   @default(false)
+  restrictGroupCreation Boolean   @default(false)
+  warningCount          Int       @default(0)
+  lastWarnedAt          DateTime?
+  createdAt             DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
   @@index([username])
@@ -2257,6 +2277,8 @@ model SocialPrivacySettings {
   allowComments        String         @default("FOLLOWERS") // EVERYONE | FOLLOWERS | NONE
   allowGroupInvites    String         @default("FOLLOWERS") // FOLLOWERS | COMMUNITY | NONE
   allowMentions        String         @default("FOLLOWERS") // FOLLOWERS | COMMUNITY | NONE
+  allowStoryReplies    String         @default("FOLLOWERS") // FOLLOWERS | COMMUNITY | NONE
+  allowStoryReactions  String         @default("FOLLOWERS") // FOLLOWERS | COMMUNITY | NONE
   updatedAt            DateTime       @updatedAt
 }
 
@@ -2277,6 +2299,9 @@ model SocialPost {
   moderationNote   String?
   likeCount        Int                 @default(0)
   commentCount     Int                 @default(0)
+  allowCalls           String         @default("FOLLOWERS") // MUTUALS | FOLLOWERS | COMMUNITY | NONE
+  showActivityStatus   Boolean        @default(true)
+  showReadReceipts     Boolean        @default(true)
   shareCount       Int                 @default(0)
   saveCount        Int                 @default(0)
   viewCount        Int                 @default(0)
@@ -2320,20 +2345,23 @@ model SocialHiddenPost {
 }
 
 model SocialStory {
-  id          String                @id @default(cuid())
-  authorId    String
-  author      User                  @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  mediaFileId String?
-  mediaType   String                @default("TEXT") // IMAGE | VIDEO | TEXT
-  caption     String?
-  textContent String?
-  bgTheme     String                @default("rose")
-  audience    SocialAudience        @default(FOLLOWERS)
-  status      SocialContentStatus   @default(PUBLISHED)
-  expiresAt   DateTime
-  createdAt   DateTime              @default(now())
-  views       SocialStoryView[]
-  reactions   SocialStoryReaction[]
+  id            String                @id @default(cuid())
+  authorId      String
+  author        User                  @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  mediaFileId   String?
+  mediaType     String                @default("TEXT") // IMAGE | VIDEO | TEXT
+  caption       String?
+  textContent   String?
+  bgTheme       String                @default("rose")
+  hashtags      String[]              @default([])
+  mentions      String[]              @default([])
+  styleMetadata Json?
+  audience      SocialAudience        @default(FOLLOWERS)
+  status        SocialContentStatus   @default(PUBLISHED)
+  expiresAt     DateTime
+  createdAt     DateTime              @default(now())
+  views         SocialStoryView[]
+  reactions     SocialStoryReaction[]
 
   @@index([status, expiresAt, createdAt])
   @@index([authorId, expiresAt])
@@ -2491,6 +2519,12 @@ model GroupMembership {
   role     GroupMemberRole @default(MEMBER)
   muted    Boolean         @default(false)
   joinedAt DateTime        @default(now())
+  whoCanSend         String             @default("MEMBERS")
+  whoCanInvite       String             @default("ADMINS")
+  whoCanEdit         String             @default("ADMINS")
+  whoCanPin          String             @default("ADMINS")
+  whoCanShareMedia   String             @default("MEMBERS")
+  whoCanCall         String             @default("ADMINS")
 
   @@unique([groupId, userId])
   @@index([userId])
@@ -2580,12 +2614,35 @@ model ContentReport {
   category         ReportCategory
   explanation      String?
   evidenceSnapshot Json?
+  priority         String           @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  assignedAdminId  String?
   status           ReportStatus     @default(OPEN)
   reviewedById     String?
   reviewedBy       User?            @relation("ContentReportsReviewed", fields: [reviewedById], references: [id], onDelete: SetNull)
   resolutionNote   String?
-  createdAt        DateTime         @default(now())
-  updatedAt        DateTime         @updatedAt
+  pinned         Boolean      @default(false)
+  mutedUntil     DateTime?
+  clearedAt      DateTime?
+  deletedAt      DateTime?
+  markedUnread   Boolean      @default(false)
+
+  @@id([conversationId, userId])
+}
+
+model SocialCallSession {
+  id               String    @id
+  conversationId   String
+  callerId         String
+  calleeId         String
+  callType         String
+  status           String
+  startedAt        DateTime?
+  endedAt          DateTime?
+  durationSeconds  Int?
+  createdAt        DateTime  @default(now())
+
+  @@index([conversationId, createdAt])
+  @@index([calleeId, status])
   actions          SocialModerationAction[]
 
   @@index([status, createdAt])
@@ -2607,4 +2664,45 @@ model SocialModerationAction {
 
   @@index([targetUserId, createdAt])
   @@index([createdAt])
+}
+
+model CreatorHubPlatformConfig {
+  id                       String         @id @default("default")
+  creatorHubEnabled        Boolean        @default(true)
+  defaultAccountPrivacy    String         @default("PRIVATE")
+  allowPublicAccounts      Boolean        @default(true)
+  defaultPostAudience      SocialAudience @default(FOLLOWERS)
+  defaultReelAudience      SocialAudience @default(FOLLOWERS)
+  defaultStoryAudience     SocialAudience @default(FOLLOWERS)
+  allowDirectMessaging     Boolean        @default(true)
+  allowGroupMessaging      Boolean        @default(true)
+  allowComments            Boolean        @default(true)
+  allowReactions           Boolean        @default(true)
+  allowStoryReplies        Boolean        @default(true)
+  allowStoryReactions      Boolean        @default(true)
+  allowHashtags            Boolean        @default(true)
+  allowMentions            Boolean        @default(true)
+  allowContentSharing      Boolean        @default(true)
+  allowCommunityCreation   Boolean        @default(true)
+  allowMemberDiscovery     Boolean        @default(true)
+  restrictedHashtags       String[]       @default([])
+  maxImageSizeMb           Int            @default(10)
+  maxVideoSizeMb           Int            @default(50)
+  maxReelDurationSec       Int            @default(90)
+  maxStoryVideoDurationSec Int            @default(30)
+  guidelinesText           String         @default("Respect every member's privacy, boundaries, and personal stories. Zero tolerance for harassment, bullying, hate speech, or non-consensual sharing.")
+  guidelinesStatus         String         @default("PUBLISHED")
+  updatedById              String?
+  updatedAt                DateTime       @updatedAt
+}
+
+model CreatorHubAnnouncement {
+  id          String    @id @default(cuid())
+  title       String
+  message     String
+  audience    String    @default("ALL_MEMBERS") // ALL_MEMBERS | CREATORS | GROUP_OWNERS
+  status      String    @default("DRAFT") // DRAFT | PUBLISHED
+  createdById String
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
 }

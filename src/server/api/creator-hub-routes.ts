@@ -32,6 +32,7 @@ import {
   deleteCollection,
   deleteStory,
   getPrivacySettings,
+  checkUsernameAvailability,
   getProfileByUsername,
   getStoryViewers,
   getSuggestedMembers,
@@ -70,15 +71,31 @@ import {
   updateGroupMemberRole,
 } from "@/server/services/creator-hub-group-service";
 import {
+  editSocialMessage,
+  forwardSocialMessage,
+  getConversationDetails,
   getSocialConversationMessages,
+  hideSocialMessage,
+  listMessageRecipients,
   listSocialConversations,
   openOrCreateDirectConversation,
+  pinSocialMessage,
   respondMessageRequest,
+  searchConversationMessages,
   sendSocialMessage,
   setConversationState,
   shareContentToTargets,
+  shareStoryToConversation,
   toggleMessageReaction,
+  unsendSocialMessage,
 } from "@/server/services/creator-hub-chat-service";
+import {
+  getCall,
+  getIceServers,
+  listIncomingCalls,
+  startCall,
+  updateCall,
+} from "@/server/services/creator-hub-call-service";
 import {
   getAdminCreatorHubOverview,
   listAdminContent,
@@ -222,7 +239,8 @@ export async function handleCreatorHubApi(request: Request, path: string[], meth
       mimeType: file.type,
       fileName: file.name,
       purpose,
-      visibility: "PRIVATE",
+      // Profile photographs are the shared member avatar and must load in the member header too.
+      visibility: purpose === "creator_hub_avatar" ? "PUBLIC" : "PRIVATE",
     });
     return {
       id: saved.id,
@@ -347,7 +365,7 @@ export async function handleCreatorHubApi(request: Request, path: string[], meth
   }
   if (b === "stories" && c && d === "react" && method === "POST") {
     const body = await readJson(request, storyReactSchema);
-    return reactToStory(user.id, c, body.emoji);
+    return reactToStory(user.id, c, body.emoji ?? "");
   }
   if (b === "stories" && c && d === "viewers" && method === "GET") {
     return getStoryViewers(user.id, c);
@@ -356,6 +374,19 @@ export async function handleCreatorHubApi(request: Request, path: string[], meth
   // =========================================================================
   // PROFILES, FOLLOW REQUESTS, SUGGESTIONS & PRIVACY
   // =========================================================================
+  if (b === "profiles" && c === "username-available" && method === "GET") {
+    const username = qp(request).get("username") || "";
+    const parsed = profileUpdateSchema.shape.username.safeParse(username);
+    if (!parsed.success) {
+      return {
+        available: false,
+        username: username.trim().toLowerCase(),
+        reason: parsed.error.issues[0]?.message || "Enter a valid username.",
+      };
+    }
+    return checkUsernameAvailability(user.id, parsed.data);
+  }
+
   if (b === "profiles" && c && !d) {
     if (method === "GET") return getProfileByUsername(user.id, c);
     if (method === "PATCH" && c === "me") {
@@ -500,12 +531,48 @@ export async function handleCreatorHubApi(request: Request, path: string[], meth
   if (b === "conversations" && !c && method === "GET") {
     return listSocialConversations(user.id, qp(request).get("archived") === "true");
   }
+  if (b === "conversations" && c === "recipients" && method === "GET") {
+    return listMessageRecipients(user.id, qp(request).get("q") || "");
+  }
+  if (b === "calls" && c === "ice" && method === "GET") {
+    return getIceServers();
+  }
+  if (b === "calls" && c === "incoming" && method === "GET") {
+    return listIncomingCalls(user.id);
+  }
+  if (b === "calls" && !c && method === "POST") {
+    const body = await readJson(
+      request,
+      z.object({ conversationId: z.string().min(1), callType: z.enum(["VOICE", "VIDEO"]) }),
+    );
+    return startCall(user.id, body);
+  }
+  if (b === "calls" && c && !d && method === "GET") {
+    return getCall(user.id, c);
+  }
+  if (b === "calls" && c && d === "action" && method === "POST") {
+    const body = await readJson(
+      request,
+      z.object({ action: z.enum(["accept", "decline", "connected", "end", "miss", "fail", "busy"]) }),
+    );
+    return updateCall(user.id, c, body.action);
+  }
   if (b === "conversations" && c === "direct" && method === "POST") {
     const body = await readJson(request, z.object({ targetUserId: z.string().min(1) }));
     return openOrCreateDirectConversation(user.id, body.targetUserId);
   }
   if (b === "conversations" && c && !d && method === "GET") {
-    return getSocialConversationMessages(user.id, c);
+    return getSocialConversationMessages(user.id, c, qp(request).get("markRead") !== "false");
+  }
+  if (b === "conversations" && c && d === "details" && method === "GET") {
+    return getConversationDetails(user.id, c);
+  }
+  if (b === "conversations" && c && d === "search" && method === "GET") {
+    return searchConversationMessages(user.id, c, qp(request).get("q") || "");
+  }
+  if (b === "conversations" && c && d === "story" && method === "POST") {
+    const body = await readJson(request, z.object({ storyId: z.string().min(1) }));
+    return shareStoryToConversation(user.id, c, body.storyId);
   }
   if (b === "conversations" && c && d === "messages" && method === "POST") {
     await rateLimit(`creator-msg:${user.id}`, 60, 60_000);
@@ -521,6 +588,9 @@ export async function handleCreatorHubApi(request: Request, path: string[], meth
             sizeBytes: z.number().int().positive(),
           })
           .optional(),
+        replyToId: z.string().min(1).optional().nullable(),
+        clientId: z.string().min(1).max(80).optional().nullable(),
+        voiceDurationSeconds: z.number().min(1).max(600).optional().nullable(),
       }),
     );
     return sendSocialMessage(user.id, c, body);
@@ -530,12 +600,41 @@ export async function handleCreatorHubApi(request: Request, path: string[], meth
     return respondMessageRequest(user.id, c, body.accept);
   }
   if (b === "conversations" && c && d === "state" && method === "PATCH") {
-    const body = await readJson(request, z.object({ muted: z.boolean().optional(), archived: z.boolean().optional() }));
+    const body = await readJson(
+      request,
+      z.object({
+        muted: z.boolean().optional(),
+        archived: z.boolean().optional(),
+        pinned: z.boolean().optional(),
+        markedUnread: z.boolean().optional(),
+        muteHours: z.number().int().min(1).max(8760).nullable().optional(),
+        clear: z.boolean().optional(),
+        deleteForMe: z.boolean().optional(),
+      }),
+    );
     return setConversationState(user.id, c, body);
   }
   if (b === "messages" && c && d === "react" && method === "POST") {
     const body = await readJson(request, z.object({ emoji: z.string().trim().min(1).max(16) }));
     return toggleMessageReaction(user.id, c, body.emoji);
+  }
+  if (b === "messages" && c && d === "edit" && method === "PATCH") {
+    const body = await readJson(request, z.object({ text: z.string().trim().min(1).max(4000) }));
+    return editSocialMessage(user.id, c, body.text);
+  }
+  if (b === "messages" && c && d === "hide" && method === "POST") {
+    return hideSocialMessage(user.id, c);
+  }
+  if (b === "messages" && c && d === "unsend" && method === "POST") {
+    return unsendSocialMessage(user.id, c);
+  }
+  if (b === "messages" && c && d === "pin" && method === "POST") {
+    const body = await readJson(request, z.object({ pinned: z.boolean() }));
+    return pinSocialMessage(user.id, c, body.pinned);
+  }
+  if (b === "messages" && c && d === "forward" && method === "POST") {
+    const body = await readJson(request, z.object({ conversationIds: z.array(z.string().min(1)).min(1).max(12) }));
+    return forwardSocialMessage(user.id, c, body.conversationIds);
   }
   if (b === "share" && !c && method === "POST") {
     await rateLimit(`creator-share:${user.id}`, 25, 60_000);

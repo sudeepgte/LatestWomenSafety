@@ -31,6 +31,8 @@ export type CreatorPost = {
   saveCount: number;
   viewCount?: number;
   createdAt: string;
+  updatedAt?: string;
+  moderationNote?: string | null;
   group?: { id: string; name: string; slug: string } | null;
   author: CreatorAuthor;
   media: CreatorMedia[];
@@ -41,6 +43,29 @@ export type CreatorPost = {
     savedCollectionId?: string | null;
     isFollowingAuthor: boolean;
   };
+};
+
+export type StorySticker = {
+  id: string;
+  type: "MENTION" | "HASHTAG" | "EMOJI";
+  label: string;
+  value: string;
+  userId?: string | null;
+  x: number;
+  y: number;
+};
+
+export type StoryStyleMetadata = {
+  fontStyle?: "classic" | "modern" | "bold" | "elegant";
+  textAlign?: "left" | "center" | "right";
+  fontSize?: number;
+  textColor?: "#FFFFFF" | "#0F172A" | "#FFE4E6" | "#FEF3C7";
+  highlight?: "none" | "translucent" | "solid-rose";
+  mediaFit?: "cover" | "contain";
+  mediaScale?: number;
+  mediaOffsetX?: number;
+  mediaOffsetY?: number;
+  stickers?: StorySticker[];
 };
 
 export type StoryGroup = {
@@ -58,12 +83,19 @@ export type StoryGroup = {
     caption: string | null;
     textContent: string | null;
     bgTheme: string;
+    hashtags: string[];
+    mentions: string[];
+    styleMetadata: StoryStyleMetadata | null;
     audience: string;
     expiresAt: string;
     createdAt: string;
     isOwner: boolean;
     seen: boolean;
     myReaction: string | null;
+    canReact?: boolean;
+    canReply?: boolean;
+    viewsCount?: number;
+    reactionsCount?: number;
   }>;
 };
 

@@ -14,7 +14,7 @@ export type ChatCallPayload = {
 
 export type ChatSharedContentPayload = {
   postId: string;
-  contentType: "POST" | "REEL";
+  contentType: "POST" | "REEL" | "STORY";
   creatorName: string;
   captionPreview: string;
   thumbnailFileId?: string | null;

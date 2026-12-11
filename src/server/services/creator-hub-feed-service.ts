@@ -5,8 +5,8 @@ import {
   assertCreatorNotRestricted,
   canViewPost,
   ensureSocialProfile,
+  filterAllowedMentions,
   getSocialGraphContext,
-  isBlockedBetween,
   isFollowing,
 } from "@/server/services/creator-hub-authz";
 import type { Prisma, SocialAudience, SocialPostKind } from "@prisma/client";
@@ -217,7 +217,12 @@ export async function getMyContent(viewerId: string, status?: string) {
   const rows = await prisma.socialPost.findMany({
     where: {
       authorId: viewerId,
-      status: status === "DRAFT" || status === "ARCHIVED" || status === "PUBLISHED" ? status : { not: "REMOVED" },
+      status:
+        status === "DRAFT" || status === "ARCHIVED" || status === "PUBLISHED"
+          ? status
+          : status === "ALL"
+            ? { in: ["DRAFT", "PUBLISHED", "ARCHIVED", "HIDDEN"] }
+            : { not: "REMOVED" },
     },
     include: {
       author: { select: PUBLIC_AUTHOR_SELECT },
@@ -225,9 +230,14 @@ export async function getMyContent(viewerId: string, status?: string) {
       group: { select: { id: true, name: true, slug: true } },
     },
     orderBy: { createdAt: "desc" },
-    take: 60,
+    take: status === "ALL" ? 200 : 60,
   });
-  return hydratePosts(viewerId, rows, graph.followingIds);
+  const hydrated = await hydratePosts(viewerId, rows, graph.followingIds);
+  if (status !== "ALL") return hydrated;
+  return hydrated.map((item, index) => ({
+    ...item,
+    moderationNote: rows[index]?.moderationNote ?? null,
+  }));
 }
 
 export async function createPost(
@@ -252,7 +262,7 @@ export async function createPost(
     }>;
   },
 ) {
-  await assertCreatorNotRestricted(userId);
+  await assertCreatorNotRestricted(userId, input.kind === "REEL" ? "REEL" : "POST");
 
   const mediaList = input.media ?? [];
   if (!input.caption.trim() && mediaList.length === 0) {
@@ -297,6 +307,13 @@ export async function createPost(
     ),
   );
 
+  const extractedMentions = [
+    ...(input.mentions ?? []),
+    ...(input.caption.match(/@([a-zA-Z0-9_.]+)/g) ?? []),
+  ];
+  const allowedMentionUsers = await filterAllowedMentions(userId, extractedMentions);
+  const normalizedMentions = allowedMentionUsers.map((m) => m.username);
+
   const created = await prisma.socialPost.create({
     data: {
       authorId: userId,
@@ -304,7 +321,7 @@ export async function createPost(
       caption: input.caption.trim(),
       category: input.category,
       hashtags: normalizedHashtags,
-      mentions: input.mentions ?? [],
+      mentions: normalizedMentions,
       audience: resolvedAudience,
       status: input.status,
       groupId: input.groupId || null,
@@ -328,15 +345,11 @@ export async function createPost(
     },
   });
 
-  // Notify eligible mentioned members if published
-  if (created.status === "PUBLISHED" && created.mentions.length > 0) {
-    const mentionedProfiles = await prisma.socialProfile.findMany({
-      where: { username: { in: created.mentions } },
-      select: { userId: true },
-    });
-    for (const mp of mentionedProfiles) {
+  // Notify eligible mentioned members if published and authorized to view
+  if (created.status === "PUBLISHED" && allowedMentionUsers.length > 0) {
+    for (const mp of allowedMentionUsers) {
       if (mp.userId === userId) continue;
-      if (await isBlockedBetween(userId, mp.userId)) continue;
+      if (!(await canViewPost(mp.userId, created))) continue;
       await notify({
         userId: mp.userId,
         type: "GENERAL",
@@ -360,9 +373,18 @@ export async function updatePost(
     caption?: string;
     category?: string;
     hashtags?: string[];
+    mentions?: string[];
     audience?: SocialAudience;
     status?: "DRAFT" | "PUBLISHED" | "ARCHIVED";
     commentsDisabled?: boolean;
+    media?: Array<{
+      fileId: string;
+      mediaType: "IMAGE" | "VIDEO";
+      thumbnailFileId?: string | null;
+      durationSeconds?: number | null;
+      width?: number | null;
+      height?: number | null;
+    }>;
   },
 ) {
   const existing = await prisma.socialPost.findUnique({ where: { id: postId } });
@@ -372,6 +394,71 @@ export async function updatePost(
   if (existing.authorId !== userId) {
     throw new AppError("You can only edit your own content.", 403, "FORBIDDEN");
   }
+  if (existing.status === "HIDDEN") {
+    throw new AppError(
+      "This content was restricted by an administrator and cannot be changed.",
+      403,
+      "MODERATED",
+    );
+  }
+  if (input.status === "PUBLISHED" && existing.status !== "PUBLISHED") {
+    await assertCreatorNotRestricted(userId, existing.kind === "REEL" ? "REEL" : "POST");
+  }
+
+  let nextMentions: string[] | undefined;
+  if (input.mentions !== undefined || input.caption !== undefined) {
+    const caption = input.caption ?? existing.caption;
+    const extracted = [
+      ...(input.mentions ?? existing.mentions),
+      ...(caption.match(/@([a-zA-Z0-9_.]+)/g) ?? []),
+    ];
+    const allowed = await filterAllowedMentions(userId, extracted);
+    nextMentions = allowed.map((item) => item.username);
+  }
+
+  if (input.media) {
+    const fileIds = input.media.flatMap((item) => [
+      item.fileId,
+      ...(item.thumbnailFileId ? [item.thumbnailFileId] : []),
+    ]);
+    if (fileIds.length > 0) {
+      const ownedCount = await prisma.uploadedFile.count({
+        where: { id: { in: fileIds }, ownerId: userId },
+      });
+      if (ownedCount !== new Set(fileIds).size) {
+        throw new AppError("Invalid or unauthorized media attachment.", 403, "FORBIDDEN");
+      }
+    }
+    if (existing.kind === "REEL" && !input.media.some((item) => item.mediaType === "VIDEO")) {
+      throw new AppError("Reels require a video attachment.", 400, "VIDEO_REQUIRED");
+    }
+    await prisma.socialPostMedia.deleteMany({ where: { postId } });
+    if (input.media.length > 0) {
+      await prisma.socialPostMedia.createMany({
+        data: input.media.map((item, index) => ({
+          postId,
+          fileId: item.fileId,
+          mediaType: item.mediaType,
+          thumbnailFileId: item.thumbnailFileId || null,
+          durationSeconds: item.durationSeconds ?? null,
+          width: item.width ?? null,
+          height: item.height ?? null,
+          sortOrder: index,
+        })),
+      });
+    }
+  }
+
+  const nextKind =
+    input.media && existing.kind !== "REEL" && existing.kind !== "GROUP_POST"
+      ? input.media.some((item) => item.mediaType === "VIDEO")
+        ? "VIDEO"
+        : input.media.length > 1
+          ? "MULTI_IMAGE"
+          : input.media.length === 1
+            ? "IMAGE"
+            : "TEXT"
+      : undefined;
 
   const updated = await prisma.socialPost.update({
     where: { id: postId },
@@ -385,9 +472,11 @@ export async function updatePost(
             ),
           }
         : {}),
+      ...(nextMentions !== undefined ? { mentions: nextMentions } : {}),
       ...(input.audience !== undefined && !existing.groupId ? { audience: input.audience } : {}),
       ...(input.status !== undefined ? { status: input.status } : {}),
       ...(input.commentsDisabled !== undefined ? { commentsDisabled: input.commentsDisabled } : {}),
+      ...(nextKind ? { kind: nextKind } : {}),
     },
     include: {
       author: { select: PUBLIC_AUTHOR_SELECT },
@@ -561,7 +650,7 @@ export async function createComment(
   postId: string,
   input: { body: string; parentId?: string | null; mentions?: string[] },
 ) {
-  await assertCreatorNotRestricted(userId);
+  await assertCreatorNotRestricted(userId, "COMMENT");
   const post = await prisma.socialPost.findUnique({
     where: { id: postId },
     select: { id: true, authorId: true, audience: true, status: true, groupId: true, commentsDisabled: true, kind: true },

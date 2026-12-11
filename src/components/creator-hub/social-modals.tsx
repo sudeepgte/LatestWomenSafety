@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Check, Search, UserMinus, UserPlus, Users, X } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
+import { CreatorAvatar } from "./avatar";
 import type { SuggestedMember } from "./types";
 
 type ConnectionUser = {
@@ -102,32 +103,43 @@ export function ConnectionsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0F172A]/50 p-0 sm:p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-[#0F172A]/50 p-0 sm:p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-label="Followers and Following"
+      aria-label={tab === "followers" ? "Followers" : "Following"}
     >
-      <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xl flex flex-col max-h-[85vh] space-y-3">
+      <div className="flex h-[100dvh] w-full flex-col bg-white p-4 shadow-xl sm:h-auto sm:max-h-[85vh] sm:max-w-md sm:rounded-2xl sm:border sm:border-[#E2E8F0] sm:p-5 space-y-3">
         <div className="flex items-center justify-between border-b border-[#F1F5F9] pb-3 shrink-0">
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setTab("followers")}
-              className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold ${
-                tab === "followers" ? "bg-[#F43F5E] text-white" : "text-[#64748B] hover:bg-[#F8FAFC]"
-              }`}
-            >
-              Followers ({followers.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("following")}
-              className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold ${
-                tab === "following" ? "bg-[#F43F5E] text-white" : "text-[#64748B] hover:bg-[#F8FAFC]"
-              }`}
-            >
-              Following ({following.length})
-            </button>
+          <div className="min-w-0">
+            <h2 className="text-base font-bold text-[#0F172A]">
+              {tab === "followers" ? "Followers" : "Following"}
+            </h2>
+            <div className="mt-2 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setTab("followers")}
+                className={`inline-flex h-9 items-center rounded-xl px-3 text-xs font-semibold transition ${
+                  tab === "followers" ? "bg-[#F43F5E] text-white" : "text-[#64748B] hover:bg-[#F8FAFC]"
+                }`}
+              >
+                Followers
+                <span className={`ml-1.5 ${tab === "followers" ? "text-white/80" : "text-[#94A3B8]"}`}>
+                  {followers.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("following")}
+                className={`inline-flex h-9 items-center rounded-xl px-3 text-xs font-semibold transition ${
+                  tab === "following" ? "bg-[#F43F5E] text-white" : "text-[#64748B] hover:bg-[#F8FAFC]"
+                }`}
+              >
+                Following
+                <span className={`ml-1.5 ${tab === "following" ? "text-white/80" : "text-[#94A3B8]"}`}>
+                  {following.length}
+                </span>
+              </button>
+            </div>
           </div>
           <button
             type="button"
@@ -164,19 +176,10 @@ export function ConnectionsModal({
                 <Link
                   href={`/dashboard/creator-hub/profile/${u.username}`}
                   onClick={onClose}
+                  aria-label={`View profile of @${u.username}`}
                   className="flex items-center gap-2.5 min-w-0 flex-1"
                 >
-                  {u.avatarUrl ? (
-                    <img
-                      src={u.avatarUrl}
-                      alt={u.displayName}
-                      className="h-9 w-9 shrink-0 rounded-full object-cover border border-[#E2E8F0]"
-                    />
-                  ) : (
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#FFF1F2] text-xs font-bold text-[#E11D48]">
-                      {u.displayName.slice(0, 2).toUpperCase()}
-                    </span>
-                  )}
+                  <CreatorAvatar src={u.avatarUrl} name={u.displayName} size="md" />
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-[#0F172A] truncate">{u.displayName}</p>
                     <p className="text-[11px] text-[#64748B] truncate">@{u.username}</p>
@@ -188,10 +191,10 @@ export function ConnectionsModal({
                     <button
                       type="button"
                       onClick={() => void handleFollowAction(u)}
-                      className={`rounded-xl px-3 py-1.5 text-[11px] font-semibold ${
+                      className={`inline-flex h-10 items-center rounded-xl px-3 text-[11px] font-semibold transition ${
                         u.followState === "FOLLOW"
                           ? "bg-[#F43F5E] text-white hover:bg-[#E11D48]"
-                          : "border border-[#E2E8F0] bg-[#F8FAFC] text-[#334155]"
+                          : "border border-[#E2E8F0] bg-white text-[#334155] hover:bg-[#F8FAFC]"
                       }`}
                     >
                       {u.followState === "FOLLOWING"
@@ -208,7 +211,7 @@ export function ConnectionsModal({
                       type="button"
                       onClick={() => void removeFollower(u.id)}
                       title="Remove follower"
-                      className="rounded-lg border border-[#E2E8F0] p-1.5 text-[#64748B] hover:bg-red-50 hover:text-red-600"
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2E8F0] text-[#64748B] hover:bg-red-50 hover:text-red-600"
                     >
                       <UserMinus className="h-3.5 w-3.5" />
                     </button>
@@ -345,9 +348,7 @@ export function FollowRequestsModal({
                     onClick={onClose}
                     className="flex items-center gap-2.5 min-w-0 flex-1"
                   >
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#FFF1F2] text-xs font-bold text-[#E11D48]">
-                      {r.user.displayName.slice(0, 2).toUpperCase()}
-                    </span>
+                    <CreatorAvatar src={r.user.avatarUrl} name={r.user.displayName} size="md" />
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-[#0F172A] truncate">{r.user.displayName}</p>
                       <p className="text-[11px] text-[#64748B] truncate">@{r.user.username}</p>
@@ -385,9 +386,7 @@ export function FollowRequestsModal({
                   onClick={onClose}
                   className="flex items-center gap-2.5 min-w-0 flex-1"
                 >
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#FFF1F2] text-xs font-bold text-[#E11D48]">
-                    {r.user.displayName.slice(0, 2).toUpperCase()}
-                  </span>
+                  <CreatorAvatar src={r.user.avatarUrl} name={r.user.displayName} size="md" />
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-[#0F172A] truncate">{r.user.displayName}</p>
                     <p className="text-[11px] text-[#64748B] truncate">@{r.user.username}</p>
@@ -514,17 +513,7 @@ export function SuggestionsModal({
                   onClick={onClose}
                   className="flex items-center gap-2.5 min-w-0 flex-1"
                 >
-                  {m.avatarUrl ? (
-                    <img
-                      src={m.avatarUrl}
-                      alt={m.displayName}
-                      className="h-9 w-9 shrink-0 rounded-full object-cover border border-[#E2E8F0]"
-                    />
-                  ) : (
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#FFF1F2] text-xs font-bold text-[#E11D48]">
-                      {m.displayName.slice(0, 2).toUpperCase()}
-                    </span>
-                  )}
+                  <CreatorAvatar src={m.avatarUrl} name={m.displayName} size="md" />
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-[#0F172A] truncate">{m.displayName}</p>
                     <p className="text-[11px] text-[#64748B] truncate">@{m.username}</p>

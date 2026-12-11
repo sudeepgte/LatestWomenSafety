@@ -3,14 +3,16 @@ import { prisma } from "@/server/database/prisma";
 import { notify } from "@/server/services/notification-service";
 import {
   assertCreatorNotRestricted,
+  canInteractWithStory,
   canViewPost,
   canViewStory,
   ensureSocialProfile,
+  filterAllowedMentions,
   getSocialGraphContext,
   isBlockedBetween,
   isFollowing,
 } from "@/server/services/creator-hub-authz";
-import type { SocialAudience } from "@prisma/client";
+import type { Prisma, SocialAudience } from "@prisma/client";
 
 export async function getProfileByUsername(viewerId: string, usernameOrMe: string) {
   const { profile: viewerProfile } = await ensureSocialProfile(viewerId);
@@ -31,7 +33,7 @@ export async function getProfileByUsername(viewerId: string, usernameOrMe: strin
     throw new AppError("Profile unavailable.", 404, "NOT_FOUND");
   }
 
-  const [userRow, settings, followersCount, followingCount, postCount, relOut, relIn, reqOut] =
+  const [userRow, settings, followersCount, followingCount, relOut, relIn, reqOut, muteRow] =
     await Promise.all([
       prisma.user.findUnique({
         where: { id: targetUserId },
@@ -40,13 +42,6 @@ export async function getProfileByUsername(viewerId: string, usernameOrMe: strin
       prisma.socialPrivacySettings.findUnique({ where: { userId: targetUserId } }),
       prisma.followRelationship.count({ where: { followingId: targetUserId } }),
       prisma.followRelationship.count({ where: { followerId: targetUserId } }),
-      prisma.socialPost.count({
-        where: {
-          authorId: targetUserId,
-          status: "PUBLISHED",
-          ...(isOwner ? {} : { audience: { not: "ONLY_ME" } }),
-        },
-      }),
       isOwner
         ? Promise.resolve(null)
         : prisma.followRelationship.findUnique({
@@ -62,6 +57,12 @@ export async function getProfileByUsername(viewerId: string, usernameOrMe: strin
         : prisma.followRequest.findUnique({
             where: { requesterId_targetId: { requesterId: viewerId, targetId: targetUserId } },
           }),
+      isOwner
+        ? Promise.resolve(null)
+        : prisma.memberMute.findUnique({
+            where: { muterId_mutedId: { muterId: viewerId, mutedId: targetUserId } },
+            select: { mutedId: true },
+          }),
     ]);
 
   const isFollowingTarget = Boolean(relOut);
@@ -69,6 +70,29 @@ export async function getProfileByUsername(viewerId: string, usernameOrMe: strin
   const hasPendingRequest = reqOut?.status === "PENDING";
   const isPrivateAccount = settings?.accountPrivacy === "PRIVATE" || targetProfile.isPrivate;
   const canViewContent = isOwner || !isPrivateAccount || isFollowingTarget;
+  const statAudiences: SocialAudience[] = isOwner
+    ? ["COMMUNITY", "FOLLOWERS", "ONLY_ME", "GROUP"]
+    : isFollowingTarget || isPrivateAccount
+      ? ["COMMUNITY", "FOLLOWERS"]
+      : ["COMMUNITY"];
+  const [postCount, reelCount, activeStoryCount] = await Promise.all([
+    prisma.socialPost.count({
+      where: { authorId: targetUserId, status: "PUBLISHED", kind: { not: "REEL" }, audience: { in: statAudiences } },
+    }),
+    prisma.socialPost.count({
+      where: { authorId: targetUserId, status: "PUBLISHED", kind: "REEL", audience: { in: statAudiences } },
+    }),
+    canViewContent
+      ? prisma.socialStory.count({
+          where: {
+            authorId: targetUserId,
+            status: "PUBLISHED",
+            expiresAt: { gt: new Date() },
+            audience: { in: statAudiences },
+          },
+        })
+      : Promise.resolve(0),
+  ]);
 
   let followState: "SELF" | "FOLLOWING" | "REQUESTED" | "FOLLOW_BACK" | "FOLLOW" = "FOLLOW";
   if (isOwner) followState = "SELF";
@@ -115,6 +139,7 @@ export async function getProfileByUsername(viewerId: string, usernameOrMe: strin
       caption: p.caption,
       category: p.category,
       hashtags: p.hashtags,
+      mentions: p.mentions,
       audience: p.audience,
       status: p.status,
       commentsDisabled: p.commentsDisabled,
@@ -122,6 +147,7 @@ export async function getProfileByUsername(viewerId: string, usernameOrMe: strin
       commentCount: p.commentCount,
       shareCount: p.shareCount,
       saveCount: p.saveCount,
+      viewCount: p.viewCount,
       createdAt: p.createdAt.toISOString(),
       group: p.group,
       author: {
@@ -159,7 +185,9 @@ export async function getProfileByUsername(viewerId: string, usernameOrMe: strin
       username: targetProfile.username,
       displayName: targetProfile.displayName,
       bio: targetProfile.bio,
-      interests: Array.isArray(targetProfile.interestsJson) ? targetProfile.interestsJson : [],
+      interests: Array.isArray(targetProfile.interestsJson)
+        ? targetProfile.interestsJson.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        : [],
       avatarUrl: userRow?.memberProfile?.avatarKey
         ? `/api/creator-hub/media/${userRow.memberProfile.avatarKey}`
         : null,
@@ -168,6 +196,9 @@ export async function getProfileByUsername(viewerId: string, usernameOrMe: strin
       followersCount,
       followingCount,
       postCount,
+      reelCount,
+      hasActiveStory: activeStoryCount > 0,
+      isMuted: Boolean(muteRow),
       isOwner,
       followState,
       canViewContent,
@@ -182,6 +213,105 @@ export async function getProfileByUsername(viewerId: string, usernameOrMe: strin
   };
 }
 
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function rewriteHandleText(text: string, from: string, to: string) {
+  const re = new RegExp(`(^|[^A-Za-z0-9_.-])@${escapeRegExp(from)}(?![A-Za-z0-9_.-])`, "gi");
+  return text.replace(re, `$1@${to}`);
+}
+
+function rewriteMentionList(list: string[], from: string, to: string) {
+  return list.map((item) => (item.replace(/^@/, "").toLowerCase() === from ? to : item));
+}
+
+async function rewriteHandleReferences(from: string, to: string) {
+  if (!from || from === to) return;
+  const mentionWhere = { mentions: { has: from } };
+  const handle = `@${from}`;
+
+  const [posts, comments, stories] = await Promise.all([
+    prisma.socialPost.findMany({
+      where: { OR: [mentionWhere, { caption: { contains: handle, mode: "insensitive" } }] },
+      select: { id: true, mentions: true, caption: true },
+      take: 400,
+    }),
+    prisma.socialComment.findMany({
+      where: { OR: [mentionWhere, { body: { contains: handle, mode: "insensitive" } }] },
+      select: { id: true, mentions: true, body: true },
+      take: 400,
+    }),
+    prisma.socialStory.findMany({
+      where: {
+        OR: [
+          mentionWhere,
+          { caption: { contains: handle, mode: "insensitive" } },
+          { textContent: { contains: handle, mode: "insensitive" } },
+        ],
+      },
+      select: { id: true, mentions: true, caption: true, textContent: true },
+      take: 200,
+    }),
+  ]);
+
+  if (posts.length + comments.length + stories.length === 0) return;
+  await prisma.$transaction(async (tx) => {
+    for (const post of posts) {
+      await tx.socialPost.update({
+        where: { id: post.id },
+        data: {
+          mentions: rewriteMentionList(post.mentions, from, to),
+          caption: rewriteHandleText(post.caption, from, to),
+        },
+      });
+    }
+    for (const comment of comments) {
+      await tx.socialComment.update({
+        where: { id: comment.id },
+        data: {
+          mentions: rewriteMentionList(comment.mentions, from, to),
+          body: rewriteHandleText(comment.body, from, to),
+        },
+      });
+    }
+    for (const story of stories) {
+      await tx.socialStory.update({
+        where: { id: story.id },
+        data: {
+          mentions: rewriteMentionList(story.mentions, from, to),
+          ...(story.caption ? { caption: rewriteHandleText(story.caption, from, to) } : {}),
+          ...(story.textContent ? { textContent: rewriteHandleText(story.textContent, from, to) } : {}),
+        },
+      });
+    }
+  });
+}
+
+function uniqueInterests(interests: string[] | undefined) {
+  if (!interests) return undefined;
+  const seen = new Set<string>();
+  const next: string[] = [];
+  for (const raw of interests) {
+    const value = raw.trim();
+    const key = value.toLowerCase();
+    if (!value || seen.has(key)) continue;
+    seen.add(key);
+    next.push(value);
+    if (next.length >= 12) break;
+  }
+  return next;
+}
+
+export async function checkUsernameAvailability(userId: string, username: string) {
+  const normalized = username.trim().toLowerCase();
+  const taken = await prisma.socialProfile.findFirst({
+    where: { username: normalized, userId: { not: userId } },
+    select: { id: true },
+  });
+  return { available: !taken, username: normalized };
+}
+
 export async function updateMyProfile(
   userId: string,
   input: {
@@ -189,10 +319,11 @@ export async function updateMyProfile(
     displayName: string;
     bio?: string | null;
     coverFileId?: string | null;
+    avatarFileId?: string | null;
     interests?: string[];
   },
 ) {
-  await ensureSocialProfile(userId);
+  const { profile: current } = await ensureSocialProfile(userId);
   const normalizedUsername = input.username.toLowerCase();
   const taken = await prisma.socialProfile.findFirst({
     where: { username: normalizedUsername, userId: { not: userId } },
@@ -212,16 +343,59 @@ export async function updateMyProfile(
     }
   }
 
-  return prisma.socialProfile.update({
+  if (input.avatarFileId) {
+    const file = await prisma.uploadedFile.findUnique({
+      where: { id: input.avatarFileId },
+      select: { ownerId: true, mimeType: true, purpose: true },
+    });
+    if (!file || file.ownerId !== userId) {
+      throw new AppError("Invalid profile photo.", 403, "FORBIDDEN");
+    }
+    if (!file.mimeType.startsWith("image/")) {
+      throw new AppError("Profile photo must be an image.", 400, "INVALID_FILE");
+    }
+    if (file.purpose !== "avatar" && file.purpose !== "creator_hub_avatar") {
+      throw new AppError("Invalid profile photo.", 400, "INVALID_FILE");
+    }
+    await prisma.uploadedFile.update({
+      where: { id: input.avatarFileId },
+      data: { visibility: "PUBLIC" },
+    });
+    await prisma.memberProfile.upsert({
+      where: { userId },
+      update: { avatarKey: input.avatarFileId },
+      create: { userId, avatarKey: input.avatarFileId },
+    });
+  } else if (input.avatarFileId === null) {
+    await prisma.memberProfile.updateMany({
+      where: { userId },
+      data: { avatarKey: null },
+    });
+  }
+
+  if (current.username !== normalizedUsername) {
+    await rewriteHandleReferences(current.username, normalizedUsername);
+  }
+
+  const interests = uniqueInterests(input.interests);
+  const updated = await prisma.socialProfile.update({
     where: { userId },
     data: {
       username: normalizedUsername,
       displayName: input.displayName,
       bio: input.bio ?? null,
       ...(input.coverFileId !== undefined ? { coverFileId: input.coverFileId } : {}),
-      ...(input.interests !== undefined ? { interestsJson: input.interests } : {}),
+      ...(interests !== undefined ? { interestsJson: interests } : {}),
     },
   });
+  const member = await prisma.memberProfile.findUnique({
+    where: { userId },
+    select: { avatarKey: true },
+  });
+  return {
+    ...updated,
+    avatarUrl: member?.avatarKey ? `/api/creator-hub/media/${member.avatarKey}` : null,
+  };
 }
 
 export async function getPrivacySettings(userId: string) {
@@ -236,10 +410,15 @@ export async function updatePrivacySettings(
     defaultPostAudience: SocialAudience;
     defaultReelAudience: SocialAudience;
     defaultStoryAudience: SocialAudience;
-    allowMessageRequests: "MUTUALS" | "FOLLOWERS" | "COMMUNITY";
+    allowMessageRequests: "MUTUALS" | "FOLLOWERS" | "COMMUNITY" | "NONE";
     allowComments: "EVERYONE" | "FOLLOWERS" | "NONE";
     allowGroupInvites: "FOLLOWERS" | "COMMUNITY" | "NONE";
     allowMentions: "FOLLOWERS" | "COMMUNITY" | "NONE";
+    allowStoryReplies?: "FOLLOWERS" | "COMMUNITY" | "NONE";
+    allowStoryReactions?: "FOLLOWERS" | "COMMUNITY" | "NONE";
+    allowCalls?: "MUTUALS" | "FOLLOWERS" | "COMMUNITY" | "NONE";
+    showActivityStatus?: boolean;
+    showReadReceipts?: boolean;
   },
 ) {
   await ensureSocialProfile(userId);
@@ -598,10 +777,14 @@ export async function createStory(
     caption?: string | null;
     textContent?: string | null;
     bgTheme: string;
+    hashtags?: string[];
+    mentions?: string[];
+    styleMetadata?: Prisma.InputJsonValue | null;
     audience: "COMMUNITY" | "FOLLOWERS" | "ONLY_ME";
   },
 ) {
-  await assertCreatorNotRestricted(userId);
+  const { profile: authorProfile } = await ensureSocialProfile(userId);
+  await assertCreatorNotRestricted(userId, "STORY");
   if (input.mediaType !== "TEXT" && !input.mediaFileId) {
     throw new AppError("Select an image or video for your story.", 400, "MEDIA_REQUIRED");
   }
@@ -618,6 +801,30 @@ export async function createStory(
     }
   }
 
+  // Extract & normalize hashtags from explicit list, caption, textContent, and stickers
+  const stickerList = Array.isArray((input.styleMetadata as { stickers?: unknown } | null)?.stickers)
+    ? ((input.styleMetadata as { stickers: Array<{ type?: string; value?: string }> }).stickers ?? [])
+    : [];
+  const extractedTags = [
+    ...(input.hashtags ?? []),
+    ...(input.caption?.match(/#([a-zA-Z0-9_]+)/g) ?? []),
+    ...(input.textContent?.match(/#([a-zA-Z0-9_]+)/g) ?? []),
+    ...stickerList.filter((s) => s.type === "HASHTAG" && s.value).map((s) => s.value as string),
+  ];
+  const normalizedHashtags = Array.from(
+    new Set(extractedTags.map((h) => h.replace(/^#/, "").trim().toLowerCase()).filter(Boolean)),
+  ).slice(0, 20);
+
+  // Extract & verify @mentions against active non-blocked member profiles
+  const extractedMentions = [
+    ...(input.mentions ?? []),
+    ...(input.caption?.match(/@([a-zA-Z0-9_.]+)/g) ?? []),
+    ...(input.textContent?.match(/@([a-zA-Z0-9_.]+)/g) ?? []),
+    ...stickerList.filter((s) => s.type === "MENTION" && s.value).map((s) => s.value as string),
+  ];
+  const verifiedMentionUsers = await filterAllowedMentions(userId, extractedMentions);
+  const normalizedMentions = verifiedMentionUsers.map((m) => m.username);
+
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
   const story = await prisma.socialStory.create({
     data: {
@@ -627,11 +834,30 @@ export async function createStory(
       caption: input.caption?.trim() || null,
       textContent: input.textContent?.trim() || null,
       bgTheme: input.bgTheme,
+      hashtags: normalizedHashtags,
+      mentions: normalizedMentions,
+      styleMetadata: input.styleMetadata ?? undefined,
       audience: input.audience,
       status: "PUBLISHED",
       expiresAt,
     },
   });
+
+  // Notify mentioned members only if they are authorized to view this story
+  for (const mp of verifiedMentionUsers) {
+    if (mp.userId === userId) continue;
+    if (await canViewStory(mp.userId, story)) {
+      await notify({
+        userId: mp.userId,
+        type: "GENERAL",
+        title: "Story mention",
+        body: `${authorProfile.displayName} mentioned you in a story.`,
+        href: "/dashboard/creator-hub/stories",
+        email: false,
+      });
+    }
+  }
+
   return story;
 }
 
@@ -663,10 +889,14 @@ export async function listActiveStories(viewerId: string) {
           name: true,
           memberProfile: { select: { avatarKey: true } },
           socialProfile: { select: { username: true, displayName: true } },
+          socialPrivacySettings: {
+            select: { allowStoryReplies: true, allowStoryReactions: true },
+          },
         },
       },
       views: { where: { viewerId }, select: { viewedAt: true } },
       reactions: { where: { userId: viewerId }, select: { emoji: true } },
+      _count: { select: { views: true, reactions: true } },
     },
     orderBy: { createdAt: "asc" },
     take: 100,
@@ -685,12 +915,19 @@ export async function listActiveStories(viewerId: string) {
         caption: string | null;
         textContent: string | null;
         bgTheme: string;
+        hashtags: string[];
+        mentions: string[];
+        styleMetadata: Prisma.JsonValue | null;
         audience: string;
         expiresAt: string;
         createdAt: string;
         isOwner: boolean;
         seen: boolean;
         myReaction: string | null;
+        canReact: boolean;
+        canReply: boolean;
+        viewsCount?: number;
+        reactionsCount?: number;
       }>;
     }
   >();
@@ -714,6 +951,15 @@ export async function listActiveStories(viewerId: string) {
       byAuthor.set(s.authorId, bucket);
     }
     if (!seen) bucket.hasUnseen = true;
+    const isOwner = s.authorId === viewerId;
+    const isFollowerOfAuthor = isOwner || graph.followingIds.has(s.authorId);
+    const reactRule = s.author.socialPrivacySettings?.allowStoryReactions ?? "FOLLOWERS";
+    const replyRule = s.author.socialPrivacySettings?.allowStoryReplies ?? "FOLLOWERS";
+    const canReact =
+      isOwner || reactRule === "COMMUNITY" || (reactRule === "FOLLOWERS" && isFollowerOfAuthor);
+    const canReply =
+      isOwner || replyRule === "COMMUNITY" || (replyRule === "FOLLOWERS" && isFollowerOfAuthor);
+
     bucket.stories.push({
       id: s.id,
       mediaType: s.mediaType,
@@ -721,12 +967,20 @@ export async function listActiveStories(viewerId: string) {
       caption: s.caption,
       textContent: s.textContent,
       bgTheme: s.bgTheme,
+      hashtags: s.hashtags,
+      mentions: s.mentions,
+      styleMetadata: s.styleMetadata ?? null,
       audience: s.audience,
       expiresAt: s.expiresAt.toISOString(),
       createdAt: s.createdAt.toISOString(),
-      isOwner: s.authorId === viewerId,
+      isOwner,
       seen,
       myReaction: s.reactions[0]?.emoji ?? null,
+      canReact,
+      canReply,
+      ...(isOwner
+        ? { viewsCount: s._count.views, reactionsCount: s._count.reactions }
+        : {}),
     });
   }
 
@@ -758,23 +1012,37 @@ export async function reactToStory(userId: string, storyId: string, emoji: strin
   if (!story || !(await canViewStory(userId, story))) {
     throw new AppError("Story has expired or is unavailable.", 404, "STORY_UNAVAILABLE");
   }
+  if (!(await canInteractWithStory(userId, story.authorId, "REACTION"))) {
+    throw new AppError("Story reactions are restricted by this member.", 403, "REACTION_RESTRICTED");
+  }
+  const cleanEmoji = emoji.trim();
+  if (!cleanEmoji) {
+    await prisma.socialStoryReaction.deleteMany({ where: { storyId, userId } });
+    return { emoji: null };
+  }
+
+  const existing = await prisma.socialStoryReaction.findUnique({
+    where: { storyId_userId: { storyId, userId } },
+    select: { emoji: true },
+  });
+
   await prisma.socialStoryReaction.upsert({
     where: { storyId_userId: { storyId, userId } },
-    update: { emoji },
-    create: { storyId, userId, emoji },
+    update: { emoji: cleanEmoji },
+    create: { storyId, userId, emoji: cleanEmoji },
   });
-  if (story.authorId !== userId) {
+  if (story.authorId !== userId && existing?.emoji !== cleanEmoji) {
     const { profile } = await ensureSocialProfile(userId);
     await notify({
       userId: story.authorId,
       type: "GENERAL",
       title: "Story reaction",
-      body: `${profile.displayName} reacted ${emoji} to your story.`,
+      body: `${profile.displayName} reacted ${cleanEmoji} to your story.`,
       href: "/dashboard/creator-hub/stories",
       email: false,
     });
   }
-  return { emoji };
+  return { emoji: cleanEmoji };
 }
 
 export async function deleteStory(userId: string, storyId: string) {
@@ -905,8 +1173,15 @@ export async function listSavedContent(userId: string, opts: { type?: string; co
     }),
   ]);
 
+  const likedRows = await prisma.socialLike.findMany({
+    where: { userId, postId: { in: items.map((item) => item.post.id) } },
+    select: { postId: true },
+  });
+  const likedSet = new Set(likedRows.map((row) => row.postId));
+
   const visibleItems = [];
   for (const item of items) {
+    if (item.post.status === "REMOVED") continue;
     if (opts.type === "REELS" && item.post.kind !== "REEL") continue;
     if (opts.type === "POSTS" && item.post.kind === "REEL") continue;
     const allowed = await canViewPost(userId, item.post);
@@ -921,9 +1196,17 @@ export async function listSavedContent(userId: string, opts: { type?: string; co
         caption: item.post.caption,
         category: item.post.category,
         hashtags: item.post.hashtags,
+        mentions: item.post.mentions,
+        audience: item.post.audience,
+        status: item.post.status,
+        commentsDisabled: item.post.commentsDisabled,
         likeCount: item.post.likeCount,
         commentCount: item.post.commentCount,
+        shareCount: item.post.shareCount,
+        saveCount: item.post.saveCount,
+        viewCount: item.post.viewCount,
         createdAt: item.post.createdAt.toISOString(),
+        group: item.post.group,
         author: {
           id: item.post.author.id,
           displayName: item.post.author.socialProfile?.displayName || item.post.author.name,
@@ -931,13 +1214,21 @@ export async function listSavedContent(userId: string, opts: { type?: string; co
           avatarUrl: item.post.author.memberProfile?.avatarKey
             ? `/api/creator-hub/media/${item.post.author.memberProfile.avatarKey}`
             : null,
+          isPrivate: item.post.author.socialProfile?.isPrivate ?? false,
         },
         media: item.post.media.map((m) => ({
           id: m.id,
           fileId: m.fileId,
           url: `/api/creator-hub/media/${m.fileId}`,
           mediaType: m.mediaType,
+          thumbnailUrl: m.thumbnailFileId ? `/api/creator-hub/media/${m.thumbnailFileId}` : null,
         })),
+        viewerState: {
+          isOwner: item.post.authorId === userId,
+          isLiked: likedSet.has(item.post.id),
+          isSaved: true,
+          isFollowingAuthor: false,
+        },
       },
     });
   }
@@ -1056,6 +1347,7 @@ export async function listBlockedAndMuted(userId: string) {
           select: {
             id: true,
             name: true,
+            memberProfile: { select: { avatarKey: true } },
             socialProfile: { select: { username: true, displayName: true } },
           },
         },
@@ -1068,6 +1360,7 @@ export async function listBlockedAndMuted(userId: string) {
           select: {
             id: true,
             name: true,
+            memberProfile: { select: { avatarKey: true } },
             socialProfile: { select: { username: true, displayName: true } },
           },
         },
@@ -1080,11 +1373,17 @@ export async function listBlockedAndMuted(userId: string) {
       userId: b.blocked.id,
       displayName: b.blocked.socialProfile?.displayName || b.blocked.name,
       username: b.blocked.socialProfile?.username || `member_${b.blocked.id.slice(-5)}`,
+      avatarUrl: b.blocked.memberProfile?.avatarKey
+        ? `/api/creator-hub/media/${b.blocked.memberProfile.avatarKey}`
+        : null,
     })),
     muted: mutes.map((m) => ({
       userId: m.muted.id,
       displayName: m.muted.socialProfile?.displayName || m.muted.name,
       username: m.muted.socialProfile?.username || `member_${m.muted.id.slice(-5)}`,
+      avatarUrl: m.muted.memberProfile?.avatarKey
+        ? `/api/creator-hub/media/${m.muted.memberProfile.avatarKey}`
+        : null,
     })),
   };
 }

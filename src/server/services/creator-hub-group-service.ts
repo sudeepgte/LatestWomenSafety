@@ -76,7 +76,7 @@ export async function createGroup(
     inviteUserIds?: string[];
   },
 ) {
-  await assertCreatorNotRestricted(ownerId);
+  await assertCreatorNotRestricted(ownerId, "GROUP");
   const slug = slugifyGroup(input.name);
 
   const group = await prisma.$transaction(async (tx) => {
@@ -121,7 +121,7 @@ export async function listGroups(viewerId: string, opts: { filter?: string; q?: 
   const q = opts.q?.trim();
   const category = opts.category && opts.category !== "ALL" ? opts.category : undefined;
 
-  const [myMemberships, myInvites, myJoinReqs, allGroups] = await Promise.all([
+  const [myMemberships, myInvites, myJoinReqs, allGroups, myCount, discoverCount] = await Promise.all([
     prisma.groupMembership.findMany({
       where: { userId: viewerId },
       select: { groupId: true, role: true },
@@ -167,12 +167,25 @@ export async function listGroups(viewerId: string, opts: { filter?: string; q?: 
       orderBy: [{ memberCount: "desc" }, { createdAt: "desc" }],
       take: 40,
     }),
+    prisma.communityGroup.count({
+      where: { status: "ACTIVE", members: { some: { userId: viewerId } } },
+    }),
+    prisma.communityGroup.count({
+      where: {
+        status: "ACTIVE",
+        OR: [
+          { privacy: { in: ["COMMUNITY", "PRIVATE"] } },
+          { members: { some: { userId: viewerId } } },
+        ],
+      },
+    }),
   ]);
 
   const roleMap = new Map(myMemberships.map((m) => [m.groupId, m.role]));
   const reqSet = new Set(myJoinReqs.map((r) => r.groupId));
 
   return {
+    counts: { my: myCount, discover: discoverCount },
     groups: allGroups.map((g) => ({
       id: g.id,
       name: g.name,

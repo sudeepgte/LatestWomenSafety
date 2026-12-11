@@ -3,13 +3,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  Bookmark,
   ChevronLeft,
   ChevronRight,
   Flag,
   Heart,
   Loader2,
+  MoreHorizontal,
   Pencil,
   Send,
+  Share2,
   Trash2,
   X,
 } from "lucide-react";
@@ -18,6 +21,7 @@ import { useToasts } from "@/components/ui/toast";
 import { CreatorAvatar, formatRelativeTime } from "./avatar";
 import { EmojiPicker, QUICK_REACTIONS, insertAtCursor } from "./emoji-picker";
 import { ReportModal } from "./report-modal";
+import { ShareModal } from "./share-modal";
 import type { CreatorPost } from "./types";
 
 type CommentItem = {
@@ -46,6 +50,8 @@ export function CommentsDrawer({
   post,
   commentsDisabled,
   onCountDelta,
+  onPostChange,
+  onPostRemoved,
 }: {
   open: boolean;
   onClose: () => void;
@@ -53,6 +59,8 @@ export function CommentsDrawer({
   post?: CreatorPost | null;
   commentsDisabled?: boolean;
   onCountDelta?: (delta: number) => void;
+  onPostChange?: (post: CreatorPost) => void;
+  onPostRemoved?: (postId: string) => void;
 }) {
   const push = useToasts((s) => s.push);
   const [loading, setLoading] = useState(false);
@@ -66,7 +74,18 @@ export function CommentsDrawer({
   const [submitting, setSubmitting] = useState(false);
   const [reportTargetId, setReportTargetId] = useState<string | null>(null);
   const [mediaIdx, setMediaIdx] = useState(0);
+  const [livePost, setLivePost] = useState<CreatorPost | null>(post ?? null);
+  const [editingPost, setEditingPost] = useState(false);
+  const [editCaption, setEditCaption] = useState("");
+  const [postMenuOpen, setPostMenuOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setLivePost(post ?? null);
+    setEditingPost(false);
+    setPostMenuOpen(false);
+  }, [post]);
 
   const loadComments = useCallback(
     async (cursor?: string | null) => {
@@ -159,8 +178,77 @@ export function CommentsDrawer({
     }
   };
 
-  const hasMedia = Boolean(post && post.media && post.media.length > 0);
-  const activeMedia = hasMedia ? post!.media[mediaIdx] ?? post!.media[0] : null;
+  const view = livePost ?? post ?? null;
+
+  const applyPost = (next: CreatorPost) => {
+    setLivePost(next);
+    onPostChange?.(next);
+  };
+
+  const togglePostLike = async () => {
+    if (!view) return;
+    try {
+      const res = await api<{ liked: boolean; likeCount: number }>(`/api/creator-hub/posts/${view.id}/like`, {
+        method: "POST",
+      });
+      applyPost({
+        ...view,
+        likeCount: res.likeCount,
+        viewerState: { ...view.viewerState, isLiked: res.liked },
+      });
+    } catch (err) {
+      push(err instanceof Error ? err.message : "Failed to update like.", "err");
+    }
+  };
+
+  const togglePostSave = async () => {
+    if (!view) return;
+    try {
+      const res = await api<{ saved: boolean; saveCount: number }>(`/api/creator-hub/posts/${view.id}/save`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      applyPost({
+        ...view,
+        saveCount: res.saveCount,
+        viewerState: { ...view.viewerState, isSaved: res.saved },
+      });
+      push(res.saved ? "Saved." : "Removed from saved.");
+    } catch (err) {
+      push(err instanceof Error ? err.message : "Failed to update save.", "err");
+    }
+  };
+
+  const savePostEdit = async () => {
+    if (!view) return;
+    try {
+      const updated = await api<CreatorPost>(`/api/creator-hub/posts/${view.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ caption: editCaption }),
+      });
+      applyPost({ ...view, ...updated, viewerState: updated.viewerState ?? view.viewerState });
+      setEditingPost(false);
+      push("Post updated.");
+    } catch (err) {
+      push(err instanceof Error ? err.message : "Failed to update post.", "err");
+    }
+  };
+
+  const deleteOwnPost = async () => {
+    if (!view) return;
+    if (!window.confirm("Delete this post?")) return;
+    try {
+      await api(`/api/creator-hub/posts/${view.id}`, { method: "DELETE" });
+      push("Post deleted.");
+      onPostRemoved?.(view.id);
+      onClose();
+    } catch (err) {
+      push(err instanceof Error ? err.message : "Failed to delete post.", "err");
+    }
+  };
+
+  const hasMedia = Boolean(view && view.media && view.media.length > 0);
+  const activeMedia = hasMedia ? view!.media[mediaIdx] ?? view!.media[0] : null;
 
   const renderComment = (c: CommentItem, isReply = false) => {
     const replies = c.replies ?? [];
@@ -322,12 +410,12 @@ export function CommentsDrawer({
               ) : (
                 <img
                   src={activeMedia.url}
-                  alt={post?.caption?.slice(0, 60) || "Post media"}
+                  alt={view?.caption?.slice(0, 60) || "Post media"}
                   className="max-h-full w-full object-contain"
                 />
               )}
 
-              {post!.media.length > 1 && (
+              {view!.media.length > 1 && (
                 <>
                   <button
                     type="button"
@@ -341,14 +429,14 @@ export function CommentsDrawer({
                   <button
                     type="button"
                     aria-label="Next media"
-                    onClick={() => setMediaIdx((i) => Math.min(post!.media.length - 1, i + 1))}
-                    disabled={mediaIdx === post!.media.length - 1}
+                    onClick={() => setMediaIdx((i) => Math.min(view!.media.length - 1, i + 1))}
+                    disabled={mediaIdx === view!.media.length - 1}
                     className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-black/55 p-1.5 text-white disabled:opacity-30"
                   >
                     <ChevronRight className="h-4 w-4" />
                   </button>
                   <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5 rounded-full bg-black/45 px-2.5 py-1">
-                    {post!.media.map((m, idx) => (
+                    {view!.media.map((m, idx) => (
                       <button
                         key={m.id}
                         type="button"
@@ -373,14 +461,14 @@ export function CommentsDrawer({
 
             {/* Header */}
             <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3 shrink-0">
-              {post ? (
+              {view ? (
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <CreatorAvatar src={post.author.avatarUrl} name={post.author.displayName} size="sm" />
+                  <CreatorAvatar src={view.author.avatarUrl} name={view.author.displayName} size="sm" />
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-[#0F172A] truncate">
-                      @{post.author.username}
+                      @{view.author.username}
                     </p>
-                    <p className="text-[11px] text-[#64748B] truncate">{post.category}</p>
+                    <p className="text-[11px] text-[#64748B] truncate">{view.category}</p>
                   </div>
                 </div>
               ) : (
@@ -398,15 +486,91 @@ export function CommentsDrawer({
 
             {/* Scrollable Caption + Comments List */}
             <div className="flex-1 overflow-y-auto px-4 py-3">
-              {post?.caption && (
-                <div className="flex items-start gap-2.5 border-b border-[#F1F5F9] pb-3 mb-2">
-                  <CreatorAvatar src={post.author.avatarUrl} name={post.author.displayName} size="xs" />
-                  <div className="min-w-0 text-xs sm:text-[13px] text-[#0F172A] leading-snug">
-                    <span className="font-bold mr-1.5">@{post.author.username}</span>
-                    <span className="text-[#334155] whitespace-pre-line">{post.caption}</span>
-                    <p className="mt-1 text-[11px] text-[#94A3B8]">
-                      {formatRelativeTime(post.createdAt)}
-                    </p>
+              {view && (
+                <div className="border-b border-[#F1F5F9] pb-3 mb-2">
+                  <div className="flex items-start gap-2.5">
+                    <CreatorAvatar src={view.author.avatarUrl} name={view.author.displayName} size="xs" />
+                    <div className="min-w-0 flex-1 text-xs sm:text-[13px] text-[#0F172A] leading-snug">
+                      {editingPost ? (
+                        <div className="space-y-2">
+                          <textarea
+                            value={editCaption}
+                            onChange={(event) => setEditCaption(event.target.value)}
+                            rows={3}
+                            maxLength={3000}
+                            className="w-full text-sm"
+                          />
+                          <div className="flex gap-2">
+                            <button type="button" onClick={() => void savePostEdit()} className="h-9 rounded-lg bg-[#F43F5E] px-3 text-xs font-semibold text-white">
+                              Save
+                            </button>
+                            <button type="button" onClick={() => setEditingPost(false)} className="h-9 rounded-lg border border-[#E2E8F0] px-3 text-xs font-semibold">
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <span className="font-bold mr-1.5">@{view.author.username}</span>
+                          <span className="text-[#334155] whitespace-pre-line">{view.caption}</span>
+                          {view.hashtags?.length > 0 && (
+                            <p className="mt-1 text-[12px] font-medium text-[#E11D48]">
+                              {view.hashtags.map((tag) => `#${tag.replace(/^#/, "")}`).join(" ")}
+                            </p>
+                          )}
+                          {view.mentions && view.mentions.length > 0 && (
+                            <p className="mt-1 text-[12px] text-[#334155]">
+                              {view.mentions.map((name) => `@${name.replace(/^@/, "")}`).join(" ")}
+                            </p>
+                          )}
+                          <p className="mt-1 text-[11px] text-[#94A3B8]">{formatRelativeTime(view.createdAt)}</p>
+                        </>
+                      )}
+                    </div>
+                    {view.viewerState?.isOwner && (
+                      <div className="relative">
+                        <button type="button" aria-label="Post actions" onClick={() => setPostMenuOpen((value) => !value)} className="rounded-lg p-1 text-[#64748B] hover:bg-[#F8FAFC]">
+                          <MoreHorizontal className="h-4 w-4" />
+                        </button>
+                        {postMenuOpen && (
+                          <div className="absolute right-0 top-full z-10 mt-1 w-36 rounded-xl border border-[#E2E8F0] bg-white p-1 text-xs shadow-lg">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditCaption(view.caption || "");
+                                setEditingPost(true);
+                                setPostMenuOpen(false);
+                              }}
+                              className="flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left font-medium hover:bg-[#F8FAFC]"
+                            >
+                              <Pencil className="h-3.5 w-3.5" /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPostMenuOpen(false);
+                                void deleteOwnPost();
+                              }}
+                              className="flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left font-medium text-red-600 hover:bg-red-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" /> Delete
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="mt-3 flex items-center gap-4 text-[#0F172A]">
+                    <button type="button" onClick={() => void togglePostLike()} className="inline-flex items-center gap-1 text-xs font-semibold" aria-label="Like post">
+                      <Heart className={`h-5 w-5 ${view.viewerState?.isLiked ? "fill-[#F43F5E] text-[#F43F5E]" : ""}`} />
+                      {view.likeCount}
+                    </button>
+                    <button type="button" onClick={() => setShareOpen(true)} className="inline-flex items-center gap-1 text-xs font-semibold" aria-label="Share post">
+                      <Share2 className="h-5 w-5" />
+                    </button>
+                    <button type="button" onClick={() => void togglePostSave()} className="ml-auto" aria-label={view.viewerState?.isSaved ? "Unsave" : "Save"}>
+                      <Bookmark className={`h-5 w-5 ${view.viewerState?.isSaved ? "fill-[#F43F5E] text-[#F43F5E]" : ""}`} />
+                    </button>
                   </div>
                 </div>
               )}
@@ -502,6 +666,7 @@ export function CommentsDrawer({
         targetId={reportTargetId || ""}
         title="Report Comment"
       />
+      <ShareModal open={shareOpen} onClose={() => setShareOpen(false)} post={view} />
     </>
   );
 }

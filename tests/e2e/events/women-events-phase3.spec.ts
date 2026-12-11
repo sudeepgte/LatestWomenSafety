@@ -145,7 +145,7 @@ test.describe.serial("Women Events Module - Phase 3 End-to-End", () => {
     // Create FREE event
     await hostPage.locator('input[placeholder*="Urban Self-Defence"]').fill(freeTitle);
     await hostPage.locator("textarea").fill("Free hands-on self-defense workshop for women and college students in Bengaluru.");
-    await hostPage.getByRole("button", { name: "Next", exact: true }).click();
+    await hostPage.getByRole("button", { name: "Continue", exact: true }).click();
     await hostPage.locator('input[type="date"]').first().fill(futureDate);
     await hostPage.locator('input[placeholder*="Auditorium"]').fill("Indiranagar Women Center");
     await hostPage.locator("#event-state").click();
@@ -154,9 +154,9 @@ test.describe.serial("Women Events Module - Phase 3 End-to-End", () => {
     await hostPage.locator("#event-city").click();
     await hostPage.locator('input[placeholder="Search city or district..."]').fill("Bengaluru Urban");
     await hostPage.getByRole("option", { name: "Bengaluru Urban" }).click();
-    await hostPage.getByRole("button", { name: "Next", exact: true }).click();
+    await hostPage.getByRole("button", { name: "Continue", exact: true }).click();
     // Step 3: Free Event (default)
-    await hostPage.getByRole("button", { name: "Next", exact: true }).click();
+    await hostPage.getByRole("button", { name: "Continue", exact: true }).click();
     await hostPage.locator('input[type="file"]').setInputFiles({ name: "free-banner.png", mimeType: "image/png", buffer: TINY_PNG });
     await expect(hostPage.getByText("Replace Banner")).toBeVisible({ timeout: 10000 });
     await hostPage.getByRole("button", { name: "Publish Event" }).click();
@@ -168,7 +168,7 @@ test.describe.serial("Women Events Module - Phase 3 End-to-End", () => {
     await hostPage.locator("select").first().selectOption("Legal Awareness");
     await hostPage.locator('input[placeholder*="Urban Self-Defence"]').fill(paidTitle);
     await hostPage.locator("textarea").fill("Comprehensive legal rights and workplace safety summit with certified advocates.");
-    await hostPage.getByRole("button", { name: "Next", exact: true }).click();
+    await hostPage.getByRole("button", { name: "Continue", exact: true }).click();
     await hostPage.locator('input[type="date"]').first().fill(futureDate);
     await hostPage.locator('input[placeholder*="Auditorium"]').fill("Koramangala Convention Hall");
     await hostPage.locator("#event-state").click();
@@ -177,10 +177,10 @@ test.describe.serial("Women Events Module - Phase 3 End-to-End", () => {
     await hostPage.locator("#event-city").click();
     await hostPage.locator('input[placeholder="Search city or district..."]').fill("Bengaluru Urban");
     await hostPage.getByRole("option", { name: "Bengaluru Urban" }).click();
-    await hostPage.getByRole("button", { name: "Next", exact: true }).click();
+    await hostPage.getByRole("button", { name: "Continue", exact: true }).click();
     await hostPage.getByRole("button", { name: "Paid Event" }).click();
     await hostPage.locator('input[type="number"]').nth(0).fill("500");
-    await hostPage.getByRole("button", { name: "Next", exact: true }).click();
+    await hostPage.getByRole("button", { name: "Continue", exact: true }).click();
     await hostPage.locator('input[type="file"]').setInputFiles({ name: "paid-banner.png", mimeType: "image/png", buffer: TINY_PNG });
     await expect(hostPage.getByText("Replace Banner")).toBeVisible({ timeout: 10000 });
     await hostPage.getByRole("button", { name: "Publish Event" }).click();

@@ -88,6 +88,9 @@ import {
   getHostOnboardingDraft,
   hostDashboardData,
   listEvents,
+  listHostEvents,
+  listHostNotifications,
+  listHostRecentEvents,
   myRegistrations,
   registerForEvent,
   reviewEvent,
@@ -1150,6 +1153,9 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
     return saveHostProfile((await requireUser(["EVENT_HOST"])).id, await readJson(request, eventHostProfileSaveSchema));
   }
   if (key === "GET women-events/host/dashboard") return hostDashboardData((await requireUser(["EVENT_HOST"])).id);
+  if (key === "GET women-events/host/events") return listHostEvents((await requireUser(["EVENT_HOST"])).id, search(request));
+  if (key === "GET women-events/host/recent-events") return listHostRecentEvents((await requireUser(["EVENT_HOST"])).id, search(request));
+  if (key === "GET women-events/host/notifications") return listHostNotifications((await requireUser(["EVENT_HOST"])).id, search(request));
   if (key === "POST women-events/host/acknowledge-approval") {
     return acknowledgeHostApprovalPopup((await requireUser(["EVENT_HOST"])).id);
   }

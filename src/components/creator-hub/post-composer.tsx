@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -63,19 +63,29 @@ function uploadWithProgress(
 export function PostComposer({
   groupId,
   defaultMode = "POST",
+  hideInlineBar = false,
   myAvatarUrl,
   myDisplayName,
   myUsername,
   onCreated,
   onAddStoryClick,
+  externalOpenMode,
+  onExternalOpenHandled,
+  editingPost,
+  onEditingHandled,
 }: {
   groupId?: string | null;
   defaultMode?: "POST" | "REEL";
+  hideInlineBar?: boolean;
   myAvatarUrl?: string | null;
   myDisplayName?: string | null;
   myUsername?: string | null;
   onCreated?: (post: CreatorPost) => void;
   onAddStoryClick?: () => void;
+  externalOpenMode?: "POST" | "REEL" | null;
+  onExternalOpenHandled?: () => void;
+  editingPost?: CreatorPost | null;
+  onEditingHandled?: () => void;
 }) {
   const push = useToasts((s) => s.push);
   const [modalOpen, setModalOpen] = useState(false);
@@ -96,7 +106,79 @@ export function PostComposer({
   const [dragging, setDragging] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingStatus, setEditingStatus] = useState<string | null>(null);
   const captionRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (!editingPost) return;
+    const known = (CREATOR_HUB_CATEGORIES as readonly string[]).includes(editingPost.category);
+    setEditingId(editingPost.id);
+    setEditingStatus(editingPost.status);
+    setMode(editingPost.kind === "REEL" ? "REEL" : "POST");
+    setCaption(editingPost.caption || "");
+    setCategory(known ? editingPost.category : "__CUSTOM__");
+    setCustomCategory(known ? "" : editingPost.category);
+    setHashtagsRaw((editingPost.hashtags || []).map((tag) => `#${tag.replace(/^#/, "")}`).join(" "));
+    if (["FOLLOWERS", "COMMUNITY", "ONLY_ME", "GROUP"].includes(editingPost.audience)) {
+      setAudience(editingPost.audience as "FOLLOWERS" | "COMMUNITY" | "ONLY_ME" | "GROUP");
+    }
+    setCommentsDisabled(Boolean(editingPost.commentsDisabled));
+    setAttachments(
+      (editingPost.media || []).map((item) => ({
+        fileId: item.fileId,
+        url: item.url,
+        fileName: "Saved media",
+        mediaType: item.mediaType === "VIDEO" ? "VIDEO" : "IMAGE",
+      })),
+    );
+    setPreviewIdx(0);
+    const thumb = editingPost.media.find((item) => item.thumbnailUrl);
+    setThumbnailPreview(thumb?.thumbnailUrl ?? null);
+    setThumbnailFileId(null);
+    setValidationError(null);
+    setModalOpen(true);
+    onEditingHandled?.();
+  }, [editingPost, onEditingHandled]);
+
+  useEffect(() => {
+    if (externalOpenMode) {
+      setEditingId(null);
+      setEditingStatus(null);
+      setCaption("");
+      setHashtagsRaw("");
+      setAttachments([]);
+      setMode(externalOpenMode);
+      setValidationError(null);
+      setModalOpen(true);
+      onExternalOpenHandled?.();
+    }
+  }, [externalOpenMode, onExternalOpenHandled]);
+
+  useEffect(() => {
+    if (!modalOpen || groupId || editingId) return;
+    api<{
+      defaultPostAudience?: "FOLLOWERS" | "COMMUNITY" | "ONLY_ME";
+      defaultReelAudience?: "FOLLOWERS" | "COMMUNITY" | "ONLY_ME";
+    }>("/api/creator-hub/privacy")
+      .then((priv) => {
+        const next = mode === "REEL" ? priv.defaultReelAudience : priv.defaultPostAudience;
+        if (next && ["FOLLOWERS", "COMMUNITY", "ONLY_ME"].includes(next)) {
+          setAudience(next);
+        }
+      })
+      .catch(() => {});
+  }, [modalOpen, mode, groupId, editingId]);
+
+  useEffect(() => {
+    const onGlobalOpen = () => {
+      setMode(defaultMode);
+      setValidationError(null);
+      setModalOpen(true);
+    };
+    window.addEventListener("fdf:creator-hub-open-create", onGlobalOpen);
+    return () => window.removeEventListener("fdf:creator-hub-open-create", onGlobalOpen);
+  }, [defaultMode]);
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -208,27 +290,54 @@ export function PostComposer({
       else if (attachments.length > 1) kind = "MULTI_IMAGE";
       else if (attachments.length === 1) kind = "IMAGE";
 
-      const created = await api<CreatorPost>("/api/creator-hub/posts", {
-        method: "POST",
-        body: JSON.stringify({
-          kind,
-          caption: caption.trim(),
-          category: resolvedCategory,
-          hashtags,
-          mentions: Array.from(new Set(mentionMatches)),
-          audience: groupId ? "GROUP" : audience,
-          status,
-          groupId: groupId || null,
-          commentsDisabled,
-          media: attachments.map((a) => ({
-            fileId: a.fileId,
-            mediaType: a.mediaType,
-            thumbnailFileId: a.mediaType === "VIDEO" ? thumbnailFileId : null,
-          })),
-        }),
-      });
+      const media = attachments.map((a) => ({
+        fileId: a.fileId,
+        mediaType: a.mediaType,
+        thumbnailFileId: a.mediaType === "VIDEO" ? thumbnailFileId : null,
+      }));
+      const created = editingId
+        ? await api<CreatorPost>(`/api/creator-hub/posts/${editingId}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              caption: caption.trim(),
+              category: resolvedCategory,
+              hashtags,
+              mentions: Array.from(new Set(mentionMatches)),
+              audience: groupId ? "GROUP" : audience,
+              status: editingStatus === "PUBLISHED" && status === "DRAFT" ? "PUBLISHED" : status,
+              commentsDisabled,
+              media,
+            }),
+          })
+        : await api<CreatorPost>("/api/creator-hub/posts", {
+            method: "POST",
+            body: JSON.stringify({
+              kind,
+              caption: caption.trim(),
+              category: resolvedCategory,
+              hashtags,
+              mentions: Array.from(new Set(mentionMatches)),
+              audience: groupId ? "GROUP" : audience,
+              status,
+              groupId: groupId || null,
+              commentsDisabled,
+              media,
+            }),
+          });
 
-      push(status === "DRAFT" ? "Saved to your drafts." : mode === "REEL" ? "Reel published!" : "Post published!");
+      push(
+        editingId
+          ? status === "DRAFT"
+            ? "Draft updated."
+            : "Content updated."
+          : status === "DRAFT"
+            ? "Saved to your drafts."
+            : mode === "REEL"
+              ? "Reel published!"
+              : "Post published!",
+      );
+      setEditingId(null);
+      setEditingStatus(null);
       setCaption("");
       setCustomCategory("");
       setHashtagsRaw("");
@@ -252,8 +361,9 @@ export function PostComposer({
 
   return (
     <>
-      {/* Compact Instagram-Style Inline Composer */}
-      <div className="rounded-2xl border border-[#E2E8F0] bg-white px-4 py-3.5 space-y-3">
+      {/* Premium Compact Community Composer */}
+      {!hideInlineBar && (
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white px-4 py-3.5 shadow-2xs space-y-3">
         <div className="flex items-center gap-3">
           <CreatorAvatar src={myAvatarUrl} name={myDisplayName || "Member"} size="md" />
           <button
@@ -263,13 +373,58 @@ export function PostComposer({
               setValidationError(null);
               setModalOpen(true);
             }}
-            className="flex h-10 flex-1 items-center rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-4 text-left text-xs sm:text-sm text-[#64748B] transition hover:border-[#FECDD3] hover:bg-[#FFF1F2]/50"
+            className="flex h-11 flex-1 items-center rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-4 text-left text-xs sm:text-sm text-[#64748B] transition hover:border-[#FECDD3] hover:bg-[#FFF1F2]/40"
           >
-            Share something with your community...
+            What would you like to share today?
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-2 border-t border-[#F1F5F9] pt-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F5F9] pt-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setMode("POST");
+                setValidationError(null);
+                setModalOpen(true);
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-[#334155] transition hover:bg-[#FFF1F2] hover:text-[#E11D48]"
+            >
+              <ImagePlus className="h-4 w-4 shrink-0 text-[#F43F5E]" />
+              <span>Photo / Post</span>
+            </button>
+
+            {!groupId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("REEL");
+                  setValidationError(null);
+                  setModalOpen(true);
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-[#334155] transition hover:bg-[#FFF1F2] hover:text-[#BE123C]"
+              >
+                <Clapperboard className="h-4 w-4 shrink-0 text-[#BE123C]" />
+                <span>Reel</span>
+              </button>
+            )}
+
+            {onAddStoryClick ? (
+              <button
+                type="button"
+                onClick={onAddStoryClick}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-[#334155] transition hover:bg-[#FFF1F2] hover:text-[#E11D48]"
+              >
+                <span className="grid h-5 w-5 place-items-center rounded-full bg-gradient-to-tr from-[#F43F5E] to-[#BE123C] p-[1.5px]">
+                  <span className="grid h-full w-full place-items-center rounded-full bg-white">
+                    <CircleDot className="h-3 w-3 text-[#F43F5E]" />
+                  </span>
+                </span>
+                <span>Story</span>
+              </button>
+            ) : null}
+          </div>
+
           <button
             type="button"
             onClick={() => {
@@ -277,54 +432,30 @@ export function PostComposer({
               setValidationError(null);
               setModalOpen(true);
             }}
-            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold text-[#0F172A] transition hover:bg-[#FFF1F2] hover:text-[#E11D48]"
+            className="hidden sm:inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#F43F5E] px-4 text-xs font-semibold text-white shadow-2xs hover:bg-[#E11D48] active:scale-[0.98] transition"
           >
-            <ImagePlus className="h-4 w-4 shrink-0 text-[#F43F5E]" />
-            <span className="truncate">Create Post</span>
+            <Send className="h-3.5 w-3.5" />
+            <span>Create Post</span>
           </button>
-
-          {!groupId && (
-            <button
-              type="button"
-              onClick={() => {
-                setMode("REEL");
-                setValidationError(null);
-                setModalOpen(true);
-              }}
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold text-[#0F172A] transition hover:bg-[#FFF1F2] hover:text-[#E11D48]"
-            >
-              <Clapperboard className="h-4 w-4 shrink-0 text-[#F43F5E]" />
-              <span className="truncate">Create Reel</span>
-            </button>
-          )}
-
-          {onAddStoryClick ? (
-            <button
-              type="button"
-              onClick={onAddStoryClick}
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold text-[#0F172A] transition hover:bg-[#FFF1F2] hover:text-[#E11D48]"
-            >
-              <CircleDot className="h-4 w-4 shrink-0 text-[#F43F5E]" />
-              <span className="truncate">Add Story</span>
-            </button>
-          ) : null}
         </div>
       </div>
+      )}
 
       {/* Split-Layout Create Post / Create Reel Modal */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0F172A]/60 p-0 sm:p-4 backdrop-blur-xs"
+          className="fixed inset-0 !mt-0 z-50 flex items-end sm:items-center justify-center bg-[#0F172A]/60 p-0 sm:p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
-          aria-label={mode === "REEL" ? "Create Reel" : "Create Post"}
+          aria-label={editingId ? (mode === "REEL" ? "Edit Reel" : "Edit Content") : mode === "REEL" ? "Create Reel" : "Create Post"}
         >
-          <div className="w-full h-[94dvh] sm:h-auto sm:max-h-[90vh] sm:max-w-4xl rounded-t-2xl sm:rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl flex flex-col overflow-hidden">
+          <div className="w-full h-full sm:h-auto sm:max-h-[90vh] sm:max-w-4xl rounded-none sm:rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl flex flex-col overflow-hidden">
             {/* Modal Top Bar */}
             <div className="flex items-center justify-between border-b border-[#E2E8F0] px-5 py-3 shrink-0">
               <div className="flex items-center gap-1 rounded-xl bg-[#F8FAFC] p-1 border border-[#E2E8F0]">
                 <button
                   type="button"
+                  disabled={Boolean(editingId)}
                   onClick={() => {
                     setMode("POST");
                     setValidationError(null);
@@ -340,6 +471,7 @@ export function PostComposer({
                 {!groupId && (
                   <button
                     type="button"
+                    disabled={Boolean(editingId)}
                     onClick={() => {
                       setMode("REEL");
                       setValidationError(null);
@@ -660,31 +792,41 @@ export function PostComposer({
                 <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#F1F5F9] pt-3">
                   <button
                     type="button"
-                    onClick={() => setModalOpen(false)}
+                    onClick={() => {
+                    setModalOpen(false);
+                    setEditingId(null);
+                    setEditingStatus(null);
+                  }}
                     className="h-9 rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC]"
                   >
                     Cancel
                   </button>
-                  <button
-                    type="button"
-                    disabled={submitting || uploadPct !== null}
-                    onClick={() => void submitPost("DRAFT")}
-                    className="h-9 rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-50"
-                  >
-                    Save Draft
-                  </button>
+                  {(!editingId || editingStatus === "DRAFT") && (
+                    <button
+                      type="button"
+                      disabled={submitting || uploadPct !== null}
+                      onClick={() => void submitPost("DRAFT")}
+                      className="h-11 rounded-xl border border-[#E2E8F0] bg-white px-3.5 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC] disabled:opacity-50"
+                    >
+                      {editingId ? "Save Draft" : "Save Draft"}
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={submitting || uploadPct !== null}
                     onClick={() => void submitPost("PUBLISHED")}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#F43F5E] px-4 text-xs font-semibold text-white hover:bg-[#E11D48] disabled:opacity-50"
+                    className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-[#F43F5E] px-4 text-xs font-semibold text-white hover:bg-[#E11D48] disabled:opacity-50"
                   >
                     {submitting ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <Send className="h-3.5 w-3.5" />
                     )}
-                    {mode === "REEL" ? "Publish Reel" : "Publish"}
+                    {editingId && editingStatus !== "DRAFT"
+                      ? "Save Changes"
+                      : mode === "REEL"
+                        ? "Publish Reel"
+                        : "Publish"}
                   </button>
                 </div>
               </div>

@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useState } from "react";
+
 export function getInitials(name?: string | null): string {
   const parts = (name || "")
     .trim()
@@ -30,6 +32,8 @@ const SIZE_MAP = {
   lg: "h-12 w-12 text-sm",
   xl: "h-14 w-14 text-sm",
   "2xl": "h-20 w-20 sm:h-28 sm:w-28 text-xl sm:text-2xl",
+  profile: "h-[84px] w-[84px] text-xl sm:h-[104px] sm:w-[104px] lg:h-32 lg:w-32 lg:text-2xl",
+  edit: "h-[80px] w-[80px] text-xl",
 } as const;
 
 export function CreatorAvatar({
@@ -44,11 +48,17 @@ export function CreatorAvatar({
   className?: string;
 }) {
   const sizeCls = SIZE_MAP[size];
-  if (src) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (src && !failed) {
     return (
       <img
         src={src}
         alt={name || "Member avatar"}
+        onError={() => setFailed(true)}
         className={`${sizeCls} shrink-0 rounded-full border border-[#E2E8F0] object-cover ${className}`}
       />
     );

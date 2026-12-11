@@ -5,20 +5,17 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   Ban,
-  Bookmark,
+  Camera,
   Check,
-  Clapperboard,
   Flag,
-  Grid3X3,
-  Heart,
-  Layers,
+  Link2,
   Lock,
-  MessageCircle,
   MessageSquare,
   MoreHorizontal,
   Settings,
+  Share2,
   UserPlus,
-  X,
+  VolumeX,
 } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
@@ -27,29 +24,103 @@ import { ConnectionsModal } from "@/components/creator-hub/social-modals";
 import { CommentsDrawer } from "@/components/creator-hub/comments-drawer";
 import { ReelViewerModal } from "@/components/creator-hub/reel-viewer-modal";
 import { ReportModal } from "@/components/creator-hub/report-modal";
-import type { CreatorPost } from "@/components/creator-hub/types";
+import { EditProfileModal } from "@/components/creator-hub/edit-profile-modal";
+import { ProfileMediaGrid } from "@/components/creator-hub/profile-media-grid";
+import { StoryViewerModal } from "@/components/creator-hub/story-viewer-modal";
+import type { CreatorPost, StoryGroup } from "@/components/creator-hub/types";
+
+type Profile = {
+  userId: string;
+  username: string;
+  displayName: string;
+  bio: string | null;
+  interests: string[];
+  avatarUrl: string | null;
+  coverUrl: string | null;
+  isPrivate: boolean;
+  followersCount: number;
+  followingCount: number;
+  postCount: number;
+  reelCount: number;
+  hasActiveStory: boolean;
+  isMuted: boolean;
+  isOwner: boolean;
+  followState: "SELF" | "FOLLOWING" | "REQUESTED" | "FOLLOW_BACK" | "FOLLOW";
+  canViewContent: boolean;
+  canMessage: boolean;
+};
 
 type ProfileResponse = {
-  profile: {
-    userId: string;
-    username: string;
-    displayName: string;
-    bio: string | null;
-    interests: string[];
-    avatarUrl: string | null;
-    coverUrl: string | null;
-    isPrivate: boolean;
-    followersCount: number;
-    followingCount: number;
-    postCount: number;
-    isOwner: boolean;
-    followState: "SELF" | "FOLLOWING" | "REQUESTED" | "FOLLOW_BACK" | "FOLLOW";
-    canViewContent: boolean;
-    canMessage: boolean;
-  };
+  profile: Profile;
   posts: CreatorPost[];
   reels: CreatorPost[];
 };
+
+function statLabel(count: number, singular: string, plural: string) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function ProfileStats({
+  profile,
+  onOpen,
+  stacked,
+}: {
+  profile: Profile;
+  onOpen: (tab: "followers" | "following") => void;
+  stacked?: boolean;
+}) {
+  const items = [
+    { key: "posts", value: profile.postCount, label: statLabel(profile.postCount, "Post", "Posts"), action: null },
+    {
+      key: "followers",
+      value: profile.followersCount,
+      label: statLabel(profile.followersCount, "Follower", "Followers"),
+      action: "followers" as const,
+    },
+    {
+      key: "following",
+      value: profile.followingCount,
+      label: statLabel(profile.followingCount, "Following", "Following"),
+      action: "following" as const,
+    },
+  ];
+
+  return (
+    <div className={stacked ? "flex flex-1 items-center justify-around" : "flex flex-wrap items-center gap-x-8 gap-y-2"}>
+      {items.map((item) => {
+        const body = stacked ? (
+          <>
+            <span className="block text-lg font-semibold leading-none text-[#0F172A]">{item.value}</span>
+            <span className="mt-1 block text-xs text-[#64748B]">{item.label.replace(/^\d+\s/, "")}</span>
+          </>
+        ) : (
+          <span className="text-sm text-[#64748B]">
+            <strong className="text-lg font-semibold text-[#0F172A]">{item.value}</strong> {item.label.replace(/^\d+\s/, "")}
+          </span>
+        );
+        if (!item.action || !profile.canViewContent) {
+          return (
+            <div key={item.key} className={stacked ? "min-w-[64px] text-center" : ""}>
+              {body}
+            </div>
+          );
+        }
+        return (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => onOpen(item.action!)}
+            className={`rounded-xl transition duration-200 hover:text-[#E11D48] motion-reduce:transition-none ${
+              stacked ? "min-h-11 min-w-[72px] px-1 text-center" : "min-h-11 px-1"
+            }`}
+          >
+            {body}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 export default function CreatorHubProfilePage() {
   const { username } = useParams<{ username: string }>();
@@ -59,32 +130,29 @@ export default function CreatorHubProfilePage() {
   const [savedPosts, setSavedPosts] = useState<CreatorPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<"posts" | "reels" | "saved">("posts");
+  const [savedFilter, setSavedFilter] = useState<"all" | "posts" | "reels">("all");
   const [connModalTab, setConnModalTab] = useState<"followers" | "following" | null>(null);
   const [selectedPost, setSelectedPost] = useState<CreatorPost | null>(null);
+  const [viewerReels, setViewerReels] = useState<CreatorPost[]>([]);
   const [activeReelIdx, setActiveReelIdx] = useState<number | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
-
-  // Edit Profile Modal
   const [editOpen, setEditOpen] = useState(false);
-  const [editUsername, setEditUsername] = useState("");
-  const [editDisplayName, setEditDisplayName] = useState("");
-  const [editBio, setEditBio] = useState("");
-  const [editInterests, setEditInterests] = useState("");
-  const [savingProfile, setSavingProfile] = useState(false);
+  const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
+  const [storyGroupIdx, setStoryGroupIdx] = useState<number | null>(null);
+  const [storyIdx, setStoryIdx] = useState(0);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api<ProfileResponse>(`/api/creator-hub/profiles/${username}`);
       setData(res);
-      setEditUsername(res.profile.username);
-      setEditDisplayName(res.profile.displayName);
-      setEditBio(res.profile.bio || "");
-      setEditInterests(res.profile.interests.join(", "));
       if (res.profile.isOwner) {
         const savedRes = await api<{ items: Array<{ post: CreatorPost }> }>("/api/creator-hub/saved");
-        setSavedPosts(savedRes.items.map((i) => i.post));
+        setSavedPosts(savedRes.items.map((item) => item.post).filter((post) => post.status !== "REMOVED"));
+      } else {
+        setSavedPosts([]);
+        setTab((current) => (current === "saved" ? "posts" : current));
       }
     } catch (err) {
       push(err instanceof Error ? err.message : "Failed to load profile.", "err");
@@ -97,13 +165,39 @@ export default function CreatorHubProfilePage() {
     void load();
   }, [load]);
 
+  const profileUrl = () =>
+    data ? `${window.location.origin}/dashboard/creator-hub/profile/${data.profile.username}` : "";
+
+  const copyProfileLink = async () => {
+    if (!data) return;
+    await navigator.clipboard.writeText(profileUrl());
+    push("Profile link copied.");
+    setMoreMenuOpen(false);
+  };
+
+  const shareProfile = async () => {
+    if (!data) return;
+    const url = profileUrl();
+    setMoreMenuOpen(false);
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: data.profile.displayName, url });
+        return;
+      } catch {
+        return;
+      }
+    }
+    await navigator.clipboard.writeText(url);
+    push("Profile link copied.");
+  };
+
   const handleFollowAction = async () => {
     if (!data) return;
     const { userId, followState } = data.profile;
     try {
       if (followState === "FOLLOW" || followState === "FOLLOW_BACK") {
         await api(`/api/creator-hub/follow/${userId}`, { method: "POST" });
-        push("Follow request sent.");
+        push(data.profile.isPrivate ? "Follow request sent." : "You are now following this member.");
       } else if (followState === "REQUESTED") {
         await api(`/api/creator-hub/follow/${userId}/cancel`, { method: "POST" });
         push("Follow request cancelled.");
@@ -132,6 +226,7 @@ export default function CreatorHubProfilePage() {
 
   const blockMember = async () => {
     if (!data) return;
+    setMoreMenuOpen(false);
     if (!window.confirm(`Block @${data.profile.username}?`)) return;
     try {
       await api(`/api/creator-hub/safety/block/${data.profile.userId}`, { method: "POST" });
@@ -142,43 +237,104 @@ export default function CreatorHubProfilePage() {
     }
   };
 
-  const saveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingProfile(true);
+  const toggleMute = async () => {
+    if (!data) return;
+    setMoreMenuOpen(false);
     try {
-      const updated = await api<{ username: string }>("/api/creator-hub/profiles/me", {
-        method: "PATCH",
-        body: JSON.stringify({
-          username: editUsername.trim().toLowerCase(),
-          displayName: editDisplayName.trim(),
-          bio: editBio.trim() || null,
-          interests: editInterests
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean),
-        }),
+      await api(`/api/creator-hub/safety/mute/${data.profile.userId}`, {
+        method: data.profile.isMuted ? "DELETE" : "POST",
       });
-      push("Profile updated.");
-      setEditOpen(false);
-      if (username !== "me" && updated.username !== username) {
-        router.replace(`/dashboard/creator-hub/profile/${updated.username}`);
-      } else {
-        await load();
-      }
+      push(data.profile.isMuted ? "Member unmuted." : "Member muted.");
+      await load();
     } catch (err) {
-      push(err instanceof Error ? err.message : "Failed to update profile.", "err");
-    } finally {
-      setSavingProfile(false);
+      push(err instanceof Error ? err.message : "Could not update mute.", "err");
     }
   };
 
-  if (loading) {
+  const openStory = async () => {
+    if (!data?.profile.hasActiveStory) return;
+    try {
+      const groups = await api<StoryGroup[]>("/api/creator-hub/stories");
+      const idx = groups.findIndex(
+        (group) => group.author.id === data.profile.userId || group.author.username === data.profile.username,
+      );
+      if (idx >= 0) {
+        setStoryGroups(groups);
+        setStoryIdx(0);
+        setStoryGroupIdx(idx);
+        return;
+      }
+    } catch {
+      // Fall through to the stories page.
+    }
+    router.push("/dashboard/creator-hub/stories");
+  };
+
+  const openItem = (item: CreatorPost) => {
+    if (!data) return;
+    if (item.kind === "REEL") {
+      const source =
+        tab === "reels"
+          ? data.reels
+          : savedPosts.filter((post) => post.kind === "REEL" && (savedFilter === "all" || savedFilter === "reels"));
+      const index = source.findIndex((post) => post.id === item.id);
+      setViewerReels(source.length ? source : [item]);
+      setActiveReelIdx(index >= 0 ? index : 0);
+      return;
+    }
+    setSelectedPost(item);
+  };
+
+  const replacePost = (next: CreatorPost) => {
+    setSelectedPost(next);
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            posts: prev.posts.map((post) => (post.id === next.id ? next : post)),
+            reels: prev.reels.map((post) => (post.id === next.id ? next : post)),
+          }
+        : prev,
+    );
+    setSavedPosts((current) => current.map((post) => (post.id === next.id ? next : post)));
+  };
+
+  const removePost = (id: string) => {
+    setSelectedPost(null);
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            posts: prev.posts.filter((post) => post.id !== id),
+            reels: prev.reels.filter((post) => post.id !== id),
+            profile: {
+              ...prev.profile,
+              postCount: prev.posts.some((post) => post.id === id)
+                ? Math.max(0, prev.profile.postCount - 1)
+                : prev.profile.postCount,
+              reelCount: prev.reels.some((post) => post.id === id)
+                ? Math.max(0, prev.profile.reelCount - 1)
+                : prev.profile.reelCount,
+            },
+          }
+        : prev,
+    );
+    setSavedPosts((current) => current.filter((post) => post.id !== id));
+  };
+
+  if (loading && !data) {
     return (
-      <div className="mx-auto w-full max-w-4xl space-y-6">
-        <div className="h-44 animate-pulse rounded-2xl border border-[#E2E8F0] bg-white" />
-        <div className="grid grid-cols-3 gap-3">
-          {[1, 2, 3].map((n) => (
-            <div key={n} className="aspect-square animate-pulse rounded-xl bg-white border border-[#E2E8F0]" />
+      <div className="mx-auto w-full max-w-[935px] space-y-6">
+        <div className="flex items-center gap-6">
+          <div className="h-[84px] w-[84px] animate-pulse rounded-full bg-white sm:h-[104px] sm:w-[104px] lg:h-32 lg:w-32" />
+          <div className="flex-1 space-y-3">
+            <div className="h-6 w-40 animate-pulse rounded-lg bg-white" />
+            <div className="h-4 w-64 animate-pulse rounded-lg bg-white" />
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          {[1, 2, 3, 4, 5, 6].map((n) => (
+            <div key={n} className="aspect-square animate-pulse bg-white" />
           ))}
         </div>
       </div>
@@ -186,404 +342,246 @@ export default function CreatorHubProfilePage() {
   }
 
   if (!data) return null;
-
   const { profile, posts, reels } = data;
-  const gridItems = tab === "posts" ? posts : tab === "reels" ? reels : savedPosts;
+
+  const avatar = (
+    <div className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => void openStory()}
+        disabled={!profile.hasActiveStory}
+        aria-label={profile.hasActiveStory ? "View story" : "Profile photo"}
+        className={`rounded-full ${profile.hasActiveStory ? "ring-2 ring-[#F43F5E] ring-offset-2 ring-offset-[#F8FAFC]" : ""}`}
+      >
+        <CreatorAvatar src={profile.avatarUrl} name={profile.displayName} size="profile" />
+      </button>
+      {profile.isOwner && (
+        <button
+          type="button"
+          onClick={() => setEditOpen(true)}
+          aria-label="Change profile photo"
+          className="absolute bottom-0 right-0 inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#E2E8F0] bg-white text-[#0F172A] shadow-sm transition hover:text-[#E11D48]"
+        >
+          <Camera className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  );
+
+  const ownerActions = (
+    <>
+      <button
+        type="button"
+        onClick={() => setEditOpen(true)}
+        className="inline-flex h-11 items-center justify-center rounded-xl bg-[#F43F5E] px-4 text-sm font-semibold text-white transition duration-200 hover:bg-[#E11D48] motion-reduce:transition-none"
+      >
+        Edit Profile
+      </button>
+      <button
+        type="button"
+        onClick={() => void shareProfile()}
+        className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-4 text-sm font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+      >
+        <Share2 className="h-4 w-4" /> Share Profile
+      </button>
+      <Link
+        href="/dashboard/creator-hub/settings"
+        aria-label="Privacy and safety settings"
+        className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[#E2E8F0] bg-white text-[#0F172A] hover:bg-[#F8FAFC]"
+      >
+        <Settings className="h-4 w-4" />
+      </Link>
+    </>
+  );
+
+  const visitorActions = (
+    <>
+      <button
+        type="button"
+        onClick={() => void handleFollowAction()}
+        className={`inline-flex h-11 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition duration-200 motion-reduce:transition-none ${
+          profile.followState === "FOLLOWING" || profile.followState === "REQUESTED"
+            ? "border border-[#E2E8F0] bg-white text-[#0F172A] hover:bg-[#F8FAFC]"
+            : "bg-[#F43F5E] text-white hover:bg-[#E11D48]"
+        }`}
+      >
+        {profile.followState === "FOLLOWING" ? (
+          <>
+            <Check className="h-4 w-4" /> Following
+          </>
+        ) : profile.followState === "REQUESTED" ? (
+          "Requested"
+        ) : profile.followState === "FOLLOW_BACK" ? (
+          <>
+            <UserPlus className="h-4 w-4" /> Follow Back
+          </>
+        ) : (
+          <>
+            <UserPlus className="h-4 w-4" /> Follow
+          </>
+        )}
+      </button>
+      {profile.canMessage && (
+        <button
+          type="button"
+          onClick={() => void startMessage()}
+          className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-4 text-sm font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+        >
+          <MessageSquare className="h-4 w-4" /> Message
+        </button>
+      )}
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => setMoreMenuOpen((value) => !value)}
+          aria-label="Profile options"
+          aria-expanded={moreMenuOpen}
+          className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC]"
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
+        {moreMenuOpen && (
+          <div className="absolute right-0 top-full z-20 mt-1 w-48 rounded-xl border border-[#E2E8F0] bg-white p-1.5 text-sm shadow-lg">
+            <button type="button" onClick={() => void shareProfile()} className="flex h-11 w-full items-center gap-2 rounded-lg px-3 text-left font-medium text-[#0F172A] hover:bg-[#F8FAFC]">
+              <Share2 className="h-4 w-4 text-[#64748B]" /> Share Profile
+            </button>
+            <button type="button" onClick={() => void copyProfileLink()} className="flex h-11 w-full items-center gap-2 rounded-lg px-3 text-left font-medium text-[#0F172A] hover:bg-[#F8FAFC]">
+              <Link2 className="h-4 w-4 text-[#64748B]" /> Copy Profile Link
+            </button>
+            <button type="button" onClick={() => void toggleMute()} className="flex h-11 w-full items-center gap-2 rounded-lg px-3 text-left font-medium text-[#0F172A] hover:bg-[#F8FAFC]">
+              <VolumeX className="h-4 w-4 text-[#64748B]" /> {profile.isMuted ? "Unmute" : "Mute"}
+            </button>
+            <button type="button" onClick={() => void blockMember()} className="flex h-11 w-full items-center gap-2 rounded-lg px-3 text-left font-medium text-red-600 hover:bg-red-50">
+              <Ban className="h-4 w-4" /> Block
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMoreMenuOpen(false);
+                setReportOpen(true);
+              }}
+              className="flex h-11 w-full items-center gap-2 rounded-lg px-3 text-left font-medium text-[#0F172A] hover:bg-[#F8FAFC]"
+            >
+              <Flag className="h-4 w-4 text-[#64748B]" /> Report
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
+
+  const bioBlock = (
+    <div className="space-y-2">
+      <p className="text-sm font-semibold text-[#0F172A]">{profile.displayName}</p>
+      {profile.bio ? (
+        <p className="max-w-xl whitespace-pre-line text-sm leading-relaxed text-[#334155]">{profile.bio}</p>
+      ) : profile.isOwner ? (
+        <button type="button" onClick={() => setEditOpen(true)} className="text-sm font-medium text-[#64748B] hover:text-[#E11D48]">
+          Tell the community a little about yourself...
+        </button>
+      ) : null}
+      {profile.interests.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          {profile.interests.map((tag) => (
+            <span key={tag} className="rounded-full bg-[#FFF1F2] px-2.5 py-1 text-xs font-medium text-[#E11D48]">
+              {tag}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-6">
-      {/* Instagram-Style Profile Header */}
-      <section className="rounded-2xl border border-[#E2E8F0] bg-white px-5 py-6 sm:px-8 sm:py-7">
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:gap-10">
-          <div className="flex items-center gap-4 sm:block shrink-0">
-            <CreatorAvatar
-              src={profile.avatarUrl}
-              name={profile.displayName}
-              size="2xl"
-              className="border-2 border-[#FFE4E6]"
-            />
-            {/* Mobile Name Summary */}
-            <div className="sm:hidden min-w-0">
-              <div className="flex items-center gap-1.5">
-                <h1 className="text-lg font-bold text-[#0F172A] truncate">@{profile.username}</h1>
-                {profile.isPrivate && <Lock className="h-3.5 w-3.5 text-[#64748B]" />}
-              </div>
-              <p className="text-sm font-semibold text-[#334155] truncate">{profile.displayName}</p>
-            </div>
-          </div>
-
-          <div className="min-w-0 flex-1 space-y-4">
-            {/* Top Row: Username + Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="hidden sm:flex items-center gap-2 min-w-0">
-                <h1 className="text-xl font-bold text-[#0F172A] truncate">@{profile.username}</h1>
-                {profile.isPrivate && (
-                  <Lock className="h-4 w-4 text-[#64748B] shrink-0" aria-label="Private account" />
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {profile.isOwner ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setEditOpen(true)}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] px-4 text-xs font-semibold text-[#0F172A] hover:border-[#FECDD3] hover:bg-[#FFF1F2] hover:text-[#E11D48] transition"
-                    >
-                      Edit Profile
-                    </button>
-                    <Link
-                      href="/dashboard/creator-hub/settings"
-                      aria-label="Privacy and safety settings"
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#E2E8F0] bg-white text-[#0F172A] hover:bg-[#F8FAFC] transition"
-                    >
-                      <Settings className="h-4 w-4" />
-                    </Link>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => void handleFollowAction()}
-                      className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs font-semibold transition ${
-                        profile.followState === "FOLLOWING" || profile.followState === "REQUESTED"
-                          ? "border border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] hover:bg-[#F1F5F9]"
-                          : "bg-[#F43F5E] text-white hover:bg-[#E11D48]"
-                      }`}
-                    >
-                      {profile.followState === "FOLLOWING" ? (
-                        <>
-                          <Check className="h-3.5 w-3.5" /> Following
-                        </>
-                      ) : profile.followState === "REQUESTED" ? (
-                        "Requested"
-                      ) : profile.followState === "FOLLOW_BACK" ? (
-                        <>
-                          <UserPlus className="h-3.5 w-3.5" /> Follow Back
-                        </>
-                      ) : (
-                        <>
-                          <UserPlus className="h-3.5 w-3.5" /> Follow
-                        </>
-                      )}
-                    </button>
-
-                    {profile.canMessage && (
-                      <button
-                        type="button"
-                        onClick={() => void startMessage()}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-4 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
-                      >
-                        <MessageSquare className="h-3.5 w-3.5" /> Message
-                      </button>
-                    )}
-
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => setMoreMenuOpen((v) => !v)}
-                        aria-label="Profile options"
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#E2E8F0] bg-white text-[#64748B] hover:bg-[#F8FAFC]"
-                      >
-                        <MoreHorizontal className="h-4 w-4" />
-                      </button>
-                      {moreMenuOpen && (
-                        <div className="absolute right-0 top-full mt-1 w-40 rounded-xl border border-[#E2E8F0] bg-white p-1.5 shadow-lg z-20 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMoreMenuOpen(false);
-                              setReportOpen(true);
-                            }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-[#0F172A] hover:bg-[#F8FAFC]"
-                          >
-                            <Flag className="h-3.5 w-3.5 text-[#64748B]" /> Report
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMoreMenuOpen(false);
-                              void blockMember();
-                            }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium text-red-600 hover:bg-red-50"
-                          >
-                            <Ban className="h-3.5 w-3.5" /> Block
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Horizontal Stats Row */}
-            <div className="flex flex-wrap items-center gap-6 sm:gap-8 text-sm border-y sm:border-y-0 border-[#F1F5F9] py-2.5 sm:py-0">
-              <span>
-                <strong className="font-bold text-[#0F172A]">{profile.postCount}</strong>{" "}
-                <span className="text-[#64748B]">Posts</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => profile.canViewContent && setConnModalTab("followers")}
-                className="hover:text-[#E11D48] transition"
-              >
-                <strong className="font-bold text-[#0F172A]">{profile.followersCount}</strong>{" "}
-                <span className="text-[#64748B]">Followers</span>
+    <div className="mx-auto w-full max-w-[935px]">
+      <section className="lg:hidden">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h1 className="min-w-0 break-all text-lg font-semibold text-[#0F172A]">
+            {profile.username}
+            {profile.isPrivate && <Lock className="ml-1.5 inline h-3.5 w-3.5 text-[#64748B]" aria-label="Private account" />}
+          </h1>
+          {profile.isOwner && (
+            <Link href="/dashboard/creator-hub/settings" aria-label="Privacy and safety settings" className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-[#0F172A]">
+              <Settings className="h-5 w-5" />
+            </Link>
+          )}
+        </div>
+        <div className="flex items-center gap-4">
+          {avatar}
+          <ProfileStats profile={profile} stacked onOpen={setConnModalTab} />
+        </div>
+        <div className="mt-4">{bioBlock}</div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {profile.isOwner ? (
+            <>
+              <button type="button" onClick={() => setEditOpen(true)} className="inline-flex h-11 flex-1 items-center justify-center rounded-xl bg-[#F43F5E] px-4 text-sm font-semibold text-white hover:bg-[#E11D48]">
+                Edit Profile
               </button>
-              <button
-                type="button"
-                onClick={() => profile.canViewContent && setConnModalTab("following")}
-                className="hover:text-[#E11D48] transition"
-              >
-                <strong className="font-bold text-[#0F172A]">{profile.followingCount}</strong>{" "}
-                <span className="text-[#64748B]">Following</span>
+              <button type="button" onClick={() => void shareProfile()} className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-4 text-sm font-semibold text-[#0F172A]">
+                <Share2 className="h-4 w-4" /> Share Profile
               </button>
-            </div>
+            </>
+          ) : (
+            visitorActions
+          )}
+        </div>
+      </section>
 
-            {/* Display Name, Bio & Interests */}
-            <div className="space-y-1.5">
-              <p className="hidden sm:block text-sm font-bold text-[#0F172A]">{profile.displayName}</p>
-              {profile.bio ? (
-                <p className="text-sm text-[#334155] max-w-xl whitespace-pre-line leading-relaxed">
-                  {profile.bio}
-                </p>
-              ) : profile.isOwner ? (
-                <button
-                  type="button"
-                  onClick={() => setEditOpen(true)}
-                  className="text-xs font-medium text-[#64748B] hover:text-[#E11D48]"
-                >
-                  + Add a bio to introduce yourself to the community
-                </button>
-              ) : null}
-
-              {profile.interests.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {profile.interests.map((tag) => (
-                    <span
-                      key={tag}
-                      className="rounded-md bg-[#FFF1F2] px-2 py-0.5 text-[11px] font-medium text-[#E11D48]"
-                    >
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-              )}
+      <section className="hidden lg:block">
+        <div className="flex items-start gap-10">
+          {avatar}
+          <div className="min-w-0 flex-1 pt-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="min-w-0 break-all text-[22px] font-semibold leading-tight text-[#0F172A]">{profile.username}</h1>
+              {profile.isPrivate && <Lock className="h-4 w-4 shrink-0 text-[#64748B]" aria-label="Private account" />}
+              <div className="flex flex-wrap items-center gap-2">{profile.isOwner ? ownerActions : visitorActions}</div>
             </div>
+            <div className="mt-4">
+              <ProfileStats profile={profile} onOpen={setConnModalTab} />
+            </div>
+            <div className="mt-4">{bioBlock}</div>
           </div>
         </div>
       </section>
 
-      {/* Content Grid Tabs: Posts | Reels | Saved (Owner Only) */}
-      {!profile.canViewContent ? (
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-10 text-center space-y-2">
-          <Lock className="mx-auto h-8 w-8 text-[#F43F5E]" />
-          <h2 className="text-sm font-bold text-[#0F172A]">This Account is Private</h2>
-          <p className="text-xs text-[#64748B] max-w-xs mx-auto">
-            Follow @{profile.username} to view their posts and reels once your request is accepted.
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          <div className="flex justify-center border-b border-[#E2E8F0]">
-            {(
-              [
-                { id: "posts", label: "Posts", count: posts.length, Icon: Grid3X3 },
-                { id: "reels", label: "Reels", count: reels.length, Icon: Clapperboard },
-                ...(profile.isOwner
-                  ? ([{ id: "saved", label: "Saved", count: savedPosts.length, Icon: Bookmark }] as const)
-                  : []),
-              ] as const
-            ).map(({ id, label, count, Icon }) => {
-              const active = tab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setTab(id)}
-                  className={`relative inline-flex h-11 items-center gap-2 px-6 text-xs font-semibold transition ${
-                    active ? "text-[#0F172A]" : "text-[#64748B] hover:text-[#0F172A]"
-                  }`}
-                >
-                  <Icon className={`h-4 w-4 ${active ? "text-[#F43F5E]" : ""}`} />
-                  <span>
-                    {label} ({count})
-                  </span>
-                  {active && (
-                    <span className="absolute bottom-0 left-3 right-3 h-0.5 rounded-full bg-[#F43F5E]" />
-                  )}
-                </button>
-              );
-            })}
+      <div className="mt-6">
+        {!profile.canViewContent ? (
+          <div className="border-t border-[#E2E8F0] px-4 py-16 text-center">
+            <Lock className="mx-auto h-10 w-10 text-[#0F172A]" />
+            <h2 className="mt-3 text-base font-semibold text-[#0F172A]">Private Account</h2>
+            <p className="mx-auto mt-1 max-w-xs text-sm text-[#64748B]">
+              Follow this account to see their posts and reels once the request is accepted.
+            </p>
           </div>
+        ) : (
+          <ProfileMediaGrid
+            tab={tab}
+            onTabChange={setTab}
+            posts={posts}
+            reels={reels}
+            saved={savedPosts}
+            isOwner={profile.isOwner}
+            savedFilter={savedFilter}
+            onSavedFilter={setSavedFilter}
+            onOpenItem={openItem}
+          />
+        )}
+      </div>
 
-          {gridItems.length === 0 ? (
-            <div className="rounded-2xl border border-[#E2E8F0] bg-white p-10 text-center text-sm text-[#64748B]">
-              No {tab} yet.
-            </div>
-          ) : (
-            <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
-              {gridItems.map((item, idx) => {
-                const firstMedia = item.media[0];
-                const isReel = item.kind === "REEL";
-                const isMulti = item.media.length > 1;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      if (tab === "reels") setActiveReelIdx(idx);
-                      else setSelectedPost(item);
-                    }}
-                    className="group relative aspect-square overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-left"
-                  >
-                    {firstMedia ? (
-                      firstMedia.mediaType === "VIDEO" ? (
-                        <video
-                          src={firstMedia.url}
-                          muted
-                          preload="metadata"
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <img
-                          src={firstMedia.url}
-                          alt={item.caption.slice(0, 40) || "Post"}
-                          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                        />
-                      )
-                    ) : (
-                      <div className="flex h-full w-full flex-col justify-between bg-white p-3">
-                        <span className="text-[10px] font-semibold text-[#E11D48] truncate">
-                          {item.category}
-                        </span>
-                        <p className="text-xs font-medium text-[#0F172A] line-clamp-4">
-                          {item.caption}
-                        </p>
-                        <span className="text-[10px] text-[#94A3B8]">Text post</span>
-                      </div>
-                    )}
-
-                    {(isReel || isMulti) && (
-                      <span className="absolute right-2 top-2 rounded-md bg-black/55 p-1 text-white">
-                        {isReel ? <Clapperboard className="h-3.5 w-3.5" /> : <Layers className="h-3.5 w-3.5" />}
-                      </span>
-                    )}
-
-                    <div className="absolute inset-0 flex items-center justify-center gap-4 bg-black/45 opacity-0 group-hover:opacity-100 transition text-xs font-bold text-white">
-                      <span className="inline-flex items-center gap-1">
-                        <Heart className="h-4 w-4 fill-white" /> {item.likeCount}
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <MessageCircle className="h-4 w-4 fill-white" /> {item.commentCount}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Edit Profile Modal */}
-      {editOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0F172A]/60 p-0 sm:p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Edit Creator Profile"
-        >
-          <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xl space-y-4">
-            <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
-              <h2 className="text-base font-bold text-[#0F172A]">Edit Profile</h2>
-              <button
-                type="button"
-                onClick={() => setEditOpen(false)}
-                aria-label="Close edit profile"
-                className="rounded-lg p-1 text-[#64748B] hover:bg-[#F8FAFC]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-3.5 rounded-xl bg-[#F8FAFC] p-3 border border-[#E2E8F0]">
-              <CreatorAvatar src={profile.avatarUrl} name={profile.displayName} size="lg" />
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-bold text-[#0F172A] truncate">{profile.displayName}</p>
-                <Link
-                  href="/profile"
-                  className="text-xs font-semibold text-[#E11D48] hover:underline"
-                >
-                  Change profile photo →
-                </Link>
-              </div>
-            </div>
-
-            <form onSubmit={saveProfile} className="space-y-3">
-              <div>
-                <label className="text-xs font-semibold text-[#0F172A]">Display Name</label>
-                <input
-                  type="text"
-                  required
-                  value={editDisplayName}
-                  onChange={(e) => setEditDisplayName(e.target.value)}
-                  className="mt-1 min-h-[40px] text-sm"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-[#0F172A]">Username</label>
-                <input
-                  type="text"
-                  required
-                  value={editUsername}
-                  onChange={(e) => setEditUsername(e.target.value)}
-                  className="mt-1 min-h-[40px] text-sm"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-[#0F172A]">Bio</label>
-                <textarea
-                  value={editBio}
-                  onChange={(e) => setEditBio(e.target.value)}
-                  rows={3}
-                  placeholder="Tell the community about yourself..."
-                  className="mt-1 text-sm"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-[#0F172A]">
-                  Interests (comma-separated)
-                </label>
-                <input
-                  type="text"
-                  value={editInterests}
-                  onChange={(e) => setEditInterests(e.target.value)}
-                  placeholder="Self Defense, Wellness, Career"
-                  className="mt-1 min-h-[40px] text-sm"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditOpen(false)}
-                  className="h-9 rounded-xl border border-[#E2E8F0] px-4 text-xs font-semibold text-[#0F172A]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingProfile}
-                  className="h-9 rounded-xl bg-[#F43F5E] px-5 text-xs font-semibold text-white hover:bg-[#E11D48] disabled:opacity-50"
-                >
-                  {savingProfile ? "Saving..." : "Save Changes"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <EditProfileModal
+        open={editOpen}
+        profile={profile}
+        onClose={() => setEditOpen(false)}
+        onSaved={(updated) => {
+          setEditOpen(false);
+          router.refresh();
+          if (username !== "me" && updated.username !== username) {
+            router.replace(`/dashboard/creator-hub/profile/${updated.username}`);
+          } else {
+            void load();
+          }
+        }}
+      />
 
       <ConnectionsModal
         open={connModalTab !== null}
@@ -599,18 +597,34 @@ export default function CreatorHubProfilePage() {
         onClose={() => setSelectedPost(null)}
         postId={selectedPost?.id ?? null}
         post={selectedPost}
+        onPostChange={replacePost}
+        onPostRemoved={removePost}
       />
 
       <ReelViewerModal
-        reels={reels}
+        reels={viewerReels}
         activeIdx={activeReelIdx}
         onChangeIdx={setActiveReelIdx}
         onClose={() => setActiveReelIdx(null)}
-        onUpdateReel={(id, updater) =>
+        onUpdateReel={(id, updater) => {
+          setViewerReels((current) => current.map((reel) => (reel.id === id ? updater(reel) : reel)));
           setData((prev) =>
-            prev ? { ...prev, reels: prev.reels.map((r) => (r.id === id ? updater(r) : r)) } : prev,
-          )
-        }
+            prev ? { ...prev, reels: prev.reels.map((reel) => (reel.id === id ? updater(reel) : reel)) } : prev,
+          );
+        }}
+      />
+
+      <StoryViewerModal
+        groups={storyGroups}
+        viewerGroupIdx={storyGroupIdx}
+        storyIdx={storyIdx}
+        onChangeGroup={(idx) => {
+          setStoryGroupIdx(idx);
+          setStoryIdx(0);
+        }}
+        onChangeStory={setStoryIdx}
+        onClose={() => setStoryGroupIdx(null)}
+        onRefresh={() => void openStory()}
       />
 
       <ReportModal

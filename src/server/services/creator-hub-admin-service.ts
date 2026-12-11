@@ -190,13 +190,27 @@ export async function listAdminGroups(opts: { status?: string; q?: string }) {
 }
 
 export async function listAdminRestrictedMembers() {
-  return prisma.socialProfile.findMany({
+  const rows = await prisma.socialProfile.findMany({
     where: { creatorRestricted: true },
     include: {
-      user: { select: { id: true, name: true, email: true, status: true } },
+      user: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          status: true,
+          memberProfile: { select: { avatarKey: true } },
+        },
+      },
     },
     orderBy: { updatedAt: "desc" },
   });
+  return rows.map((row) => ({
+    ...row,
+    avatarUrl: row.user.memberProfile?.avatarKey
+      ? `/api/creator-hub/media/${row.user.memberProfile.avatarKey}`
+      : null,
+  }));
 }
 
 export async function listAdminModerationHistory() {

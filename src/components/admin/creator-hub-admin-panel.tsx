@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api-client";
 import { useToasts } from "@/components/ui/toast";
+import { CreatorAvatar } from "@/components/creator-hub/avatar";
 import {
   AlertTriangle,
   Archive,
@@ -354,9 +355,16 @@ export function CreatorHubAdminPanel({ section }: { section: AdminSection }) {
               const userId = String(m.userId);
               return (
                 <article key={userId} className="surface p-4 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="font-bold text-[#0F172A]">{String(m.displayName)} (@{String(m.username)})</p>
-                    <p className="text-xs text-[#64748B]">Reason: {String(m.restrictedReason || "Restricted")}</p>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <CreatorAvatar
+                      src={typeof m.avatarUrl === "string" ? m.avatarUrl : null}
+                      name={String(m.displayName)}
+                      size="md"
+                    />
+                    <div className="min-w-0">
+                      <p className="font-bold text-[#0F172A] truncate">{String(m.displayName)} (@{String(m.username)})</p>
+                      <p className="text-xs text-[#64748B]">Reason: {String(m.restrictedReason || "Restricted")}</p>
+                    </div>
                   </div>
                   <button
                     type="button"

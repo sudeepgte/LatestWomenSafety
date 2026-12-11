@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Award,
   ChevronDown,
@@ -107,6 +107,7 @@ export function DashboardShell({
   headerTitle,
   profileHref,
   badgeMap,
+  appearance = "default",
   children,
 }: {
   homeHref: string;
@@ -126,6 +127,7 @@ export function DashboardShell({
   headerTitle?: string;
   profileHref?: string;
   badgeMap?: Record<string, number>;
+  appearance?: "default" | "events";
   children: React.ReactNode;
 }) {
   const lockedSet = new Set(lockedHrefs || []);
@@ -134,6 +136,23 @@ export function DashboardShell({
   const [lockNotice, setLockNotice] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const navRef = useRef<HTMLElement>(null);
+  const eventsChrome = appearance === "events";
+
+  useEffect(() => {
+    if (!eventsChrome) return;
+    setCollapsed(window.localStorage.getItem("fdf-events-sidebar-collapsed") === "1");
+    const stored = window.sessionStorage.getItem("fdf-events-nav-scroll");
+    if (navRef.current && stored) navRef.current.scrollTop = Number(stored) || 0;
+  }, [eventsChrome]);
+
+  function toggleCollapsed() {
+    setCollapsed((value) => {
+      const next = !value;
+      if (eventsChrome) window.localStorage.setItem("fdf-events-sidebar-collapsed", next ? "1" : "0");
+      return next;
+    });
+  }
   const sections = groups?.length ? groups : [{ label: "", items: links }];
   const current = sections.flatMap((section) => section.items).find((item) => isActive(pathname, item.href));
   const mark = name
@@ -147,32 +166,43 @@ export function DashboardShell({
     <div className="min-h-screen bg-[var(--bg-page)] lg:flex">
       {open ? <button className="fixed inset-0 z-30 bg-[#0f172a]/40 lg:hidden" type="button" aria-label="Close menu" onClick={() => setOpen(false)} /> : null}
       <aside
-        className={`${open ? "translate-x-0" : "-translate-x-full"} fixed top-0 left-0 z-40 flex h-screen w-[236px] flex-col rounded-br-2xl border-r border-b border-[#E8EAF0] bg-white shadow-lg transition-transform duration-200 lg:sticky lg:top-0 lg:self-start lg:shrink-0 lg:translate-x-0 lg:rounded-none lg:border-b-0 lg:shadow-none ${collapsed ? "lg:w-[72px]" : "lg:w-[236px]"}`}
+        className={`${open ? "translate-x-0" : "-translate-x-full"} fixed top-0 left-0 z-40 flex h-screen flex-col border-r border-[#E8EAF0] bg-white shadow-lg transition-[width,transform] duration-200 lg:sticky lg:top-0 lg:self-start lg:shrink-0 lg:translate-x-0 lg:shadow-none ${
+          `w-[236px] rounded-br-2xl border-b lg:rounded-none lg:border-b-0 ${collapsed ? "lg:w-[72px]" : "lg:w-[236px]"}`
+        }`}
       >
-        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[#E8EAF0] px-3.5">
-          <BrandLogo
-            variant={collapsed ? "icon" : "sidebar"}
-            iconSize={24}
-            href={homeHref}
-            subtitle={
-              brandSubtitle ||
-              (homeHref === "/doctors/dashboard"
-                ? "Doctor Portal"
-                : homeHref.startsWith("/lawyer")
-                  ? "Lawyer Portal"
-                  : undefined)
-            }
-          />
+        <div className="flex h-14 shrink-0 items-center justify-between gap-1 border-b border-[#E8EAF0] px-3.5">
+            <BrandLogo
+              variant={collapsed ? "icon" : "sidebar"}
+              iconSize={24}
+              href={homeHref}
+              subtitle={
+                brandSubtitle ||
+                (homeHref === "/doctors/dashboard"
+                  ? "Doctor Portal"
+                  : homeHref.startsWith("/lawyer")
+                    ? "Lawyer Portal"
+                    : eventsChrome
+                      ? "Women Events"
+                      : undefined)
+              }
+            />
           <button
-            className="hidden h-8 w-8 place-items-center rounded-lg border border-transparent text-[var(--text-gray)] transition hover:border-[#E8EAF0] hover:bg-[#F8FAFC] lg:grid"
+            className="hidden h-8 w-8 place-items-center rounded-md border border-transparent text-[#64748B] transition hover:border-[#E2E8F0] hover:bg-[#F8FAFC] lg:grid"
             type="button"
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            onClick={() => setCollapsed((value) => !value)}
+            onClick={toggleCollapsed}
           >
             <PanelLeft className="h-4 w-4" />
           </button>
         </div>
-        <nav className="min-h-0 flex-1 overflow-y-auto px-3 py-3" aria-label="Workspace">
+        <nav
+          ref={navRef}
+          className="min-h-0 flex-1 overflow-y-auto px-3 py-3"
+          aria-label="Workspace"
+          onScroll={(event) => {
+            if (eventsChrome) window.sessionStorage.setItem("fdf-events-nav-scroll", String(event.currentTarget.scrollTop));
+          }}
+        >
           {sections.map((section) => (
             <div key={section.label || "menu"} className="mb-3 last:mb-0">
               {section.label && !collapsed ? (
@@ -194,7 +224,7 @@ export function DashboardShell({
                         onClick={() => setLockNotice(true)}
                         className="flex min-h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 text-left text-sm font-medium text-[var(--text-muted)] opacity-70"
                       >
-                        <span className="flex items-center gap-2.5 min-w-0">
+                        <span className="flex min-w-0 items-center gap-2">
                           {Icon ? <Icon className="h-4 w-4 shrink-0" aria-hidden="true" /> : null}
                           <span className={collapsed ? "lg:sr-only" : "truncate"}>{item.label}</span>
                         </span>
@@ -208,7 +238,7 @@ export function DashboardShell({
                       href={item.href}
                       aria-current={active ? "page" : undefined}
                       title={item.label}
-                      className={`flex min-h-9 items-center gap-2.5 rounded-xl px-3 text-sm transition-colors ${
+                      className={`relative flex min-h-9 items-center gap-2.5 rounded-xl px-3 text-sm transition-colors duration-200 ${collapsed ? "lg:justify-center lg:px-0" : ""} ${
                         active
                           ? "bg-[#FFF1F5] font-semibold text-[#E91E63]"
                           : "font-medium text-[#172033] hover:bg-[#F8FAFC] hover:text-[#E91E63]"
@@ -253,12 +283,19 @@ export function DashboardShell({
             <span className={collapsed ? "min-w-0 lg:sr-only" : "min-w-0"}>
               <span className="block truncate text-sm font-semibold text-[#172033]">{name}</span>
               <span className="block truncate text-xs text-[#64748B]">{sidebarRoleLabel || roleLabel}</span>
+              {eventsChrome && profileHref && !collapsed ? (
+                <Link href={profileHref} className="mt-0.5 inline-block text-xs font-semibold text-[#E11D48] hover:underline">
+                  View Profile
+                </Link>
+              ) : null}
             </span>
           </div>
-          <LogoutButton
-            className="w-full"
-            redirectTo={logoutRedirect || (homeHref === "/doctors/dashboard" ? "/doctors/login?signedOut=1" : "/")}
-          />
+          <div className={eventsChrome && collapsed ? "lg:[&_span]:hidden" : undefined}>
+            <LogoutButton
+              className="w-full"
+              redirectTo={logoutRedirect || (homeHref === "/doctors/dashboard" ? "/doctors/login?signedOut=1" : "/")}
+            />
+          </div>
         </div>
       </aside>
       <div className="min-w-0 flex-1">
@@ -356,7 +393,7 @@ export function DashboardShell({
             ) : null}
           </div>
         </header>
-        <div className="px-4 py-6 lg:px-8 lg:py-8">{children}</div>
+        <div className={appearance === "events" ? "px-3 py-4 sm:px-4 lg:px-8 lg:py-8" : "px-4 py-6 lg:px-8 lg:py-8"}>{children}</div>
       </div>
       {lockNotice ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-[#0f172a]/45 p-4" role="dialog" aria-modal="true" aria-labelledby="lock-title">

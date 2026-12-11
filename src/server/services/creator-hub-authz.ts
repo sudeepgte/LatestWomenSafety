@@ -11,6 +11,14 @@ function slugifyUsername(name: string, fallbackId: string): string {
   return base.length >= 3 ? `${base}_${suffix}` : `member_${suffix}`;
 }
 
+export async function getCreatorHubPlatformConfig() {
+  return prisma.creatorHubPlatformConfig.upsert({
+    where: { id: "default" },
+    update: {},
+    create: { id: "default" },
+  });
+}
+
 export async function ensureSocialProfile(userId: string) {
   const existing = await prisma.socialProfile.findUnique({
     where: { userId },
@@ -55,12 +63,16 @@ export async function ensureSocialProfile(userId: string) {
   let ensuredSettings = settings;
   if (!ensuredSettings) {
     try {
+      const cfg = await getCreatorHubPlatformConfig();
       ensuredSettings = await prisma.socialPrivacySettings.upsert({
         where: { userId: user.id },
         update: {},
         create: {
           userId: user.id,
-          accountPrivacy: profile.isPrivate ? "PRIVATE" : "COMMUNITY",
+          accountPrivacy: cfg.defaultAccountPrivacy === "COMMUNITY" ? "COMMUNITY" : "PRIVATE",
+          defaultPostAudience: cfg.defaultPostAudience,
+          defaultReelAudience: cfg.defaultReelAudience,
+          defaultStoryAudience: cfg.defaultStoryAudience,
         },
       });
     } catch {
@@ -72,8 +84,56 @@ export async function ensureSocialProfile(userId: string) {
   return { profile, settings: ensuredSettings };
 }
 
-export async function assertCreatorNotRestricted(userId: string) {
-  const { profile } = await ensureSocialProfile(userId);
+export type CreatorCapability = "POST" | "REEL" | "STORY" | "COMMENT" | "MESSAGE" | "GROUP";
+
+export async function assertCreatorNotRestricted(userId: string, capability?: CreatorCapability) {
+  const [cfg, { profile }] = await Promise.all([
+    getCreatorHubPlatformConfig(),
+    ensureSocialProfile(userId),
+  ]);
+
+  if (!cfg.creatorHubEnabled) {
+    throw new AppError("Creator Hub is temporarily disabled by platform administration.", 403, "FEATURE_DISABLED");
+  }
+  if (capability === "REEL" && profile.restrictReels) {
+    throw new AppError("Reel publishing is currently restricted on your account.", 403, "CAPABILITY_RESTRICTED");
+  }
+  if (capability === "POST" && profile.restrictPosting) {
+    throw new AppError("Post publishing is currently restricted on your account.", 403, "CAPABILITY_RESTRICTED");
+  }
+  if (capability === "STORY" && (!cfg.allowStoryReplies || profile.restrictStories)) {
+    if (profile.restrictStories) {
+      throw new AppError("Story publishing is currently restricted on your account.", 403, "CAPABILITY_RESTRICTED");
+    }
+  }
+  if (capability === "COMMENT" && (!cfg.allowComments || profile.restrictComments)) {
+    throw new AppError(
+      !cfg.allowComments
+        ? "Comments are currently disabled across Creator Hub."
+        : "Commenting is currently restricted on your account.",
+      403,
+      "CAPABILITY_RESTRICTED",
+    );
+  }
+  if (capability === "MESSAGE" && (!cfg.allowDirectMessaging || profile.restrictMessaging)) {
+    throw new AppError(
+      !cfg.allowDirectMessaging
+        ? "Direct messaging is currently disabled across Creator Hub."
+        : "Direct messaging is currently restricted on your account.",
+      403,
+      "CAPABILITY_RESTRICTED",
+    );
+  }
+  if (capability === "GROUP" && (!cfg.allowCommunityCreation || profile.restrictGroupCreation)) {
+    throw new AppError(
+      !cfg.allowCommunityCreation
+        ? "Community creation is currently disabled across Creator Hub."
+        : "Community creation is currently restricted on your account.",
+      403,
+      "CAPABILITY_RESTRICTED",
+    );
+  }
+
   if (profile.creatorRestricted) {
     if (profile.restrictedUntil && profile.restrictedUntil <= new Date()) {
       await prisma.socialProfile.update({
@@ -249,6 +309,15 @@ export async function canViewMediaFile(viewerId: string, fileId: string, isAdmin
   if (!file) return false;
   if (file.ownerId === viewerId || file.visibility === "PUBLIC") return true;
 
+  // Current member profile photographs are shared with Creator Hub.
+  const avatarOwner = await prisma.memberProfile.findFirst({
+    where: { avatarKey: fileId },
+    select: { userId: true },
+  });
+  if (avatarOwner) {
+    return !(await isBlockedBetween(viewerId, avatarOwner.userId));
+  }
+
   // Check if it's a social profile cover
   const profileCover = await prisma.socialProfile.findFirst({
     where: { coverFileId: fileId },
@@ -307,4 +376,76 @@ export async function canViewMediaFile(viewerId: string, fileId: string, isAdmin
     select: { conversationId: true },
   });
   return Boolean(convParticipant);
+}
+
+/**
+ * Filter candidate @usernames according to block status and target member's allowMentions setting.
+ */
+export async function filterAllowedMentions(
+  actorId: string,
+  candidateUsernames: string[],
+): Promise<Array<{ userId: string; username: string }>> {
+  const normalized = Array.from(
+    new Set(candidateUsernames.map((u) => u.replace(/^@/, "").trim().toLowerCase()).filter(Boolean)),
+  ).slice(0, 20);
+  if (normalized.length === 0) return [];
+
+  const profiles = await prisma.socialProfile.findMany({
+    where: {
+      username: { in: normalized },
+      user: { status: "ACTIVE", role: "MEMBER" },
+    },
+    select: {
+      userId: true,
+      username: true,
+      user: {
+        select: {
+          socialPrivacySettings: { select: { allowMentions: true } },
+        },
+      },
+    },
+  });
+
+  const allowed: Array<{ userId: string; username: string }> = [];
+  for (const mp of profiles) {
+    if (mp.userId === actorId) {
+      allowed.push({ userId: mp.userId, username: mp.username });
+      continue;
+    }
+    if (await isBlockedBetween(actorId, mp.userId)) continue;
+    const rule = mp.user.socialPrivacySettings?.allowMentions ?? "FOLLOWERS";
+    if (rule === "NONE") continue;
+    if (rule === "FOLLOWERS") {
+      const [aFollowsB, bFollowsA] = await Promise.all([
+        isFollowing(actorId, mp.userId),
+        isFollowing(mp.userId, actorId),
+      ]);
+      if (!aFollowsB && !bFollowsA) continue;
+    }
+    allowed.push({ userId: mp.userId, username: mp.username });
+  }
+  return allowed;
+}
+
+/**
+ * Enforce story reply / reaction privacy settings.
+ */
+export async function canInteractWithStory(
+  viewerId: string,
+  storyAuthorId: string,
+  kind: "REPLY" | "REACTION",
+): Promise<boolean> {
+  if (viewerId === storyAuthorId) return true;
+  if (await isBlockedBetween(viewerId, storyAuthorId)) return false;
+  const authorSettings = await prisma.socialPrivacySettings.findUnique({
+    where: { userId: storyAuthorId },
+    select: { allowStoryReplies: true, allowStoryReactions: true },
+  });
+  const rule =
+    kind === "REPLY"
+      ? (authorSettings?.allowStoryReplies ?? "FOLLOWERS")
+      : (authorSettings?.allowStoryReactions ?? "FOLLOWERS");
+  if (rule === "NONE") return false;
+  if (rule === "FOLLOWERS") return isFollowing(viewerId, storyAuthorId);
+  return true;
 }

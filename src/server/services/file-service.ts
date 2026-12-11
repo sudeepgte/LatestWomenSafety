@@ -136,7 +136,7 @@ export function assertUpload(bytes: Buffer, mimeType: string, fileName: string, 
     (purpose === "entrepreneur_pitch_deck" ? PPT_MIMES.get(baseMime) : undefined) ??
     (purpose === "chat_voice" ? AUDIO_MIMES.get(baseMime) : undefined) ??
     ((purpose && (CREATOR_HUB_VIDEO_PURPOSES.has(purpose) || purpose === "creator_hub_chat_media"))
-      ? VIDEO_MIMES.get(baseMime)
+      ? VIDEO_MIMES.get(baseMime) ?? (purpose === "creator_hub_chat_media" ? AUDIO_MIMES.get(baseMime) : undefined)
       : undefined);
   if (!signatures) {
     throw new AppError(

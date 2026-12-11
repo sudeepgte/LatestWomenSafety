@@ -63,18 +63,16 @@ test.describe("Women Events Module - Enterprise-Grade Verification", () => {
     await page.locator('button[type="submit"]').click();
 
     await page.waitForURL(/\/women-events\/organizer\/dashboard/, { timeout: 15_000 });
-    await expect(page.locator("h1")).toContainText("Demo Circle");
-    await expect(page.locator("text=ORGANIZER CONSOLE")).toBeVisible();
+    await expect(page.locator("h1")).toContainText("Demo Host Nisha");
+    await expect(page.locator("text=Demo Circle")).toBeVisible();
 
-    // Key Host metrics
-    await expect(page.locator("text=Published Events")).toBeVisible();
-    await expect(page.locator("text=Total Registrations")).toBeVisible();
-    await expect(page.locator("text=Checked In")).toBeVisible();
+    await expect(page.locator("text=Total Events")).toBeVisible();
+    await expect(page.locator("text=Approved Events")).toBeVisible();
+    await expect(page.locator("text=Total Attendees")).toBeVisible();
 
-    // Quick links
-    await expect(page.locator("a:has-text('Host Accreditation Profile')")).toBeVisible();
-    await expect(page.locator("a:has-text('Create New Event')")).toBeVisible();
-    await expect(page.locator("a:has-text('Attendee Directory & Check-in')")).toBeVisible();
+    await expect(page.locator("a:has-text('Create Event')").first()).toBeVisible();
+    await expect(page.locator("a:has-text('My Events')").first()).toBeVisible();
+    await expect(page.locator("a:has-text('View Attendees')")).toBeVisible();
   });
 
   test("5. Event Host 11-Section Onboarding Workspace with Draft Saving", async ({ page }) => {
