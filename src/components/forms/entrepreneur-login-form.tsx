@@ -60,7 +60,8 @@ export function EntrepreneurLoginForm({ defaultEmail = "" }: { defaultEmail?: st
     try {
       const res = await api<{ user?: { role?: string } }>("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email: trimmedEmail, password }),
+        headers: { "x-fdf-portal": "ENTREPRENEUR" },
+        body: JSON.stringify({ email: trimmedEmail, password, portal: "ENTREPRENEUR" }),
       });
 
       const role = res.user?.role;

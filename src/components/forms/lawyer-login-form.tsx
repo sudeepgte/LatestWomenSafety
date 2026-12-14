@@ -62,7 +62,8 @@ export function LawyerLoginForm({ defaultEmail = "" }: { defaultEmail?: string }
     try {
       const res = await api<{ user?: { role?: string } }>("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email: cleanEmail, password }),
+        headers: { "x-fdf-portal": "LAWYER" },
+        body: JSON.stringify({ email: cleanEmail, password, portal: "LAWYER" }),
       });
 
       const role = res.user?.role;

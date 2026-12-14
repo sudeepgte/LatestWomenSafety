@@ -39,7 +39,8 @@ export function TrainerLoginForm({ defaultEmail = "" }: { defaultEmail?: string 
     try {
       const res = await api<{ user?: { role?: string } }>("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email: cleanIdentifier, password }),
+        headers: { "x-fdf-portal": "FITNESS" },
+        body: JSON.stringify({ email: cleanIdentifier, password, portal: "FITNESS" }),
       });
 
       const role = res.user?.role;

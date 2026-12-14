@@ -6,16 +6,19 @@ import { useState } from "react";
 import { Eye, EyeOff, Lock, Mail, Phone, User } from "lucide-react";
 import { api } from "@/lib/api-client";
 import { resolveDoctorPortalHref } from "@/lib/doctor-profile";
+import { dashboardHrefForRole, isSafeInternalPath, type PortalKey } from "@/lib/portal-auth";
 import { useToasts } from "@/components/ui/toast";
 
 export function AuthForm({
   mode,
   role,
+  portal = "MEMBER",
   next,
   defaultEmail,
 }: {
   mode: "login" | "register";
   role?: string;
+  portal?: PortalKey;
   next?: string;
   defaultEmail?: string;
 }) {
@@ -38,7 +41,7 @@ export function AuthForm({
           if (mode === "register") {
             const rawPhone = String(form.get("phone") || "").trim();
             const phone = rawPhone ? rawPhone.replace(/[\s-]/g, "") : "";
-            const result = await api<{ devOtp?: string; message?: string }>("/api/auth/register", {
+            const result = await api<{ message?: string }>("/api/auth/register", {
               method: "POST",
               body: JSON.stringify({
                 name: form.get("name"),
@@ -49,18 +52,19 @@ export function AuthForm({
                 acceptTerms: true,
               }),
             });
-            push(result.message || "Registration successful! Please verify your email.", "ok");
+            push(result.message || "Verification code sent! Please check your email.", "ok");
             const params = new URLSearchParams({ email: String(form.get("email")) });
-            if (result.devOtp) params.set("devOtp", result.devOtp);
             router.push(`/verify-otp?${params.toString()}`);
             return;
           }
           const res = await api<{ user?: { role?: string } }>("/api/auth/login", {
             method: "POST",
-            body: JSON.stringify({ email: form.get("email"), password: form.get("password") }),
+            headers: { "x-fdf-portal": portal },
+            body: JSON.stringify({ email: form.get("email"), password: form.get("password"), portal }),
           });
-          let targetUrl = next || (res.user?.role === "ADMIN" || res.user?.role === "SUPER_ADMIN" ? "/admin/dashboard" : "/dashboard");
-          if (!next && res.user?.role === "DOCTOR") {
+          const safeNext = isSafeInternalPath(next) ? next : undefined;
+          let targetUrl = safeNext || dashboardHrefForRole(res.user?.role || "MEMBER");
+          if (!safeNext && res.user?.role === "DOCTOR" && portal === "DOCTOR") {
             try {
               const me = await api<{
                 user?: { status?: string };

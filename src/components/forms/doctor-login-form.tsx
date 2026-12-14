@@ -66,7 +66,8 @@ export function DoctorLoginForm({ defaultEmail = "" }: { defaultEmail?: string }
     try {
       const res = await api<{ user?: { role?: string } }>("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email: trimmedEmail, password }),
+        headers: { "x-fdf-portal": "DOCTOR" },
+        body: JSON.stringify({ email: trimmedEmail, password, portal: "DOCTOR" }),
       });
 
       const role = res.user?.role;

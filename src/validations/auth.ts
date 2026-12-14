@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { SELF_SERVE_ROLES } from "@/lib/rbac";
+import { PORTAL_KEYS } from "@/lib/portal-auth";
 
 // Name regex supporting legitimate Unicode letters, accented characters, spaces, hyphens, periods, and apostrophes
 export const NAME_REGEX = /^[\p{L}\p{M}]+(?:\.|\. )?(?:['\.\-\s][\p{L}\p{M}]+)*\.?$/u;
@@ -121,6 +122,7 @@ export const registerSchema = z
 export const loginSchema = z.object({
   email: z.string().trim().min(1, "Enter your email or registered phone number."),
   password: z.string().min(1, "Enter your password."),
+  portal: z.enum(PORTAL_KEYS).optional(),
 });
 
 export const otpRequestSchema = z.object({
@@ -312,7 +314,10 @@ export const userRegisterSchema = z
     latitude: z.number().nullable().optional(),
     longitude: z.number().nullable().optional(),
     mapAddress: z.string().trim().max(300).optional(),
-    gender: z.enum(["Female", "Other"], { errorMap: () => ({ message: "Please select a valid gender." }) }),
+    womenEligibilityConfirmed: z.literal(true, {
+      errorMap: () => ({ message: "Please confirm your membership eligibility to continue." }),
+    }),
+    gender: z.string().trim().max(60).optional(),
     dateOfBirth: z.string().trim().optional().or(z.literal("")),
     password: z
       .string()
@@ -335,7 +340,13 @@ export const userRegisterSchema = z
       });
     }
     if (data.dateOfBirth) {
-      if (!isAtLeast12YearsOld(data.dateOfBirth)) {
+      if (!isValidPastDob(data.dateOfBirth)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["dateOfBirth"],
+          message: "Please enter a valid date of birth.",
+        });
+      } else if (!isAtLeast12YearsOld(data.dateOfBirth)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["dateOfBirth"],

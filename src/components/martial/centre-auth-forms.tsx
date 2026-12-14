@@ -712,7 +712,8 @@ export function CentreLoginForm({ defaultEmail = "", returnTo }: { defaultEmail?
     try {
       const res = await api<{ user?: { role?: string } }>("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email: cleanEmail, password }),
+        headers: { "x-fdf-portal": "MARTIAL_ARTS" },
+        body: JSON.stringify({ email: cleanEmail, password, portal: "MARTIAL_ARTS" }),
       });
 
       if (res.user?.role !== "MARTIAL_ARTS_CENTRE") {

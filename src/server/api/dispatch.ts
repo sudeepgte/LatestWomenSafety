@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { AppError } from "@/lib/errors";
+import { parsePortalHeader } from "@/lib/portal-auth";
 import { sandboxProof } from "@/server/services/payment-service";
 import { getAdminSosSessionDetail, listAdminSosSessions, resolveAdminSosSession } from "@/server/services/sos-service";
 import { requireAdmin, requireUser, toPublicUser } from "@/server/auth/session";
@@ -205,7 +206,8 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   }
   if (key === "POST auth/login") {
     const body = await readJson(request, loginSchema);
-    return loginAccount(body.email, body.password, clientIp(request));
+    const portal = body.portal ?? parsePortalHeader(request.headers.get("x-fdf-portal")) ?? "MEMBER";
+    return loginAccount(body.email, body.password, clientIp(request), portal);
   }
   if (key === "POST auth/logout") {
     await clearSession();
@@ -474,7 +476,7 @@ export async function handleApi(request: Request, path: string[]): Promise<unkno
   }
   if (key === "POST auth/otp/request") {
     const body = await readJson(request, otpRequestSchema);
-    return requestOtp(body.email, body.purpose);
+    return requestOtp(body.email, body.purpose, clientIp(request));
   }
   if (key === "POST auth/otp/verify") {
     const body = await readJson(request, otpVerifySchema);

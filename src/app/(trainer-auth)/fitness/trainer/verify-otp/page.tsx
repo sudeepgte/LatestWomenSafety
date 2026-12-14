@@ -15,7 +15,6 @@ function TrainerOtpForm() {
   const [resending, setResending] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const emailParam = params.get("email") || "";
-  const [devOtp, setDevOtp] = useState<string | null>(params.get("devOtp"));
   const [email, setEmail] = useState(emailParam);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
 
@@ -30,14 +29,11 @@ function TrainerOtpForm() {
     if (!email || cooldown > 0 || resending) return;
     setResending(true);
     try {
-      const res = await api<{ sent?: boolean; devOtp?: string }>("/api/auth/otp/request", {
+      await api<{ sent?: boolean; cooldownSeconds?: number }>("/api/auth/otp/request", {
         method: "POST",
         body: JSON.stringify({ email: email.trim(), purpose: "verify-email" }),
       });
-      if (res.devOtp) {
-        setDevOtp(res.devOtp);
-      }
-      setCooldown(30);
+      setCooldown(60);
       push("Verification code resent successfully.");
     } catch (err) {
       push(err instanceof Error ? err.message : "Failed to resend code.", "err");
@@ -59,17 +55,6 @@ function TrainerOtpForm() {
           <span className="font-semibold text-[var(--navy)]">{email || "your registered email"}</span>.
         </p>
       </div>
-
-      {devOtp ? (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
-          <div className="flex items-center gap-2 font-bold">
-            <AlertCircle className="h-4 w-4 text-amber-600" />
-            <span>Development Verification Passcode</span>
-          </div>
-          <p className="mt-1 font-mono text-base font-bold tracking-widest text-amber-950">{devOtp}</p>
-          <p className="mt-1 text-[11px] text-amber-700">Autofilled for local development testing. Hidden in production.</p>
-        </div>
-      ) : null}
 
       <form
         className="space-y-4"
@@ -124,7 +109,6 @@ function TrainerOtpForm() {
               required
               pattern="\d{6}"
               maxLength={6}
-              defaultValue={devOtp || ""}
               placeholder="123456"
               className="has-left-icon font-mono text-base tracking-widest text-[var(--navy)]"
             />

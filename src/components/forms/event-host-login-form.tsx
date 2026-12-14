@@ -51,7 +51,8 @@ export function EventHostLoginForm({ defaultEmail = "" }: { defaultEmail?: strin
     try {
       const res = await api<{ user?: { role?: string } }>("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email: trimmedEmail, password }),
+        headers: { "x-fdf-portal": "EVENTS" },
+        body: JSON.stringify({ email: trimmedEmail, password, portal: "EVENTS" }),
       });
 
       const role = res.user?.role;

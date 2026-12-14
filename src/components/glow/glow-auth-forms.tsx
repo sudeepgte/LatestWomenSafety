@@ -483,9 +483,10 @@ export function GlowLoginForm() {
     try {
       const login = await api<{ user?: { role?: string; name?: string } }>("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email: email.trim(), password }),
+        headers: { "x-fdf-portal": "SALON" },
+        body: JSON.stringify({ email: email.trim(), password, portal: "SALON" }),
       });
-      if (login.user?.role && !["SALON_OWNER", "ADMIN", "SUPER_ADMIN"].includes(login.user.role)) {
+      if (login.user?.role && !["SALON_OWNER", "STYLIST"].includes(login.user.role)) {
         setError("This portal is for Glow Space salon owners and independent stylists.");
         setPending(false);
         return;

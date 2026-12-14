@@ -1,15 +1,16 @@
-import { AuthForm } from "@/components/forms/auth-form";
-import { AuthLinks } from "@/components/marketing/auth/auth-shell";
+import { UserRegisterForm } from "@/components/forms/user-register-form";
+
+export const dynamic = "force-dynamic";
 
 export default function RegisterPage() {
   return (
     <div className="fh-auth-copy">
       <p className="fh-auth-kicker">Your journey starts here</p>
       <h1>Welcome to Fight D Fear</h1>
-      <p className="fh-auth-lead">Create your account and discover a world of care, confidence and opportunities.</p>
-      <h2>Create your member account.</h2>
-      <AuthForm mode="register" role="MEMBER" />
-      <AuthLinks mode="register" />
+      <p className="fh-auth-lead">
+        Create your member account with verified email OTP to access care, safety, and empowerment services.
+      </p>
+      <UserRegisterForm />
     </div>
   );
 }

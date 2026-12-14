@@ -29,13 +29,15 @@ export function renderOtpEmailText(options: OtpEmailTemplateOptions): string {
   const year = options.currentYear || new Date().getFullYear();
 
   const headerSuffix = options.moduleName ? ` — ${options.moduleName.toUpperCase()}` : "";
+  const supportEmail = process.env.SUPPORT_EMAIL?.trim() || "";
   return [
     `FIGHT D FEAR${headerSuffix}`,
     "==================================================",
     "",
     greeting,
     "",
-    "Thank you for registering with Fight D Fear. Please use the verification code below to complete your account registration:",
+    "Welcome to Fight D Fear.",
+    "Use the verification code below to complete your account registration:",
     "",
     `VERIFICATION CODE: ${options.otp}`,
     "",
@@ -44,6 +46,7 @@ export function renderOtpEmailText(options: OtpEmailTemplateOptions): string {
     "SECURITY REMINDER:",
     "• Never share your verification code with anyone. Fight D Fear will never ask you to disclose your OTP.",
     "• If you did not request this verification, you can safely ignore this email.",
+    ...(supportEmail ? [`• Need help? Contact ${supportEmail}`] : []),
     "",
     "Best regards,",
     "Fight D Fear Team",
@@ -62,9 +65,14 @@ export function renderOtpEmailHtml(options: OtpEmailTemplateOptions): string {
   const rawGreeting = options.greeting || (options.recipientName ? `Hello ${options.recipientName},` : "Hello,");
   const safeGreeting = escapeHtml(rawGreeting);
   const validityMinutes = options.validityMinutes || 5;
-  const rawModuleName = options.moduleName || "Professional Verification";
+  const rawModuleName = options.moduleName || "Account Verification";
   const safeModuleName = escapeHtml(rawModuleName);
-  const subject = options.subject || `Your Fight D Fear ${options.moduleName ? `${options.moduleName} ` : ""}Verification Code`;
+  const subject = options.subject || "Verify your Fight D Fear account";
+  const subtitle =
+    options.role && options.role !== "Member"
+      ? "Secure your professional account"
+      : "Secure your Fight D Fear account";
+  const supportEmail = process.env.SUPPORT_EMAIL?.trim() || "";
 
   const bodyHtml = `
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:16px;">
@@ -78,13 +86,13 @@ export function renderOtpEmailHtml(options: OtpEmailTemplateOptions): string {
       Verify Your Email Address
     </h1>
     <p style="margin:0 0 20px 0;font-size:14px;font-weight:600;color:#E11D48;">
-      Secure your professional account
+      ${escapeHtml(subtitle)}
     </p>
     <p style="margin:0 0 16px 0;font-size:15px;font-weight:700;color:#0F172A;line-height:1.5;">
       ${safeGreeting}
     </p>
     <p style="margin:0 0 26px 0;font-size:14px;line-height:1.65;color:#334155;">
-      Thank you for registering with Fight D Fear. Please use the verification code below to complete your account registration.
+      Welcome to Fight D Fear. Use the verification code below to complete your account registration.
     </p>
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#FFF1F2;border:1.5px solid #FECDD3;border-radius:14px;margin-bottom:28px;">
       <tr>
@@ -113,6 +121,11 @@ export function renderOtpEmailHtml(options: OtpEmailTemplateOptions): string {
           <p style="margin:0;font-size:12px;line-height:1.55;color:#64748B;">
             If you did not request this verification, you can safely ignore this email.
           </p>
+          ${
+            supportEmail
+              ? `<p style="margin:6px 0 0 0;font-size:12px;line-height:1.55;color:#64748B;">Need help? Contact <a href="mailto:${escapeHtml(supportEmail)}" style="color:#E11D48;text-decoration:none;font-weight:600;">${escapeHtml(supportEmail)}</a>.</p>`
+              : ""
+          }
         </td>
       </tr>
     </table>
@@ -138,7 +151,7 @@ export function renderOtpEmail(options: OtpEmailTemplateOptions): {
   subject: string;
   attachment: ReturnType<typeof getOfficialLogoAttachment>;
 } {
-  const subject = options.subject || `Your Fight D Fear ${options.moduleName ? `${options.moduleName} ` : ""}Verification Code`;
+  const subject = options.subject || "Verify your Fight D Fear account";
   return {
     subject,
     html: renderOtpEmailHtml({ ...options, subject }),

@@ -76,7 +76,8 @@
   padding: 28px 26px 24px;
 }
 .fh-auth--regular .fh-auth-card { width: min(560px, 100%); }
-.fh-auth--wide .fh-auth-card { width: min(680px, 100%); }
+.fh-auth--wide .fh-auth-card,
+.fh-auth-card:has([data-auth-width="wide"]) { width: min(820px, 100%); }
 
 .fh-auth-kicker {
   margin: 0;
@@ -206,7 +207,7 @@
 }
 .fh-auth-back:hover { color: var(--fh-rose); }
 
-.fh-auth-card .rounded-2xl {
+.fh-auth-card .rounded-2xl:not([data-auth-modal="true"]) {
   background: transparent !important;
   border-color: transparent !important;
   box-shadow: none !important;

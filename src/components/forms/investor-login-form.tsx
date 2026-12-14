@@ -57,7 +57,8 @@ export function InvestorLoginForm({ defaultEmail = "" }: { defaultEmail?: string
     try {
       const res = await api<{ user?: { role?: string } }>("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email: trimmedEmail, password }),
+        headers: { "x-fdf-portal": "INVESTOR" },
+        body: JSON.stringify({ email: trimmedEmail, password, portal: "INVESTOR" }),
       });
 
       const role = res.user?.role;

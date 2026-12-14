@@ -10,6 +10,32 @@ export type PortalKey =
   | "INVESTOR"
   | "ADMIN";
 
+export const PORTAL_KEYS = [
+  "MEMBER",
+  "DOCTOR",
+  "LAWYER",
+  "FITNESS",
+  "MARTIAL_ARTS",
+  "EVENTS",
+  "SALON",
+  "ENTREPRENEUR",
+  "INVESTOR",
+  "ADMIN",
+] as const;
+
+export const PORTAL_ALLOWED_ROLES: Record<PortalKey, readonly string[]> = {
+  MEMBER: ["MEMBER"],
+  DOCTOR: ["DOCTOR"],
+  LAWYER: ["LAWYER"],
+  FITNESS: ["FITNESS_TRAINER"],
+  MARTIAL_ARTS: ["MARTIAL_ARTS_CENTRE"],
+  EVENTS: ["EVENT_HOST"],
+  SALON: ["SALON_OWNER", "STYLIST"],
+  ENTREPRENEUR: ["ENTREPRENEUR"],
+  INVESTOR: ["INVESTOR"],
+  ADMIN: ["ADMIN", "SUPER_ADMIN"],
+};
+
 export const LEGACY_SESSION_COOKIE = "fdf_session";
 
 export const PORTAL_COOKIE_MAP: Record<PortalKey, string> = {
@@ -43,6 +69,7 @@ export function portalForRole(role: string): PortalKey {
     case "EVENT_HOST":
       return "EVENTS";
     case "SALON_OWNER":
+    case "STYLIST":
       return "SALON";
     case "ENTREPRENEUR":
       return "ENTREPRENEUR";
