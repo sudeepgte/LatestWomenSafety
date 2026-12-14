@@ -454,7 +454,7 @@ export async function salonSlots(salonId: string, serviceId: string, stylistId?:
   const resources = stylists.length
     ? stylists.map((stylist) => ({ id: stylist.id, name: stylist.name, hours: stylistHours(stylist.schedule, salonHours) }))
     : [{ id: salon.id, name: salon.providerType === "INDEPENDENT" ? salon.name : "Studio", hours: salonHours }];
-  const collected: { start: Date; end: Date; stylistId: string | null; stylistName: string }[] = [];
+  const collected: { start: Date; end: Date; stylistId: string | null; stylistName: string; available: boolean }[] = [];
   for (const resource of resources) {
     const busy = await busyRanges(salon.ownerId, resource.id);
     const rules = rulesFromHours(resource.hours, service.durationMin, service.bufferMin).map((rule) => ({
@@ -470,18 +470,22 @@ export async function salonSlots(salonId: string, serviceId: string, stylistId?:
       leadMinutes: notice || 30,
       bufferMinutes: service.bufferMin,
       blockedDates: blocked,
-      busy: busy.map((item) => ({ start: item.startsAt, end: item.endsAt })),
+      busy: [],
     });
     for (const slot of slots) {
       if (day) {
         const key = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(slot.start);
         if (key !== day) continue;
       }
+      const slotStart = slot.start.getTime();
+      const slotEnd = slot.end.getTime() + service.bufferMin * 60_000;
+      const isBusy = busy.some((item) => slotStart < item.endsAt.getTime() && slotEnd > item.startsAt.getTime());
       collected.push({
         start: slot.start,
         end: slot.end,
         stylistId: stylists.length ? resource.id : null,
         stylistName: resource.name,
+        available: !isBusy,
       });
     }
   }
@@ -517,7 +521,12 @@ export async function bookSalon(input: {
   requireMember(input.member);
   const slots = await salonSlots(input.salonId, input.serviceId, input.stylistId);
   const start = new Date(input.startsAt);
-  const match = slots.find((slot) => slot.start.toISOString() === start.toISOString() && (!input.stylistId || input.stylistId === "ANY" || slot.stylistId === input.stylistId));
+  const match = slots.find(
+    (slot) =>
+      slot.available &&
+      slot.start.toISOString() === start.toISOString() &&
+      (!input.stylistId || input.stylistId === "ANY" || slot.stylistId === input.stylistId),
+  );
   if (!match) throw new AppError("That time is not available.", 409, "SLOT_UNAVAILABLE");
   const { salon, service } = await slotRulesFor(input.salonId, input.serviceId, match.stylistId || undefined);
   const priceMinor = service.mode === "AT_HOME" && service.homePriceMinor != null ? service.homePriceMinor : service.priceMinor;
