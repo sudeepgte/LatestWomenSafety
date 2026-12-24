@@ -422,13 +422,13 @@ function CheckoutForm() {
         {/* Top Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#F43F5E]">
-              {isMartialOrder
-                ? "SECURE MARTIAL ARTS CHECKOUT"
-                : isLawyerOrder
-                  ? "SECURE LEGAL CONSULTATION CHECKOUT"
-                  : "SECURE HEALTHCARE CHECKOUT"}
-            </p>
+            {(isMartialOrder || isLawyerOrder) ? (
+              <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#F43F5E]">
+                {isMartialOrder
+                  ? "SECURE MARTIAL ARTS CHECKOUT"
+                  : "SECURE LEGAL CONSULTATION CHECKOUT"}
+              </p>
+            ) : null}
             <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-[#0F172A] sm:text-3xl">
               {isMartialOrder
                 ? "Complete Your Batch Enrollment Payment"
@@ -436,10 +436,6 @@ function CheckoutForm() {
                   ? "Complete Your Legal Consultation Payment"
                   : "Complete Your Appointment Payment"}
             </h1>
-          </div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-[#ECFDF5] px-3.5 py-1.5 text-xs font-bold text-[#059669]">
-            <Lock className="h-3.5 w-3.5" />
-            <span>256-Bit Encrypted Checkout</span>
           </div>
         </div>
 
